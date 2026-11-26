@@ -16,6 +16,16 @@ health → Cluster also warns when the running proxy is behind.
 The iPhone, iPad and Apple TV apps have their own version numbers. Their notes are on
 [lumastra.org/about/changelog/](https://lumastra.org/about/changelog/).
 
+## Unreleased
+
+Live TV proxy: no update needed
+
+### Fixed
+
+- Subsonic apps such as Symfonium and SubD2000 no longer show music stations as playlists that
+  can't be deleted ("Playlist not found"). Stations stay in the web app; leftover entries go
+  away on the app's next playlist refresh or can now be deleted.
+
 ## 0.3.0 - 2026-11-26
 
 Live TV proxy: update needed (Rust proxy: library updates only, no change in behaviour). It can
