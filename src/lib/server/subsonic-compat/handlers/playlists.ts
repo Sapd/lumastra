@@ -11,10 +11,7 @@ import {
     subsonicOk,
     subsonicPing,
 } from '$lib/server/subsonic-compat/serializers/response.js';
-import {
-    serializeStation,
-    serializeStationWithSongs,
-} from '$lib/server/subsonic-compat/serializers/playlist.js';
+import { serializeStationWithSongs } from '$lib/server/subsonic-compat/serializers/playlist.js';
 import { serializeSong } from '$lib/server/subsonic-compat/serializers/song.js';
 import type {
     SubsonicAuthContext,
@@ -133,8 +130,11 @@ export const handleGetPlaylists: SubsonicHandler = async (
     auth: SubsonicAuthContext,
     sql: postgres.Sql,
 ): Promise<Response> => {
-    const [stations, owned, shared] = await Promise.all([
-        getUserStations(sql, auth.userId, toUserContext(auth)).then((s) => s ?? []),
+    // Stations are NOT listed here. Their ids change whenever the taste
+    // clustering is recomputed and they cannot be deleted, so clients that
+    // cache playlists (Symfonium, SubD2000) kept undeletable ghost entries.
+    // handleGetPlaylist still answers `station:` ids a client already holds.
+    const [owned, shared] = await Promise.all([
         getOwnedPlaylists(sql, auth.userId, 'music', PLAYLIST_LIST_ACCESS),
         getSharedPlaylists(sql, auth.userId, 'music', PLAYLIST_LIST_ACCESS),
     ]);
@@ -157,10 +157,7 @@ export const handleGetPlaylists: SubsonicHandler = async (
     return subsonicOk(
         {
             playlists: {
-                playlist: [
-                    ...stations.map((s) => serializeStation(s, auth.username)),
-                    ...userPlaylists,
-                ],
+                playlist: userPlaylists,
             },
         },
         auth.format,
@@ -482,6 +479,9 @@ export const handleDeletePlaylist: SubsonicHandler = async (
 ): Promise<Response> => {
     const id = getParam(event, 'id');
     if (!id) return subsonicError(10, 'Required parameter "id" is missing.', auth.format);
+    // Stations were listed as playlists before; a client still holding one
+    // gets OK so it can drop its cached copy. Nothing is stored to delete.
+    if (id.startsWith('station:')) return subsonicPing(auth.format);
     const playlistId = parseInt(id.replace('playlist:', ''), 10);
     if (!Number.isFinite(playlistId)) return subsonicError(70, 'Playlist not found.', auth.format);
 

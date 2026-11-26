@@ -471,6 +471,33 @@ describe('OpenSubsonic playlist handlers', () => {
             playlist?: { id: string; name: string };
         };
 
+        it('getPlaylists does not list stations (they cannot be deleted; ids change)', async () => {
+            mockGetUserStations.mockResolvedValue([
+                {
+                    id: STATION_ID,
+                    label: 'Some Artist',
+                    playedTrackCount: 12,
+                    tagline: '12 tracks you love + more like them',
+                    coverTrackIds: [],
+                },
+            ]);
+            const data = await parseJson<{ playlists: { playlist: { id: string }[] } }>(
+                await handleGetPlaylists(buildMockEvent(), buildAuth(), sql),
+            );
+            expect(data.playlists.playlist.some((p) => p.id.startsWith('station:'))).toBe(false);
+        });
+
+        it('deletePlaylist answers OK for a cached station id so the client can drop it', async () => {
+            const data = await parseJson<PlaylistBody>(
+                await handleDeletePlaylist(
+                    buildMockEvent({ id: `station:${STATION_ID}` }),
+                    buildAuth(),
+                    sql,
+                ),
+            );
+            expect(data.status).toBe('ok');
+        });
+
         it('returns the station with its listed label when the id is in the current list', async () => {
             mockGetUserStations.mockResolvedValue([
                 {

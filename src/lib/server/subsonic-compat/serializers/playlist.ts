@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // OpenSubsonic Compatibility Layer — Playlist / Station Serializers
-// Stations are exposed as virtual read-only playlists.
+// Stations are not listed by getPlaylists; getPlaylist still serves a
+// `station:` id a client cached before they were removed from the list.
 
 import type { StationSummary } from '$lib/server/services/music/stations.service.js';
-import type { SubsonicPlaylist, SubsonicPlaylistWithSongs, SubsonicSong } from '../types.js';
+import type { SubsonicPlaylistWithSongs, SubsonicSong } from '../types.js';
 
 /**
  * Encode a station id as a playlist ID.
@@ -13,24 +14,6 @@ import type { SubsonicPlaylist, SubsonicPlaylistWithSongs, SubsonicSong } from '
  */
 function stationId(id: string): string {
     return `station:${id}`;
-}
-
-/**
- * Convert a StationSummary to a SubsonicPlaylist (without songs).
- * The playlist is read-only; public is set to false so clients don't try
- * to delete or modify it.
- */
-export function serializeStation(station: StationSummary, owner: string): SubsonicPlaylist {
-    return {
-        id: stationId(station.id),
-        name: station.label,
-        comment: station.tagline,
-        owner,
-        public: false,
-        songCount: station.playedTrackCount,
-        duration: 0, // duration unknown until songs are loaded
-        created: '1970-01-01T00:00:00.000Z',
-    };
 }
 
 /**
