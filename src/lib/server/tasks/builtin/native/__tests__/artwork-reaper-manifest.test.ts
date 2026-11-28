@@ -12,7 +12,11 @@
  * asserted here.
  */
 import { describe, it, expect } from 'vitest';
-import { artworkReaperTask } from '../artwork-reaper.js';
+import {
+    artworkReaperTask,
+    DEFAULT_DELETE_LIMIT,
+    DEFAULT_INSPECT_LIMIT,
+} from '../artwork-reaper.js';
 
 describe('artwork-reaper manifest', () => {
     it('is a single-concurrency maintenance task, never on the ingest lane', () => {
@@ -40,5 +44,23 @@ describe('artwork-reaper manifest', () => {
         expect(() => artworkReaperTask.inputSchema.parse({ limit: 0 })).toThrow();
         expect(() => artworkReaperTask.inputSchema.parse({ limit: 20001 })).toThrow();
         expect(() => artworkReaperTask.inputSchema.parse({ missThreshold: 0 })).toThrow();
+    });
+
+    it('defaults let a large library heal within a day', () => {
+        // Deletion needs 3 consecutive misses = 3 full passes. Prod has ~107k
+        // local artwork rows; at the old 2000/run a pass took ~2.2 days and a
+        // poster with a deleted sidecar stayed broken for about a week.
+        const rows = 107_000;
+        const hourlyRunsForThreePasses = 3 * Math.ceil(rows / DEFAULT_INSPECT_LIMIT);
+        expect(hourlyRunsForThreePasses).toBeLessThanOrEqual(24);
+        // A mass sidecar removal (prod: ~8k dead rows) must not take days to delete.
+        expect(Math.ceil(8_000 / DEFAULT_DELETE_LIMIT)).toBeLessThanOrEqual(6);
+        // Defaults stay inside what an operator may pass by hand.
+        expect(() =>
+            artworkReaperTask.inputSchema.parse({
+                limit: DEFAULT_INSPECT_LIMIT,
+                deleteLimit: DEFAULT_DELETE_LIMIT,
+            }),
+        ).not.toThrow();
     });
 });

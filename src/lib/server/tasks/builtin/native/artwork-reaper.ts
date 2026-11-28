@@ -37,10 +37,20 @@ import {
     type ArtworkMissStore,
 } from '$lib/server/services/artwork-reaper.service.js';
 
-/** Artwork rows probed on disk per cycle when the caller doesn't override it. */
-const DEFAULT_INSPECT_LIMIT = 2000;
-/** Rows deleted per cycle when the caller doesn't override it. */
-const DEFAULT_DELETE_LIMIT = 200;
+/**
+ * Artwork rows probed on disk per cycle when the caller doesn't override it.
+ *
+ * A row is deleted only on its third consecutive miss, i.e. after three full
+ * passes over the table. At 2000 a pass over a 107k-row library took ~2.2 days,
+ * so a poster whose sidecar was deleted stayed broken for about a week. Probes
+ * are cheap (2000 took ~0.3 s on prod), so 20000 makes a pass ~6 hourly runs.
+ */
+export const DEFAULT_INSPECT_LIMIT = 20000;
+/**
+ * Rows deleted per cycle when the caller doesn't override it. Sized so a mass
+ * sidecar removal (prod: ~8k dead rows) clears in a few runs, not ~40 hours.
+ */
+export const DEFAULT_DELETE_LIMIT = 2000;
 /** Consecutive confirmed misses required before a row is deleted. */
 const DEFAULT_MISS_THRESHOLD = 3;
 
