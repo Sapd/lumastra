@@ -42,6 +42,7 @@ describe('production migration registry', () => {
             { version: '16.471.0', name: 'download_events_archive_kind' },
             { version: '16.472.0', name: 'livetv_source_deleting_since' },
             { version: '16.473.0', name: 'livetv_source_category_exclusions' },
+            { version: '16.474.0', name: 'reopen_tmdb_sync_partial_rows' },
         ]);
     });
 });

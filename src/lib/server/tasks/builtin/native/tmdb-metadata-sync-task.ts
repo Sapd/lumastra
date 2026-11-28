@@ -28,7 +28,10 @@ import { registry } from '../../registry.js';
 import { withApiCallSpend } from '../../api-call-spend.js';
 import { TmdbApiError } from '$lib/server/providers/implementations/tmdb/client.js';
 import { classifyInfraError } from '../../infra-retry.js';
-import { hasRecentDeepDiscoveryListing } from '../../../database/queries/ai-sync.queries.js';
+import {
+    hasFullTmdbDetail,
+    hasRecentDeepDiscoveryListing,
+} from '../../../database/queries/ai-sync.queries.js';
 
 const SOFT_TIMEOUT_REASON = 'tmdb-metadata-sync soft-timeout — winding down before hard cap';
 
@@ -439,6 +442,10 @@ export const tmdbMetadataSyncRealTask = defineTask<
             const onTmdbSuccess = useCoverageTable
                 ? async (mediaItemId: string): Promise<void> => {
                       try {
+                          // The sweep writes only a partial TMDB row. Leave the
+                          // stage open until the per-item sync has stored the
+                          // full detail (poster, images), or that never runs.
+                          if (!(await hasFullTmdbDetail(ctx.sql, mediaItemId))) return;
                           await upsertCompletedRow(ctx.sql, {
                               mediaItemId,
                               stageId: 'tmdb-metadata-sync',

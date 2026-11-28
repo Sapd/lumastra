@@ -140,6 +140,7 @@ let _capturedListDepth: string | undefined;
 
 const deepListingMock = vi.hoisted(() => ({
     hasRecentDeepDiscoveryListing: vi.fn<() => Promise<boolean>>(async () => true),
+    hasFullTmdbDetail: vi.fn<() => Promise<boolean>>(async () => true),
 }));
 vi.mock('$lib/server/database/queries/ai-sync.queries.js', () => deepListingMock);
 let _abortReasons: string[] = [];
@@ -512,6 +513,22 @@ describe('tmdb-metadata-sync: sweep path fires upsertCompletedRow when authorita
             stageId: 'tmdb-metadata-sync',
             processingVersion: 1,
         });
+    });
+
+    it('leaves the stage open when the item has only the partial sweep row', async () => {
+        // The sweep never stores poster_path/images. Marking the stage
+        // completed on such a row meant the per-item full fetch never ran, and
+        // 568 owned movies on prod had no TMDB poster candidate at all.
+        deepListingMock.hasFullTmdbDetail.mockResolvedValueOnce(false);
+        const rec = makeRecordingSql();
+
+        await tmdbMetadataSyncRealTask.execute(makeCtx({}, rec.sql));
+
+        expect(deepListingMock.hasFullTmdbDetail).toHaveBeenCalledWith(
+            rec.sql,
+            'sweep-item-uuid-aaaa',
+        );
+        expect(stageState.upsertCompletedRow).not.toHaveBeenCalled();
     });
 
     it('onSuccess closure is passed to generator.sync (not undefined)', async () => {

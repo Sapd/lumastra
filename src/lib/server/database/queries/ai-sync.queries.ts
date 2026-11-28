@@ -1136,3 +1136,29 @@ export async function getTvSeriesByJellyfinIds(
           AND jf_ext.external_id = ANY(${jellyfinIds})
     `;
 }
+
+/**
+ * Whether the stored TMDB row of an item carries the full detail payload.
+ *
+ * The discovery sweep merges only a fixed field list (cast, popularity,
+ * keywords, ...) into `provider_metadata`, never `poster_path`/`images`/`id`.
+ * Only the per-item sync stores the full detail, which is what registers the
+ * TMDB poster candidates (trigger `image_metadata_capture_trigger`). The sweep
+ * must therefore not mark the item's `tmdb-metadata-sync` stage completed on a
+ * row that lacks the full payload, or the per-item fetch never runs: on prod
+ * 568 owned movies kept such a row from 2026-01 and showed no poster once
+ * their local `folder.jpg` was gone.
+ *
+ * Key presence, not a value: TMDB sends `poster_path: null` for a title
+ * without a poster, and that row is complete.
+ */
+export async function hasFullTmdbDetail(sql: postgres.Sql, mediaItemId: string): Promise<boolean> {
+    const [row] = await sql<{ full: boolean }[]>`
+        SELECT EXISTS (
+            SELECT 1 FROM provider_metadata
+            WHERE media_id = ${mediaItemId}::uuid AND provider = 'tmdb'
+              AND metadata ? 'poster_path'
+        ) AS full
+    `;
+    return row?.full ?? false;
+}
