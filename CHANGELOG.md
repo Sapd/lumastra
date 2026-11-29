@@ -20,6 +20,11 @@ The iPhone, iPad and Apple TV apps have their own version numbers. Their notes a
 
 Live TV proxy: no update needed
 
+### Changed
+
+- Live TV cards under Active Streams on the home page show a recent frame of the channel (updated
+  every 30 seconds) and the channel logo in place of its name. Hover the card to see the name.
+
 ### Fixed
 
 - Subsonic apps such as Symfonium and SubD2000 no longer show music stations as playlists that
