@@ -325,6 +325,7 @@ const APP_OWNED = [
     'services/hls/vod-playlist.ts',
     'services/image-proxy/cache.ts',
     'services/library-backdrop.service.ts',
+    'services/livetv/live-frame.service.ts', // reads its own ffmpeg output in a mkdtemp dir
     'services/music/cover-collage.service.ts',
     'services/music-transcode/progressive.ts',
     'services/music-transcode/route-handler.ts',

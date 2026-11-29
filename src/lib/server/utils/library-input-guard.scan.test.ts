@@ -77,6 +77,10 @@ const UNGUARDED_SPAWNS: Record<string, { count: number; reason: string }> = {
         count: 1,
         reason: 'input is a thumbnail piped on stdin',
     },
+    'src/lib/server/services/livetv/live-frame.service.ts': {
+        count: 1,
+        reason: 'input is a Live TV ingest segment in a mkdtemp dir, opened with an explicit -f mpegts',
+    },
     'src/lib/server/services/transcoding/hardware-detection.ts': {
         count: 1,
         reason: 'encoder probes over a lavfi source',

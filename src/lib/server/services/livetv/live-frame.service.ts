@@ -20,6 +20,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getStreamProxyClient } from './stream-proxy-client.js';
 import { spawnFFmpegSafely } from '$lib/server/utils/ffmpeg-spawn.js';
+import {
+    readBoundedResponseBytes,
+    readBoundedResponseText,
+} from '$lib/server/utils/bounded-response.js';
 import { isUuid } from '$lib/server/utils/media-key-parser.js';
 import { Logger } from '$lib/server/utils/logger.js';
 
@@ -33,6 +37,7 @@ export const MISS_TTL_MS = 10_000;
 const CACHE_MAX = 64;
 /** A single ingest segment is a few seconds; anything larger is not one. */
 const SEGMENT_MAX_BYTES = 32 * 1024 * 1024;
+const PLAYLIST_MAX_BYTES = 256 * 1024;
 const FRAME_MAX_BYTES = 2 * 1024 * 1024;
 const FFMPEG_TIMEOUT_MS = 8_000;
 const SEGMENT_NAME_RE = /^segment-\d+\.ts$/;
@@ -70,13 +75,6 @@ export function newestSegmentName(playlist: string): string | null {
     return null;
 }
 
-async function readCapped(response: Response, maxBytes: number): Promise<Buffer | null> {
-    const length = Number(response.headers.get('content-length'));
-    if (Number.isFinite(length) && length > maxBytes) return null;
-    const body = Buffer.from(await response.arrayBuffer());
-    return body.length > 0 && body.length <= maxBytes ? body : null;
-}
-
 async function decodeFrame(segment: Buffer, feedId: string): Promise<Buffer | null> {
     const dir = await mkdtemp(join(tmpdir(), 'lumastra-livetv-frame-'));
     try {
@@ -98,6 +96,8 @@ async function decodeFrame(segment: Buffer, feedId: string): Promise<Buffer | nu
                 '-map',
                 '0:v:0',
                 '-frames:v',
+                '1',
+                '-update',
                 '1',
                 '-vf',
                 'scale=640:-2',
@@ -137,13 +137,16 @@ async function captureFrame(feedId: string): Promise<Buffer | null> {
         AbortSignal.timeout(3_000),
     );
     if (!playlistResponse.ok) return null;
-    const name = newestSegmentName(await playlistResponse.text());
+    const name = newestSegmentName(
+        await readBoundedResponseText(playlistResponse, PLAYLIST_MAX_BYTES),
+    );
     if (!name) return null;
 
     const segmentResponse = await proxy.proxyHlsSegment(feedId, name, AbortSignal.timeout(5_000));
     if (!segmentResponse.ok) return null;
-    const segment = await readCapped(segmentResponse, SEGMENT_MAX_BYTES);
-    if (!segment) return null;
+    // An oversized body throws ResponseTooLargeError: a miss, like any capture failure.
+    const segment = await readBoundedResponseBytes(segmentResponse, SEGMENT_MAX_BYTES);
+    if (segment.length === 0) return null;
     return decodeFrame(segment, feedId);
 }
 

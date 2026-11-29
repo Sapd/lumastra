@@ -518,9 +518,35 @@ describe('LiveSessionSection Live TV card', () => {
         expect(
             [...container.querySelectorAll('img')].some((img) => img.src.includes('/channel-logo')),
         ).toBe(true);
-        expect(container.querySelector('img.max-h-8')).toBeNull();
+        // The channel logo stands in for the name; a missing logo must 404 to the text name.
+        const logo = container.querySelector<HTMLImageElement>('img.max-h-8');
+        expect(logo?.getAttribute('src')).toContain('/channel-logo');
+        expect(logo?.getAttribute('src')).toContain('fallback=none');
+        // No feed id: no frame is requested.
+        expect(container.querySelector('img[src*="/frame?t="]')).toBeNull();
         await fireEvent.click(container.querySelector('[role="button"]')!);
         expect(navigate).toHaveBeenCalledWith(expect.stringContaining(`/watch/${stationId}`));
+    });
+
+    it('shows a recent frame of the streaming feed and hides it when it fails to load', async () => {
+        const stationId = '550e8400-e29b-41d4-a716-446655440000';
+        const feedId = '660e8400-e29b-41d4-a716-446655440000';
+        const { container } = renderWithSession(
+            musicSession({
+                id: stationId,
+                mediaItemId: stationId,
+                mediaType: 'tvchannel',
+                title: 'Channel HD',
+                liveTvFeedId: feedId,
+            }),
+        );
+        const frame = container.querySelector<HTMLImageElement>('img[src*="/frame?t="]');
+        expect(frame?.getAttribute('src')).toContain(`/api/livetv/channels/${feedId}/frame?t=`);
+        // No logo: the name stays as text.
+        expect(container.querySelector('img.max-h-8')).toBeNull();
+        expect(container.textContent).toContain('Channel HD');
+        await fireEvent.error(frame!);
+        expect(container.querySelector('img[src*="/frame?t="]')).toBeNull();
     });
 });
 
