@@ -418,6 +418,8 @@ const SessionLiveTvSchema = z.object({
     liveTvNextProgramName: z.string().optional().describe('LiveTV next program'),
     /** When next program starts */
     liveTvNextProgramStartTime: z.string().optional().describe('LiveTV next program start'),
+    /** Feed the stream proxy is playing; the Active Streams card asks it for a recent frame. */
+    liveTvFeedId: z.string().optional().describe('LiveTV feed id the proxy is streaming'),
     /** Adaptive-bitrate state: the variant playing now and the ladder (Live TV and adaptive VOD). */
     adaptive: SessionAdaptiveSchema.optional().describe(
         'Adaptive-bitrate state: the variant playing now, the ladder and recent switches',

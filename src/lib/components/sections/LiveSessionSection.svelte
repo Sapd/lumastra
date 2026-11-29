@@ -230,6 +230,8 @@
         liveTvProgramProgressPercent?: number;
         liveTvNextProgramName?: string;
         liveTvNextProgramStartTime?: string;
+        /** Feed the stream proxy plays; source of the live frame backdrop. */
+        liveTvFeedId?: string;
         /** Adaptive-bitrate state: the variant playing now and the ladder. */
         adaptive?: SessionAdaptive;
         isPrivate?: boolean;
@@ -596,6 +598,8 @@
         // Precomputed values to avoid duplicate function calls in template
         logoUrl: string | null;
         episodeBackdropUrl: string | null;
+        /** Recent still of a streaming Live TV feed, without the refresh query. */
+        frameUrl: string | null;
         resolution: string;
         /** Audio format badge ("FLAC 96kHz", "MP3 320") — music sessions only. */
         musicFormat: string;
@@ -622,8 +626,18 @@
             // Square artwork already identifies music and audiobooks. Neither
             // surface has movie/TV-style logo art, and asking the generic logo
             // endpoint for an audiobook resolves to the popcorn placeholder.
-            logoUrl: isSquareArt ? null : getLogoUrl(session),
+            // Live TV: the channel logo stands in for the name (name on hover),
+            // like a movie logo; no logo keeps the text name.
+            logoUrl: isTvChannel(session.mediaType)
+                ? getChannelLogoUrl(session)
+                : isSquareArt
+                  ? null
+                  : getLogoUrl(session),
             episodeBackdropUrl: isMusicSession ? null : getEpisodeBackdropUrl(session),
+            frameUrl:
+                isTvChannel(session.mediaType) && session.liveTvFeedId
+                    ? `/api/livetv/channels/${encodeURIComponent(session.liveTvFeedId)}/frame`
+                    : null,
             resolution: isMusicSession
                 ? ''
                 : getFriendlyResolution(session.playVideoWidth, session.playVideoHeight),
@@ -799,6 +813,21 @@
 
         return null;
     }
+
+    /** The channel's own logo only: `fallback=none` makes a missing one 404 to the text name. */
+    function getChannelLogoUrl(session: StreamSession): string | null {
+        const url = pickVariant(session.images?.primary, 'card');
+        if (!url) return null;
+        return `${url}${url.includes('?') ? '&' : '?'}fallback=none`;
+    }
+
+    // Live TV frame backdrop: refreshed every FRAME_REFRESH_MS (the server keeps
+    // a frame for 30 s). A failed load hides the frame until the next refresh,
+    // so the channel art underneath shows instead.
+    const FRAME_REFRESH_MS = 30_000;
+    let frameTick = $state(Math.floor(Date.now() / FRAME_REFRESH_MS));
+    let frameFailedTick: Record<string, number> = $state({});
+    let frameLoaded: Record<string, boolean> = $state({});
 
     // Track which sessions have logo load errors (fallback to title)
     // Using object instead of Set to avoid creating new objects on update
@@ -1556,6 +1585,8 @@
                     delete clientTimeBaseTimestamps[id];
                     delete logoErrors[id];
                     delete episodeBackdropErrors[id];
+                    delete frameFailedTick[id];
+                    delete frameLoaded[id];
                 }
             });
 
@@ -1702,6 +1733,8 @@
             // Skip time updates when tab is hidden
             if (document.hidden) return;
             updateClientTimes();
+            const tick = Math.floor(Date.now() / FRAME_REFRESH_MS);
+            if (tick !== frameTick) frameTick = tick;
         }, 1000);
 
         // Refresh data when tab becomes visible again
@@ -1981,6 +2014,24 @@
                                                     episodeBackdropErrors = episodeBackdropErrors;
                                                 }} />
                                         {/if}
+                                    {/if}
+
+                                    <!-- Live TV: a recent frame of the stream over the channel art -->
+                                    {#if itemsById[session.__id].frameUrl && frameFailedTick[session.__id] !== frameTick}
+                                        <img
+                                            src="{itemsById[session.__id].frameUrl}?t={frameTick}"
+                                            alt=""
+                                            aria-hidden="true"
+                                            class="absolute inset-0 w-full h-full object-cover transition-[opacity,transform] duration-500"
+                                            class:opacity-0={!frameLoaded[session.__id]}
+                                            class:scale-105={hoveredSessionId === session.__id}
+                                            onload={() => {
+                                                frameLoaded[session.__id] = true;
+                                            }}
+                                            onerror={() => {
+                                                frameFailedTick[session.__id] = frameTick;
+                                                frameLoaded[session.__id] = false;
+                                            }} />
                                     {/if}
 
                                     <!-- Buffering indicator — shown while position not yet reported -->

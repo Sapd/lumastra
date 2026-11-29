@@ -286,6 +286,7 @@ async function buildLiveTvSessions(scope: string): Promise<StreamSession[]> {
                 streamProgress: progress,
                 liveTvNextProgramName: guide?.next?.title,
                 liveTvNextProgramStartTime: guide?.next?.startTime,
+                liveTvFeedId: s.feedId,
             };
         });
     return sessions;

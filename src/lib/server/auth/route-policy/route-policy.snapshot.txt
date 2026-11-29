@@ -1821,6 +1821,7 @@
 /api/lists POST user  <- /api/lists/**
 /api/lists/[list_id] GET user  <- /api/lists/**
 /api/livetv/availability GET user  <- /api/livetv/**
+/api/livetv/channels/[id]/frame GET user  <- /api/livetv/**
 /api/livetv/channels/[id]/stream/[segment] GET user  <- /api/livetv/**
 /api/livetv/channels/[id]/stream/a/[output]/[segment] GET user  <- /api/livetv/**
 /api/livetv/channels/[id]/stream/a/[output]/playlist.m3u8 GET user  <- /api/livetv/**
