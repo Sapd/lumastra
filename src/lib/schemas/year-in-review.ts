@@ -73,7 +73,12 @@ export const YearInReviewSchema = z
         topGenres: z
             .array(
                 z.object({
-                    name: z.string().describe('Genre name'),
+                    name: z.string().describe('Genre name (English)'),
+                    genreId: z
+                        .number()
+                        .int()
+                        .optional()
+                        .describe('TMDB genre id, for a name in the client language'),
                     percentage: z.number().describe('Share of watch time (%)'),
                 }),
             )

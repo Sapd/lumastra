@@ -212,7 +212,7 @@ export async function buildYearInReview(
         journey: buildJourney(candidates, surface),
         topGenres: genres.genres
             .slice(0, 3)
-            .map((g) => ({ name: g.genreName, percentage: g.percentage })),
+            .map((g) => ({ name: g.genreName, genreId: g.genreId, percentage: g.percentage })),
         peakWeekday: rhythm.peakWeekday,
         peakHour: rhythm.peakHour,
         typicalWindow: rhythm.window,

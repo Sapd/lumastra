@@ -187,7 +187,9 @@ describe('buildYearInReview', () => {
 
     function mockRest(): void {
         stats.getTopTitles.mockResolvedValue({ shows: [], movies: [] });
-        stats.getGenreStats.mockResolvedValue({ genres: [] });
+        stats.getGenreStats.mockResolvedValue({
+            genres: [{ genreId: 99, genreName: 'Documentary', percentage: 40 }],
+        });
         stats.getYearJourneyCandidates.mockResolvedValue([]);
     }
 
@@ -223,6 +225,7 @@ describe('buildYearInReview', () => {
         expect(r?.favoriteActor?.titles).toHaveLength(4);
         expect(r?.favoriteDirector).toBeUndefined();
         expect(r?.decades?.topDecade).toBe(2000);
+        expect(r?.topGenres).toEqual([{ name: 'Documentary', genreId: 99, percentage: 40 }]);
     });
 
     it('is null below the visible minimum, without asking for anything else', async () => {

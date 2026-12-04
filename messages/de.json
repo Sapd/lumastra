@@ -2786,7 +2786,6 @@
     "year_in_review_all_stats": "Alle Statistiken",
     "year_in_review_open": "Dein Jahresrückblick {year}",
     "year_in_review_card_position": "Karte {current} von {total}",
-    "year_in_review_load_failed": "Dein Jahresrückblick konnte nicht geladen werden.",
     "year_in_review_dismiss_failed": "Deine Auswahl konnte nicht gespeichert werden. Bitte versuche es erneut.",
     "year_in_review_binge_title": "Dein größter Binge-Tag",
     "year_in_review_binge_body": "{title} an einem einzigen Tag",

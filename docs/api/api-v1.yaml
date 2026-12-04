@@ -191950,7 +191950,10 @@ components:
             properties:
               name:
                 type: string
-                description: Genre name
+                description: Genre name (English)
+              genreId:
+                description: TMDB genre id, for a name in the client language
+                type: integer
               percentage:
                 type: number
                 description: Share of watch time (%)

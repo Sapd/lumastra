@@ -2818,7 +2818,6 @@
     "year_in_review_all_stats": "All statistics",
     "year_in_review_open": "Your {year} in review",
     "year_in_review_card_position": "Card {current} of {total}",
-    "year_in_review_load_failed": "Could not load your year in review.",
     "year_in_review_dismiss_failed": "Could not save your choice. Please try again.",
     "year_in_review_binge_title": "Your biggest binge",
     "year_in_review_binge_body": "of {title}, in a single day",
