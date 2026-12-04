@@ -7,6 +7,7 @@
     import type { GenreStats } from '$lib/types/personal-stats';
     import ActivityChart from '$lib/components/ActivityChart.svelte';
     import * as m from '$lib/paraglide/messages';
+    import { genreLabel } from '$lib/constants/genres';
 
     interface Props {
         data: GenreStats;
@@ -23,7 +24,7 @@
     // Transform data for chart — mirrors topGenres exactly
     let chartData = $derived(
         topGenres.map((genre) => ({
-            label: genre.genreName,
+            label: genreLabel(genre.genreId, genre.genreName),
             count: genre.contentCount,
             minutes: Math.round(genre.totalSeconds / 60),
             percentage: genre.percentage,
@@ -39,7 +40,9 @@
             </h3>
             {#if hasGenres}
                 <p class="text-muted">
-                    {m.stats_genre_favorite({ genre: data.topGenre })}
+                    {m.stats_genre_favorite({
+                        genre: genreLabel(data.genres[0]?.genreId, data.topGenre),
+                    })}
                 </p>
             {:else}
                 <p class="text-muted">{m.stats_genre_no_data()}</p>
@@ -72,11 +75,14 @@
         <div class="mt-4 space-y-2">
             {#each topGenres as genre (genre.genreName)}
                 <div class="between text-sm">
-                    <span class="text-gray-300 min-w-0 truncate mr-2">{genre.genreName}</span>
+                    <span class="text-gray-300 min-w-0 truncate mr-2">
+                        {genreLabel(genre.genreId, genre.genreName)}
+                    </span>
                     <div class="flex items-center gap-3 flex-shrink-0">
                         <span class="text-gray-500">{genre.totalFormatted}</span>
-                        <span class="text-purple-400 font-medium w-12 text-right"
-                            >{genre.percentage}%</span>
+                        <span class="text-purple-400 font-medium w-12 text-right">
+                            {genre.percentage}%
+                        </span>
                     </div>
                 </div>
             {/each}

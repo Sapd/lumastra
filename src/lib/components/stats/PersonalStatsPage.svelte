@@ -4,6 +4,7 @@
 -->
 
 <script lang="ts">
+    import { genreLabel } from '$lib/constants/genres';
     import { onMount } from 'svelte';
     import { apiGet } from '$lib/api/client';
     import type {
@@ -351,7 +352,7 @@
                                 data={tasteProfileData.stats}
                                 genres={(genresData?.stats?.genres ?? [])
                                     .slice(0, 6)
-                                    .map((g) => g.genreName)}
+                                    .map((g) => genreLabel(g.genreId, g.genreName))}
                                 keywords={(keywordsData?.stats?.keywords ?? [])
                                     .slice(0, 8)
                                     .map((k) => k.keyword)} />

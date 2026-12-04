@@ -87,3 +87,41 @@ function getGenreName(id: number): string {
 export function getGenreNames(genreIds: number[]): string[] {
     return genreIds.map((id) => getGenreName(id)).filter((name) => name !== m.genre_unknown());
 }
+
+/** TMDB's TV-only genre ids (the movie ids are in getGenreName). */
+function getTvGenreName(id: number): string | undefined {
+    switch (id) {
+        case 10759:
+            return m.genre_action_adventure();
+        case 10762:
+            return m.genre_kids();
+        case 10763:
+            return m.genre_news();
+        case 10764:
+            return m.genre_reality();
+        case 10765:
+            return m.genre_scifi_fantasy();
+        case 10766:
+            return m.genre_soap();
+        case 10767:
+            return m.genre_talk();
+        case 10768:
+            return m.genre_war_politics();
+        case 10770:
+            return m.genre_tv_movie();
+        default:
+            return undefined;
+    }
+}
+
+/**
+ * A genre's name in the user's language, for display: TMDB movie and TV ids
+ * are translated, anything else keeps `fallback` (the server's name).
+ */
+export function genreLabel(id: number | null | undefined, fallback: string): string {
+    if (id == null) return fallback;
+    const tv = getTvGenreName(id);
+    if (tv) return tv;
+    const name = getGenreName(id);
+    return name === m.genre_unknown() ? fallback : name;
+}

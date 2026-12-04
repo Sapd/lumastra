@@ -26,7 +26,7 @@
     import { getLocale } from '$lib/paraglide/runtime';
     import { getCatalogImageUrl, getCatalogPosterSrcSet } from '$lib/utils/image-utils';
     import { resolve } from '$lib/paths';
-    import { getGenreNames } from '$lib/constants/genres';
+    import { genreLabel } from '$lib/constants/genres';
     import type { YearInReview, YearInReviewTitle } from '$lib/schemas/year-in-review';
 
     interface Props {
@@ -78,13 +78,6 @@
     function hours(ms: number): string {
         const h = ms / 3_600_000;
         return h.toLocaleString(locale, { maximumFractionDigits: h < 10 ? 1 : 0 });
-    }
-
-    /** The user's language for TMDB's genres; the server's name for TV-only ones. */
-    function genreLabel(genre: { name: string; genreId?: number }): string {
-        return (
-            (genre.genreId != null ? getGenreNames([genre.genreId])[0] : undefined) ?? genre.name
-        );
     }
 
     function num(n: number): string {
@@ -1010,7 +1003,7 @@
                                         </span>
                                         <span
                                             class="mt-1 max-w-[85%] text-center text-sm font-bold leading-tight">
-                                            {genreLabel(genre)}
+                                            {genreLabel(genre.genreId, genre.name)}
                                         </span>
                                     </li>
                                 {/each}
