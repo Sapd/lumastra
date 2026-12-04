@@ -32,6 +32,7 @@ export const ServerFeaturesSchema = z
         socialReviews: z.boolean(),
         comments: z.boolean(),
         personalStats: z.boolean(),
+        yearInReview: z.boolean(),
         avatarUpload: z.boolean(),
         gravatar: z.boolean(),
         autoLyrics: z.boolean(),

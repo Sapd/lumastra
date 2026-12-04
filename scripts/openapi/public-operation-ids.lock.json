@@ -124,6 +124,8 @@
     "DELETE /me/series-follows/{seriesId}": "unfollowSeries",
     "PUT /me/series-follows/{seriesId}": "followSeries",
     "GET /me/stats": "getMyStats",
+    "GET /me/year-in-review": "getMyYearInReview",
+    "PUT /me/year-in-review/dismissal": "dismissMyYearInReview",
     "GET /media": "listMedia",
     "POST /media/batch": "listMediaByHandles",
     "DELETE /media/{id}": "deleteMediaItem",

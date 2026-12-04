@@ -1880,6 +1880,8 @@
 /api/me/series-follows GET user  <- /api/me/**
 /api/me/series-follows/[seriesId] DELETE user  <- /api/me/**
 /api/me/series-follows/[seriesId] PUT user  <- /api/me/**
+/api/me/year-in-review GET user  <- /api/me/**
+/api/me/year-in-review/dismissal PUT user  <- /api/me/**
 /api/media-details GET user  <- /api/media-details/**
 /api/media/[id] GET user  <- /api/media/**
 /api/media/[id]/annotations GET user  <- /api/media/**
@@ -2652,6 +2654,8 @@
 /api/v1/me/series-follows/[seriesId] DELETE user  <- /api/v1/me/**
 /api/v1/me/series-follows/[seriesId] PUT user  <- /api/v1/me/**
 /api/v1/me/stats GET user  <- /api/v1/me/**
+/api/v1/me/year-in-review GET user  <- /api/v1/me/**
+/api/v1/me/year-in-review/dismissal PUT user  <- /api/v1/me/**
 /api/v1/media GET user  <- /api/v1/**
 /api/v1/media/[id] DELETE user  <- /api/v1/**
 /api/v1/media/[id] GET user  <- /api/v1/**

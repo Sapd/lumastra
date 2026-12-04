@@ -25,6 +25,7 @@
     import UserMenuPopover from '$lib/components/user-menu/UserMenuPopover.svelte';
     import LibrarySetupNotice from '$lib/components/LibrarySetupNotice.svelte';
     import PinnedAnnouncementsBanner from '$lib/components/PinnedAnnouncementsBanner.svelte';
+    import YearInReviewLauncher from '$lib/components/year-in-review/YearInReviewLauncher.svelte';
     import Search from '$lib/Search.svelte';
     import UpcomingEpisodes from '$lib/UpcomingEpisodes.svelte';
     import HolidayRecommendations from '$lib/HolidayRecommendations.svelte';
@@ -962,6 +963,8 @@
 </svelte:head>
 
 <svelte:window onkeydown={handleKeydown} />
+
+<YearInReviewLauncher />
 
 {#if serverHeroState === 'onboarding'}
     <LibrarySetupNotice isAdmin={data.isAdmin} />

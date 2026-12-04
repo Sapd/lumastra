@@ -139,6 +139,8 @@ export const PUBLIC_TAXONOMY: TaxonomyGroup[] = [
                     'POST /me/pats': 'createMyAccessToken',
                     'DELETE /me/pats/{id}': 'revokeMyAccessToken',
                     'GET /me/stats': 'getMyStats',
+                    'GET /me/year-in-review': 'getMyYearInReview',
+                    'PUT /me/year-in-review/dismissal': 'dismissMyYearInReview',
                     'GET /me/privacy': 'getMyPrivacy',
                     'PATCH /me/privacy': 'updateMyPrivacy',
                     'GET /me/resume-handoff': 'getMyResumeHandoff',

@@ -35,6 +35,7 @@
     import TasteProfile from './TasteProfile.svelte';
     import FunRecordsComponent from './FunRecords.svelte';
     import TopTitles from './TopTitles.svelte';
+    import YearInReviewButton from '$lib/components/year-in-review/YearInReviewButton.svelte';
     import EmptyStatsState from './EmptyStatsState.svelte';
     import * as m from '$lib/paraglide/messages';
 
@@ -195,6 +196,11 @@
                 {/if}
             </h1>
             <p class="text-gray-400 mt-1">{m.stats_subtitle()}</p>
+            {#if isOwnStats}
+                <div class="mt-3">
+                    <YearInReviewButton />
+                </div>
+            {/if}
         </div>
 
         <!-- Period Selector -->

@@ -121,6 +121,60 @@ function resolveAppTimezone(): string {
         return 'Europe/Berlin';
     }
 }
+/** One candidate for a month of the year-in-review journey (see getYearJourneyCandidates). */
+export interface YearJourneyCandidate {
+    /** Calendar month, 1-12, in the app timezone. */
+    month: number;
+    internalId: string;
+    title: string;
+    mediaType: 'movie' | 'series';
+    seconds: number;
+    monthSeconds: number;
+}
+
+/** A title watched in a year, episodes rolled up to their series (see getYearHighlights). */
+export interface YearHighlightTitle {
+    internalId: string;
+    title: string;
+    mediaType: 'movie' | 'series';
+    /** Release year (a series' first year), when the catalog knows it. */
+    year?: number;
+    /** Watch time in the year. */
+    seconds: number;
+}
+
+/** A person credited on several of the year's titles. */
+export interface YearHighlightPerson {
+    name: string;
+    /** The year's titles they are credited on, most watched first. */
+    titles: YearHighlightTitle[];
+}
+
+/** The year-in-review facts beyond the overview stats (see getYearHighlights). */
+export interface YearHighlights {
+    /** Every title of the year the caller may see, most watched first. */
+    titles: YearHighlightTitle[];
+    /** The local day with the most episodes of one series. */
+    binge?: { show: YearHighlightTitle; episodes: number; date: string };
+    /** Series whose every episode on this server is now watched, the last of them in the year. */
+    finished: YearHighlightTitle[];
+    /** Series dropped early: half or less watched, 6+ episodes, nothing for 60 days. */
+    abandoned: { show: YearHighlightTitle; watched: number; total: number }[];
+    /** The actor in the most of the year's titles (top-billed only), with 3+ titles. */
+    actor?: YearHighlightPerson;
+    /** The director of the most of the year's movies, with 2+ movies. */
+    director?: YearHighlightPerson;
+}
+
+/** Year-in-review thresholds; a card is left out below them. */
+const HIGHLIGHT_ACTOR_MIN_TITLES = 3;
+const HIGHLIGHT_DIRECTOR_MIN_TITLES = 2;
+/** Only the first credits count: crowd extras and cameos must not win "favourite actor". */
+const HIGHLIGHT_ACTOR_TOP_BILLING = 5;
+const HIGHLIGHT_BINGE_MIN_EPISODES = 3;
+const HIGHLIGHT_ABANDONED_MIN_EPISODES = 6;
+const HIGHLIGHT_ABANDONED_IDLE_DAYS = 60;
+
 const APP_TIMEZONE = resolveAppTimezone();
 
 /**
@@ -339,6 +393,48 @@ export function accessFingerprint(access: MediaAccessBoundary): string {
  */
 function hasAccessRestrictions(access: MediaAccessBoundary): boolean {
     return !isUnrestricted(access);
+}
+
+/**
+ * The person credited (in `role`) on the most of the year's titles, ties broken
+ * by the watch time of those titles, then by name. Directors count on movies
+ * only: series rarely carry one, and an episode director is not the show's.
+ * Undefined below `minTitles`.
+ */
+export function topPerson(
+    credits: { media_id: string; name: string; role: 'actor' | 'director' }[],
+    titles: Map<string, YearHighlightTitle>,
+    role: 'actor' | 'director',
+    minTitles: number,
+): YearHighlightPerson | undefined {
+    const byName = new Map<string, { name: string; titles: YearHighlightTitle[] }>();
+    for (const c of credits) {
+        if (c.role !== role) continue;
+        const title = titles.get(c.media_id);
+        if (!title || (role === 'director' && title.mediaType !== 'movie')) continue;
+        // "Jane Doe" and "jane doe " from two titles' sources are one person.
+        const key = c.name.trim().replace(/\s+/g, ' ').toLowerCase();
+        const entry = byName.get(key) ?? { name: c.name.trim(), titles: [] };
+        if (!entry.titles.includes(title)) entry.titles.push(title);
+        byName.set(key, entry);
+    }
+    const seconds = (list: YearHighlightTitle[]): number =>
+        list.reduce((sum, t) => sum + t.seconds, 0);
+    let best: YearHighlightPerson | undefined;
+    for (const { name, titles: list } of byName.values()) {
+        if (list.length < minTitles) continue;
+        if (
+            !best ||
+            list.length > best.titles.length ||
+            (list.length === best.titles.length &&
+                (seconds(list) > seconds(best.titles) ||
+                    (seconds(list) === seconds(best.titles) && name < best.name)))
+        ) {
+            best = { name, titles: list };
+        }
+    }
+    if (best) best.titles = [...best.titles].sort((a, b) => b.seconds - a.seconds);
+    return best;
 }
 
 class PersonalStatsService {
@@ -1848,6 +1944,295 @@ class PersonalStatsService {
             .map(toShow);
 
         return { movies, shows };
+    }
+
+    /**
+     * Per calendar month of `year` (APP_TIMEZONE), the titles watched most:
+     * episodes roll up to their series, movies stand alone. Returns up to three
+     * candidates per month, best first. Titles outside the caller's boundary are
+     * dropped BEFORE the cut, so a month whose leader the caller may not see falls
+     * back to the next title instead of disappearing. `monthSeconds` is the
+     * month's whole VOD time (the user's own viewing), for relative thresholds.
+     * The year is bounded in APP_TIMEZONE too, so a session at 00:30 on 1 January
+     * belongs to the new year's January, not the old one's.
+     */
+    async getYearJourneyCandidates(
+        userId: UserId,
+        year: number,
+        access: MediaAccessBoundary,
+    ): Promise<YearJourneyCandidate[]> {
+        if (!this.isAvailable()) {
+            throw new Error('Database not available');
+        }
+        type Row = {
+            month: number;
+            root_id: string;
+            title: string;
+            media_type: 'movie' | 'series';
+            seconds: string | number;
+            month_seconds: string | number;
+        };
+        const rows = await this.sql!<Row[]>`
+			WITH scoped AS (
+				SELECT EXTRACT(MONTH FROM wh.session_start_time AT TIME ZONE ${APP_TIMEZONE})::int AS month,
+					COALESCE(series.id, mi.id) AS root_id,
+					COALESCE(series.title, mi.title) AS title,
+					CASE WHEN series.id IS NOT NULL THEN 'series' ELSE 'movie' END AS media_type,
+					${effectiveSeconds(this.sql!, 'wh')} AS seconds
+				FROM watch_history wh
+				JOIN media_items mi ON mi.id = wh.media_id
+				LEFT JOIN media_items season
+					ON mi.media_type = 'episode' AND season.id = mi.parent_id AND season.media_type = 'season'
+				LEFT JOIN media_items series
+					ON series.id = season.parent_id AND series.media_type = 'tv'
+				WHERE wh.user_id = ${userId}
+					AND wh.media_type IN ('movie', 'episode')
+					AND wh.actual_watch_time_seconds >= ${MIN_SESSION_SECONDS}
+					AND wh.session_start_time >= make_timestamptz(${year}, 1, 1, 0, 0, 0, ${APP_TIMEZONE})
+					AND wh.session_start_time < make_timestamptz(${year + 1}, 1, 1, 0, 0, 0, ${APP_TIMEZONE})
+					-- An episode whose season/series rows are missing has no
+					-- series to roll up to; it must not pose as a movie.
+					AND (mi.media_type = 'movie' OR series.id IS NOT NULL)
+			)
+			SELECT month, root_id::text AS root_id, MAX(title) AS title, MAX(media_type) AS media_type,
+				SUM(seconds) AS seconds,
+				SUM(SUM(seconds)) OVER (PARTITION BY month) AS month_seconds
+			FROM scoped
+			GROUP BY month, root_id
+			ORDER BY month, SUM(seconds) DESC, root_id
+		`;
+
+        let allowed: Set<string> | null = null;
+        if (this.sql && hasAccessRestrictions(access)) {
+            const { filterAccessibleMediaIds } = await import('../utils/media-access-batch.js');
+            allowed = await filterAccessibleMediaIds(
+                this.sql,
+                [...new Set(rows.map((r) => r.root_id))],
+                access,
+            );
+        }
+        const perMonth = new Map<number, number>();
+        const out: YearJourneyCandidate[] = [];
+        for (const r of rows) {
+            if (allowed && !allowed.has(r.root_id)) continue;
+            const month = Number(r.month);
+            const taken = perMonth.get(month) ?? 0;
+            if (taken >= 3) continue;
+            perMonth.set(month, taken + 1);
+            out.push({
+                month,
+                internalId: r.root_id,
+                title: r.title,
+                mediaType: r.media_type,
+                seconds: Number(r.seconds) || 0,
+                monthSeconds: Number(r.month_seconds) || 0,
+            });
+        }
+        return out;
+    }
+
+    /**
+     * The year in review's extra facts for `year` (bounded in APP_TIMEZONE, like
+     * the journey): the year's titles, the biggest binge day, series finished and
+     * dropped, the favourite actor and director. Everything is built from the
+     * titles the caller may see: the access filter runs on the year's titles
+     * first, and every later query only looks at the survivors, so a hidden title
+     * can neither show up nor tip a count.
+     */
+    async getYearHighlights(
+        userId: UserId,
+        year: number,
+        access: MediaAccessBoundary,
+    ): Promise<YearHighlights> {
+        if (!this.isAvailable()) {
+            throw new Error('Database not available');
+        }
+        const sql = this.sql!;
+        const from = sql`make_timestamptz(${year}, 1, 1, 0, 0, 0, ${APP_TIMEZONE})`;
+        const to = sql`make_timestamptz(${year + 1}, 1, 1, 0, 0, 0, ${APP_TIMEZONE})`;
+
+        type TitleRow = {
+            root_id: string;
+            title: string;
+            media_type: 'movie' | 'series';
+            year: number | null;
+            seconds: string | number;
+        };
+        const titleRows = await sql<TitleRow[]>`
+			WITH scoped AS (
+				SELECT COALESCE(series.id, mi.id) AS root_id,
+					COALESCE(series.title, mi.title) AS title,
+					CASE WHEN series.id IS NOT NULL THEN 'series' ELSE 'movie' END AS media_type,
+					-- A series' own year, never an episode's air year.
+					CASE WHEN series.id IS NOT NULL THEN series.year ELSE mi.year END AS year,
+					${effectiveSeconds(sql, 'wh')} AS seconds
+				FROM watch_history wh
+				JOIN media_items mi ON mi.id = wh.media_id
+				LEFT JOIN media_items season
+					ON mi.media_type = 'episode' AND season.id = mi.parent_id AND season.media_type = 'season'
+				LEFT JOIN media_items series
+					ON series.id = season.parent_id AND series.media_type = 'tv'
+				WHERE wh.user_id = ${userId}
+					AND wh.media_type IN ('movie', 'episode')
+					AND wh.actual_watch_time_seconds >= ${MIN_SESSION_SECONDS}
+					AND wh.session_start_time >= ${from}
+					AND wh.session_start_time < ${to}
+					AND (mi.media_type = 'movie' OR series.id IS NOT NULL)
+			)
+			SELECT root_id::text AS root_id, MAX(title) AS title, MAX(media_type) AS media_type,
+				MAX(year) AS year, SUM(seconds) AS seconds
+			FROM scoped
+			GROUP BY root_id
+			ORDER BY SUM(seconds) DESC, root_id
+		`;
+
+        let allowed: Set<string> | null = null;
+        if (hasAccessRestrictions(access)) {
+            const { filterAccessibleMediaIds } = await import('../utils/media-access-batch.js');
+            allowed = await filterAccessibleMediaIds(
+                sql,
+                titleRows.map((r) => r.root_id),
+                access,
+            );
+        }
+        const titles: YearHighlightTitle[] = titleRows
+            .filter((r) => !allowed || allowed.has(r.root_id))
+            .map((r) => ({
+                internalId: r.root_id,
+                title: r.title,
+                mediaType: r.media_type,
+                year: r.year != null && Number(r.year) > 0 ? Number(r.year) : undefined,
+                seconds: Number(r.seconds) || 0,
+            }));
+        const byId = new Map(titles.map((t) => [t.internalId, t]));
+        const ids = titles.map((t) => t.internalId);
+        const seriesIds = titles.filter((t) => t.mediaType === 'series').map((t) => t.internalId);
+        if (ids.length === 0) return { titles, finished: [], abandoned: [] };
+
+        type BingeRow = { day: string; root_id: string; episodes: string | number };
+        type ProgressRow = {
+            series_id: string;
+            total: string | number;
+            watched: string | number;
+            finished_in_year: boolean | null;
+            idle: boolean | null;
+            last_at: Date | string | null;
+        };
+        type PersonRow = { media_id: string; name: string; role: 'actor' | 'director' };
+        const [bingeRows, progressRows, personRows] = await Promise.all([
+            seriesIds.length === 0
+                ? Promise.resolve([] as BingeRow[])
+                : sql<BingeRow[]>`
+				SELECT to_char(wh.session_start_time AT TIME ZONE ${APP_TIMEZONE}, 'YYYY-MM-DD') AS day,
+					series.id::text AS root_id,
+					COUNT(DISTINCT wh.media_id) AS episodes
+				FROM watch_history wh
+				JOIN media_items mi ON mi.id = wh.media_id AND mi.media_type = 'episode'
+				JOIN media_items season ON season.id = mi.parent_id AND season.media_type = 'season'
+				JOIN media_items series ON series.id = season.parent_id AND series.media_type = 'tv'
+				WHERE wh.user_id = ${userId}
+					AND wh.media_type = 'episode'
+					AND wh.actual_watch_time_seconds >= ${MIN_SESSION_SECONDS}
+					AND wh.session_start_time >= ${from}
+					AND wh.session_start_time < ${to}
+					AND series.id = ANY(${seriesIds}::uuid[])
+				GROUP BY 1, 2
+				ORDER BY COUNT(DISTINCT wh.media_id) DESC, SUM(${effectiveSeconds(sql, 'wh')}) DESC, 1
+				LIMIT 1
+			`,
+            seriesIds.length === 0
+                ? Promise.resolve([] as ProgressRow[])
+                : sql<ProgressRow[]>`
+				WITH eps AS (
+					SELECT series.id AS series_id, ep.id AS ep_id
+					FROM media_items series
+					JOIN media_items season ON season.parent_id = series.id
+						AND season.media_type = 'season'
+						-- Specials are extras, not part of finishing a show.
+						AND season.season_number IS DISTINCT FROM 0
+					JOIN media_items ep ON ep.parent_id = season.id
+						AND ep.media_type = 'episode' AND ep.status = 'active' AND ep.has_files = true
+					WHERE series.id = ANY(${seriesIds}::uuid[])
+				)
+				SELECT eps.series_id::text AS series_id,
+					COUNT(*) AS total,
+					COUNT(*) FILTER (WHERE ums.is_watched) AS watched,
+					-- Finished when the last episode was first seen: a rewatch of
+					-- one episode must not re-finish a show completed years ago.
+					MAX(COALESCE(ums.first_watched_at, ums.last_watched_at)) FILTER (WHERE ums.is_watched) >= ${from}
+						AND MAX(COALESCE(ums.first_watched_at, ums.last_watched_at)) FILTER (WHERE ums.is_watched) < ${to}
+						AS finished_in_year,
+					MAX(COALESCE(ums.last_event_at, ums.last_watched_at))
+						< LEAST(now(), ${to}) - make_interval(days => ${HIGHLIGHT_ABANDONED_IDLE_DAYS}) AS idle,
+					MAX(COALESCE(ums.last_event_at, ums.last_watched_at)) AS last_at
+				FROM eps
+				LEFT JOIN user_media_state ums ON ums.user_id = ${userId} AND ums.media_id = eps.ep_id
+				GROUP BY eps.series_id
+			`,
+            sql<PersonRow[]>`
+				WITH credits AS (
+					-- The same credit list arrives once per metadata source. Take
+					-- one source per title (the merged one first), whose insert
+					-- order is the billing order; mixing sources would rank a
+					-- name by whichever source was refreshed last.
+					SELECT media_id, name, role, id,
+						DENSE_RANK() OVER (
+							PARTITION BY media_id, role
+							ORDER BY CASE source WHEN 'aggregated' THEN 0 WHEN 'tmdb' THEN 1
+								WHEN 'jellyfin' THEN 2 ELSE 3 END
+						) AS source_rank
+					FROM media_people
+					WHERE media_id = ANY(${ids}::uuid[]) AND role IN ('actor', 'director')
+				),
+				billed AS (
+					SELECT media_id, name, role,
+						ROW_NUMBER() OVER (PARTITION BY media_id, role ORDER BY id) AS billing
+					FROM credits
+					WHERE source_rank = 1
+				)
+				SELECT media_id::text AS media_id, name, role
+				FROM billed
+				WHERE role = 'director' OR billing <= ${HIGHLIGHT_ACTOR_TOP_BILLING}
+			`,
+        ]);
+
+        const binge = bingeRows[0];
+        const bingeShow = binge ? byId.get(binge.root_id) : undefined;
+
+        const finished: YearHighlightTitle[] = [];
+        const abandoned: YearHighlights['abandoned'] = [];
+        const lastAt = new Map<string, number>();
+        for (const r of progressRows) {
+            const show = byId.get(r.series_id);
+            if (!show) continue;
+            const total = Number(r.total) || 0;
+            const watched = Number(r.watched) || 0;
+            lastAt.set(r.series_id, r.last_at ? new Date(r.last_at).getTime() : 0);
+            if (total > 0 && watched >= total && r.finished_in_year) {
+                finished.push(show);
+            } else if (
+                total >= HIGHLIGHT_ABANDONED_MIN_EPISODES &&
+                watched > 0 &&
+                watched * 2 <= total &&
+                r.idle
+            ) {
+                abandoned.push({ show, watched, total });
+            }
+        }
+        finished.sort((a, b) => (lastAt.get(b.internalId) ?? 0) - (lastAt.get(a.internalId) ?? 0));
+        abandoned.sort((a, b) => b.show.seconds - a.show.seconds);
+
+        return {
+            titles,
+            binge:
+                bingeShow && Number(binge.episodes) >= HIGHLIGHT_BINGE_MIN_EPISODES
+                    ? { show: bingeShow, episodes: Number(binge.episodes), date: binge.day }
+                    : undefined,
+            finished,
+            abandoned,
+            actor: topPerson(personRows, byId, 'actor', HIGHLIGHT_ACTOR_MIN_TITLES),
+            director: topPerson(personRows, byId, 'director', HIGHLIGHT_DIRECTOR_MIN_TITLES),
+        };
     }
 
     /**

@@ -35,6 +35,7 @@ import { migration_16_471_0 } from './migrations/16.471.0_download_events_archiv
 import { migration_16_472_0 } from './migrations/16.472.0_livetv_source_deleting_since.js';
 import { migration_16_473_0 } from './migrations/16.473.0_livetv_source_category_exclusions.js';
 import { migration_16_474_0 } from './migrations/16.474.0_reopen_tmdb_sync_partial_rows.js';
+import { migration_16_475_0 } from './migrations/16.475.0_year_in_review_dismissals.js';
 import { BASE_SCHEMA_MIGRATION } from './base-schema.js';
 import { Logger } from '../utils/logger';
 import { EMBEDDING_SOURCE } from '../utils/embedding-source.js';
@@ -58,6 +59,7 @@ export const MIGRATIONS: Migration[] = [
     migration_16_472_0,
     migration_16_473_0,
     migration_16_474_0,
+    migration_16_475_0,
     // Append new migrations above this line, one per line.
 ];
 

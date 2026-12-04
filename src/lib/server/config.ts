@@ -1821,6 +1821,12 @@ export const config = {
         return getBool('FEATURE_PERSONAL_STATS', env.FEATURE_PERSONAL_STATS, true);
     },
 
+    // Year in review ("Wrapped") popup in December and January, plus the button on
+    // the statistics page. Off by default; admins turn it on.
+    get FEATURE_YEAR_IN_REVIEW(): boolean {
+        return getBool('FEATURE_YEAR_IN_REVIEW', env.FEATURE_YEAR_IN_REVIEW, false);
+    },
+
     // Allow users to upload a custom avatar (JPEG/PNG/WebP/GIF, max 2 MB, stored in the DB)
     // When disabled, the "Change Avatar" button is hidden from the user menu
     get FEATURE_AVATAR_UPLOAD(): boolean {
@@ -5581,6 +5587,11 @@ export const features = {
     /** Personal statistics page */
     get personalStats(): boolean {
         return config.FEATURE_PERSONAL_STATS;
+    },
+
+    /** Year-in-review popup in December and January */
+    get yearInReview(): boolean {
+        return config.FEATURE_YEAR_IN_REVIEW;
     },
 
     /** Allow users to upload a custom avatar */

@@ -52,6 +52,7 @@ interface AppFeatures {
     social?: boolean;
     socialReviews?: boolean;
     personalStats?: boolean;
+    yearInReview?: boolean;
     /** Per-user outbound notification webhook (FEATURE_USER_NOTIFICATION_WEBHOOKS) */
     userNotificationWebhooks?: boolean;
     sessionsPublic?: boolean;

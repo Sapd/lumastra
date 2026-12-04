@@ -1912,6 +1912,17 @@ export const configSchema: SettingDefinition[] = [
         section: 'features',
     },
     {
+        key: 'FEATURE_YEAR_IN_REVIEW',
+        type: 'boolean',
+        label: 'Year in Review',
+        description:
+            'Show each user a year-in-review popup of their viewing in December and January, ' +
+            'named after the app (branding). Users can reopen it from My Statistics.',
+        defaultValue: false,
+        section: 'features',
+        requiresRestart: false,
+    },
+    {
         key: 'FEATURE_AVATAR_UPLOAD',
         type: 'boolean',
         label: 'Avatar Upload',

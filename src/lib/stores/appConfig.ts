@@ -38,6 +38,7 @@ const defaultConfig: AppConfig = {
         kavita: false,
         social: false,
         personalStats: false,
+        yearInReview: false,
         sessionsPublic: false,
         sessionsDeviceInfoPublic: false,
         playerAutoQuality: false,
