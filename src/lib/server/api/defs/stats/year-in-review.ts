@@ -80,9 +80,11 @@ export const def = defineEndpoint({
 
             const fingerprint = accessFingerprint(access);
             const cache = cacheManager.for(CACHE_NAMESPACES.personalStats);
+            // Bump the segment whenever the review's shape or rules change, or
+            // a cached review from before is served for the whole TTL.
             const cacheKey = buildVersionedCacheKey(
                 'personalStats',
-                'year-in-review',
+                'year-in-review-v2',
                 ctx.surface,
                 year,
                 fingerprint || 'all',
