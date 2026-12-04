@@ -189,6 +189,13 @@
         if (saved) void modals.close();
     }
 
+    // Capture phase: the modal host stops every key but Escape and Tab inside
+    // the dialog (focus sits there), so a bubbling window listener never runs.
+    $effect(() => {
+        window.addEventListener('keydown', onKeydown, { capture: true });
+        return () => window.removeEventListener('keydown', onKeydown, { capture: true });
+    });
+
     function onKeydown(event: KeyboardEvent): void {
         if (event.key === 'ArrowRight') {
             event.preventDefault();
@@ -393,8 +400,6 @@
     });
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-
 <div
     class="yir"
     class:still={reducedMotion}
@@ -445,706 +450,731 @@
             class="cards h-full overflow-y-auto overflow-x-hidden"
             bind:this={cardsEl}
             onscroll={measure}>
-            {#key current}
-                {#if current === 'intro'}
-                    <div
-                        class="relative flex h-full flex-col justify-center gap-5 overflow-hidden px-6 py-4">
-                        <span class="giant-year" aria-hidden="true">{review.year}</span>
-                        <p class="rise kicker" style="--d: 0ms">{review.year}</p>
-                        <p class="rise hero-number" style="--d: 120ms">
-                            {m.year_in_review_intro_hours({ hours: hours(shownHoursMs) })}
-                        </p>
-                        <p
-                            class="rise max-w-[22rem] text-xl leading-snug text-white/90"
-                            style="--d: 360ms">
-                            {m.year_in_review_intro_body({
-                                titles: num(review.titlesWatched),
-                                movies: moviesCount(review.moviesWatched),
-                                episodes: episodesCount(review.episodesWatched),
-                            })}
-                        </p>
+            <!-- One phone-width column on wide screens; the colours stay full-screen. -->
+            <div class="mx-auto h-full w-full max-w-2xl">
+                {#key current}
+                    {#if current === 'intro'}
                         <div
-                            class="rise flex flex-wrap gap-2"
-                            style="--d: 520ms"
-                            aria-hidden="true">
-                            <span class="chip">🎬 {num(review.moviesWatched)}</span>
-                            <span class="chip">📺 {num(review.episodesWatched)}</span>
-                            {#if review.longestStreakDays > 1}
-                                <span class="chip">🔥 {num(review.longestStreakDays)}</span>
-                            {/if}
-                        </div>
-                    </div>
-                {:else if current === 'shows'}
-                    {@const top = review.topShows[0]}
-                    {@const rest = review.topShows.slice(1)}
-                    <div class="flex flex-col gap-6 px-6 py-4">
-                        <h3 class="rise title" style="--d: 0ms">
-                            {m.year_in_review_shows_title()}
-                        </h3>
-
-                        <div class="rise relative flex items-end gap-4 pl-3" style="--d: 120ms">
-                            <span class="rank-giant" aria-hidden="true">1</span>
-                            <div class="poster-hero">
-                                <img
-                                    src={posterSrc(top)}
-                                    srcset={getCatalogPosterSrcSet(top.id)}
-                                    sizes="160px"
-                                    alt=""
-                                    class="h-full w-full object-cover" />
-                            </div>
-                            <div class="relative min-w-0 pb-2">
-                                <p
-                                    class="text-xs font-black uppercase tracking-widest text-amber-300">
-                                    #1
-                                </p>
-                                <p
-                                    class="line-clamp-3 text-2xl font-black leading-tight text-white">
-                                    {top.title}
-                                </p>
-                                <p class="mt-1 text-sm text-white/75">
-                                    {m.year_in_review_show_meta({
-                                        episodes: episodesCount(top.episodesWatched ?? 0),
-                                        hours: hours(top.watchTimeMs),
-                                    })}
-                                </p>
-                            </div>
-                        </div>
-
-                        {#if rest.length > 0}
-                            <ol class="grid grid-cols-4 gap-3">
-                                {#each rest as show, i (show.id)}
-                                    <li
-                                        class="rise min-w-0"
-                                        style="--d: {300 + i * 90}ms; --tilt: {i % 2 === 0
-                                            ? -3
-                                            : 3}deg">
-                                        <div class="poster-small">
-                                            <img
-                                                src={posterSrc(show)}
-                                                srcset={getCatalogPosterSrcSet(show.id)}
-                                                sizes="80px"
-                                                alt=""
-                                                loading="lazy"
-                                                class="h-full w-full object-cover" />
-                                            <span class="rank-badge">{i + 2}</span>
-                                        </div>
-                                        <p
-                                            class="mt-2 line-clamp-2 text-xs font-bold leading-tight text-white">
-                                            {show.title}
-                                        </p>
-                                        <p class="text-[11px] text-white/65">
-                                            {m.year_in_review_hours_short({
-                                                hours: hours(show.watchTimeMs),
-                                            })}
-                                        </p>
-                                    </li>
-                                {/each}
-                            </ol>
-                        {/if}
-                    </div>
-                {:else if current === 'journey'}
-                    <div class="flex flex-col px-4 py-4">
-                        <h3 class="rise title px-2" style="--d: 0ms">
-                            {m.year_in_review_journey_title()}
-                        </h3>
-                        <p class="rise mb-2 px-2 text-white/75" style="--d: 80ms">
-                            {m.year_in_review_journey_body()}
-                        </p>
-                        <!-- The road is a sibling of the list: an <ol> may only hold <li>. -->
-                        <div
-                            class="relative"
-                            style="height: {review.journey.length * ROW}px"
-                            bind:clientWidth={journeyWidth}>
-                            <svg
-                                class="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+                            class="relative flex h-full flex-col justify-center gap-5 overflow-hidden px-6 py-4">
+                            <span class="giant-year" aria-hidden="true">{review.year}</span>
+                            <p class="rise kicker" style="--d: 0ms">{review.year}</p>
+                            <p class="rise hero-number" style="--d: 120ms">
+                                {m.year_in_review_intro_hours({ hours: hours(shownHoursMs) })}
+                            </p>
+                            <p
+                                class="rise max-w-[22rem] text-xl leading-snug text-white/90"
+                                style="--d: 360ms">
+                                {m.year_in_review_intro_body({
+                                    titles: num(review.titlesWatched),
+                                    movies: moviesCount(review.moviesWatched),
+                                    episodes: episodesCount(review.episodesWatched),
+                                })}
+                            </p>
+                            <div
+                                class="rise flex flex-wrap gap-2"
+                                style="--d: 520ms"
                                 aria-hidden="true">
-                                <defs>
-                                    <linearGradient id="yir-road" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="0%" stop-color="#fde68a" />
-                                        <stop offset="100%" stop-color="#f472b6" />
-                                    </linearGradient>
-                                    <marker
-                                        id="yir-arrow"
-                                        viewBox="0 0 10 10"
-                                        refX="6"
-                                        refY="5"
-                                        markerWidth="5"
-                                        markerHeight="5"
-                                        orient="auto">
-                                        <path d="M0,0 L10,5 L0,10 L3,5 z" fill="#fbcfe8" />
-                                    </marker>
-                                </defs>
-                                {#each journeyPaths as d, i (i)}
-                                    <g class="road" style="--d: {260 + i * 220}ms">
-                                        <path {d} class="road-glow" />
-                                        <path
-                                            {d}
-                                            class="road-line"
-                                            pathLength="1"
-                                            marker-end="url(#yir-arrow)" />
-                                        <path {d} class="road-ants" />
-                                    </g>
-                                {/each}
-                            </svg>
-
-                            <ol class="absolute inset-0">
-                                {#each journeyNodes as node, i (`${node.step.fromMonth}-${node.step.title.id}`)}
-                                    {@const isTop = i === journeyTopIndex}
-                                    <li
-                                        class="absolute"
-                                        style="left: {node.x - POSTER_W / 2}px; top: {node.y -
-                                            POSTER_H /
-                                                2}px; width: {POSTER_W}px; height: {POSTER_H}px;">
-                                        <div
-                                            class="pop journey-poster"
-                                            class:journey-top={isTop}
-                                            style="--d: {140 + i * 220}ms; --tilt: {node.left
-                                                ? -4
-                                                : 4}deg">
-                                            <img
-                                                src={posterSrc(node.step.title)}
-                                                srcset={getCatalogPosterSrcSet(node.step.title.id)}
-                                                sizes="48px"
-                                                alt=""
-                                                loading="lazy"
-                                                class="h-full w-full object-cover" />
-                                            {#if isTop}
-                                                <span class="crown" aria-hidden="true">★</span>
-                                            {/if}
-                                        </div>
-                                        <div
-                                            class="rise journey-label absolute flex flex-col justify-center"
-                                            style="width: {journeyLabelWidth}px; --d: {200 +
-                                                i * 220}ms"
-                                            class:journey-label-left={node.left}
-                                            class:journey-label-right={!node.left}>
-                                            <span class="month-pill">
-                                                {monthRange(node.step.fromMonth, node.step.toMonth)}
-                                            </span>
-                                            <span
-                                                class="mt-1 line-clamp-2 text-[13px] font-bold leading-tight text-white">
-                                                {node.step.title.title}
-                                            </span>
-                                            <span class="text-[11px] text-white/60">
-                                                {m.year_in_review_hours_short({
-                                                    hours: hours(node.step.title.watchTimeMs),
-                                                })}
-                                            </span>
-                                        </div>
-                                    </li>
-                                {/each}
-                            </ol>
-                        </div>
-                    </div>
-                {:else if current === 'binge' && review.bingeRecord}
-                    {@const binge = review.bingeRecord}
-                    <div class="flex min-h-full flex-col justify-center gap-4 px-6 py-4">
-                        <h3 class="rise title" style="--d: 0ms">
-                            {m.year_in_review_binge_title()}
-                        </h3>
-                        <div class="binge-stage" aria-hidden="true">
-                            <div class="deck">
-                                {#each bingeDeck as i (i)}
-                                    <span
-                                        class="deck-card"
-                                        class:deck-top={i === bingeDeck.length - 1}
-                                        style={deckStyle(i, bingeDeck.length)}>
-                                        <img
-                                            src={posterSrc(binge.title)}
-                                            alt=""
-                                            class="h-full w-full object-cover" />
-                                    </span>
-                                {/each}
+                                <span class="chip">🎬 {num(review.moviesWatched)}</span>
+                                <span class="chip">📺 {num(review.episodesWatched)}</span>
+                                {#if review.longestStreakDays > 1}
+                                    <span class="chip">🔥 {num(review.longestStreakDays)}</span>
+                                {/if}
                             </div>
-                            {#if bingeDay}
-                                <div class="pop calendar" style="--d: 120ms">
-                                    <span class="cal-month">{bingeDay.month}</span>
-                                    <span class="cal-day">{bingeDay.day}</span>
-                                    <span class="cal-weekday">{bingeDay.weekday}</span>
-                                </div>
-                            {/if}
                         </div>
-                        {#if bingeDay}
-                            <p class="sr-only">{bingeDay.full}</p>
-                        {/if}
-                        <p class="rise binge-number" style="--d: 700ms">
-                            {num(binge.episodes)}
-                            <span class="binge-unit">{m.year_in_review_episodes_label()}</span>
-                        </p>
-                        <p class="rise text-lg leading-snug text-white/90" style="--d: 820ms">
-                            {m.year_in_review_binge_body({ title: binge.title.title })}
-                        </p>
-                    </div>
-                {:else if current === 'finished'}
-                    {@const done = review.finishedShows}
-                    <div class="flex flex-col gap-5 px-6 py-4">
-                        <h3 class="rise title" style="--d: 0ms">
-                            {#if done && review.abandonedShows.length > 0}
-                                {m.year_in_review_finished_title()}
-                            {:else if done}
-                                {m.year_in_review_finished_label()}
-                            {:else}
-                                {m.year_in_review_abandoned_label()}
-                            {/if}
-                        </h3>
-                        {#if done}
-                            <div class="rise flex items-center gap-4" style="--d: 100ms">
-                                <span class="done-count">{num(done.count)}</span>
-                                <div class="min-w-0">
-                                    <p class="stat-label">{m.year_in_review_finished_label()}</p>
-                                    <p class="text-sm text-white/70">
-                                        {m.year_in_review_finished_note({ appName })}
+                    {:else if current === 'shows'}
+                        {@const top = review.topShows[0]}
+                        {@const rest = review.topShows.slice(1)}
+                        <div class="flex flex-col gap-6 px-6 py-4">
+                            <h3 class="rise title" style="--d: 0ms">
+                                {m.year_in_review_shows_title()}
+                            </h3>
+
+                            <div class="rise relative flex items-end gap-4 pl-3" style="--d: 120ms">
+                                <span class="rank-giant" aria-hidden="true">1</span>
+                                <div class="poster-hero">
+                                    <img
+                                        src={posterSrc(top)}
+                                        srcset={getCatalogPosterSrcSet(top.id)}
+                                        sizes="160px"
+                                        alt=""
+                                        class="h-full w-full object-cover" />
+                                </div>
+                                <div class="relative min-w-0 pb-2">
+                                    <p
+                                        class="text-xs font-black uppercase tracking-widest text-amber-300">
+                                        #1
+                                    </p>
+                                    <p
+                                        class="line-clamp-3 text-2xl font-black leading-tight text-white">
+                                        {top.title}
+                                    </p>
+                                    <p class="mt-1 text-sm text-white/75">
+                                        {m.year_in_review_show_meta({
+                                            episodes: episodesCount(top.episodesWatched ?? 0),
+                                            hours: hours(top.watchTimeMs),
+                                        })}
                                     </p>
                                 </div>
                             </div>
-                            <ol class="grid grid-cols-3 gap-3 sm:grid-cols-6">
-                                {#each done.titles as show, i (show.id)}
-                                    <li
-                                        class="pop min-w-0"
-                                        style="--d: {200 + i * 90}ms; --tilt: {i % 2 === 0
-                                            ? -2
-                                            : 2}deg">
-                                        <div class="poster-small">
+
+                            {#if rest.length > 0}
+                                <ol class="grid grid-cols-4 gap-3">
+                                    {#each rest as show, i (show.id)}
+                                        <li
+                                            class="rise min-w-0"
+                                            style="--d: {300 + i * 90}ms; --tilt: {i % 2 === 0
+                                                ? -3
+                                                : 3}deg">
+                                            <div class="poster-small">
+                                                <img
+                                                    src={posterSrc(show)}
+                                                    srcset={getCatalogPosterSrcSet(show.id)}
+                                                    sizes="80px"
+                                                    alt=""
+                                                    loading="lazy"
+                                                    class="h-full w-full object-cover" />
+                                                <span class="rank-badge">{i + 2}</span>
+                                            </div>
+                                            <p
+                                                class="mt-2 line-clamp-2 text-xs font-bold leading-tight text-white">
+                                                {show.title}
+                                            </p>
+                                            <p class="text-[11px] text-white/65">
+                                                {m.year_in_review_hours_short({
+                                                    hours: hours(show.watchTimeMs),
+                                                })}
+                                            </p>
+                                        </li>
+                                    {/each}
+                                </ol>
+                            {/if}
+                        </div>
+                    {:else if current === 'journey'}
+                        <div class="flex flex-col px-4 py-4">
+                            <h3 class="rise title px-2" style="--d: 0ms">
+                                {m.year_in_review_journey_title()}
+                            </h3>
+                            <p class="rise mb-2 px-2 text-white/75" style="--d: 80ms">
+                                {m.year_in_review_journey_body()}
+                            </p>
+                            <!-- The road is a sibling of the list: an <ol> may only hold <li>. -->
+                            <div
+                                class="relative"
+                                style="height: {review.journey.length * ROW}px"
+                                bind:clientWidth={journeyWidth}>
+                                <svg
+                                    class="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+                                    aria-hidden="true">
+                                    <defs>
+                                        <linearGradient id="yir-road" x1="0" y1="0" x2="0" y2="1">
+                                            <stop offset="0%" stop-color="#fde68a" />
+                                            <stop offset="100%" stop-color="#f472b6" />
+                                        </linearGradient>
+                                        <marker
+                                            id="yir-arrow"
+                                            viewBox="0 0 10 10"
+                                            refX="6"
+                                            refY="5"
+                                            markerWidth="5"
+                                            markerHeight="5"
+                                            orient="auto">
+                                            <path d="M0,0 L10,5 L0,10 L3,5 z" fill="#fbcfe8" />
+                                        </marker>
+                                    </defs>
+                                    {#each journeyPaths as d, i (i)}
+                                        <g class="road" style="--d: {260 + i * 220}ms">
+                                            <path {d} class="road-glow" />
+                                            <path
+                                                {d}
+                                                class="road-line"
+                                                pathLength="1"
+                                                marker-end="url(#yir-arrow)" />
+                                            <path {d} class="road-ants" />
+                                        </g>
+                                    {/each}
+                                </svg>
+
+                                <ol class="absolute inset-0">
+                                    {#each journeyNodes as node, i (`${node.step.fromMonth}-${node.step.title.id}`)}
+                                        {@const isTop = i === journeyTopIndex}
+                                        <li
+                                            class="absolute"
+                                            style="left: {node.x - POSTER_W / 2}px; top: {node.y -
+                                                POSTER_H /
+                                                    2}px; width: {POSTER_W}px; height: {POSTER_H}px;">
+                                            <div
+                                                class="pop journey-poster"
+                                                class:journey-top={isTop}
+                                                style="--d: {140 + i * 220}ms; --tilt: {node.left
+                                                    ? -4
+                                                    : 4}deg">
+                                                <img
+                                                    src={posterSrc(node.step.title)}
+                                                    srcset={getCatalogPosterSrcSet(
+                                                        node.step.title.id,
+                                                    )}
+                                                    sizes="48px"
+                                                    alt=""
+                                                    loading="lazy"
+                                                    class="h-full w-full object-cover" />
+                                                {#if isTop}
+                                                    <span class="crown" aria-hidden="true">★</span>
+                                                {/if}
+                                            </div>
+                                            <div
+                                                class="rise journey-label absolute flex flex-col justify-center"
+                                                style="width: {journeyLabelWidth}px; --d: {200 +
+                                                    i * 220}ms"
+                                                class:journey-label-left={node.left}
+                                                class:journey-label-right={!node.left}>
+                                                <span class="month-pill">
+                                                    {monthRange(
+                                                        node.step.fromMonth,
+                                                        node.step.toMonth,
+                                                    )}
+                                                </span>
+                                                <span
+                                                    class="mt-1 line-clamp-2 text-[13px] font-bold leading-tight text-white">
+                                                    {node.step.title.title}
+                                                </span>
+                                                <span class="text-[11px] text-white/60">
+                                                    {m.year_in_review_hours_short({
+                                                        hours: hours(node.step.title.watchTimeMs),
+                                                    })}
+                                                </span>
+                                            </div>
+                                        </li>
+                                    {/each}
+                                </ol>
+                            </div>
+                        </div>
+                    {:else if current === 'binge' && review.bingeRecord}
+                        {@const binge = review.bingeRecord}
+                        <div class="flex min-h-full flex-col justify-center gap-4 px-6 py-4">
+                            <h3 class="rise title" style="--d: 0ms">
+                                {m.year_in_review_binge_title()}
+                            </h3>
+                            <div class="binge-stage" aria-hidden="true">
+                                <div class="deck">
+                                    {#each bingeDeck as i (i)}
+                                        <span
+                                            class="deck-card"
+                                            class:deck-top={i === bingeDeck.length - 1}
+                                            style={deckStyle(i, bingeDeck.length)}>
                                             <img
-                                                src={posterSrc(show)}
+                                                src={posterSrc(binge.title)}
                                                 alt=""
-                                                loading="lazy"
                                                 class="h-full w-full object-cover" />
-                                            <span class="stamp" aria-hidden="true">✓</span>
-                                        </div>
-                                        <p
-                                            class="mt-1.5 line-clamp-2 text-[11px] font-bold leading-tight text-white">
-                                            {show.title}
+                                        </span>
+                                    {/each}
+                                </div>
+                                {#if bingeDay}
+                                    <div class="pop calendar" style="--d: 120ms">
+                                        <span class="cal-month">{bingeDay.month}</span>
+                                        <span class="cal-day">{bingeDay.day}</span>
+                                        <span class="cal-weekday">{bingeDay.weekday}</span>
+                                    </div>
+                                {/if}
+                            </div>
+                            {#if bingeDay}
+                                <p class="sr-only">{bingeDay.full}</p>
+                            {/if}
+                            <p class="rise binge-number" style="--d: 700ms">
+                                {num(binge.episodes)}
+                                <span class="binge-unit">{m.year_in_review_episodes_label()}</span>
+                            </p>
+                            <p class="rise text-lg leading-snug text-white/90" style="--d: 820ms">
+                                {m.year_in_review_binge_body({ title: binge.title.title })}
+                            </p>
+                        </div>
+                    {:else if current === 'finished'}
+                        {@const done = review.finishedShows}
+                        <div class="flex flex-col gap-5 px-6 py-4">
+                            <h3 class="rise title" style="--d: 0ms">
+                                {#if done && review.abandonedShows.length > 0}
+                                    {m.year_in_review_finished_title()}
+                                {:else if done}
+                                    {m.year_in_review_finished_label()}
+                                {:else}
+                                    {m.year_in_review_abandoned_label()}
+                                {/if}
+                            </h3>
+                            {#if done}
+                                <div class="rise flex items-center gap-4" style="--d: 100ms">
+                                    <span class="done-count">{num(done.count)}</span>
+                                    <div class="min-w-0">
+                                        <p class="stat-label">
+                                            {m.year_in_review_finished_label()}
                                         </p>
+                                        <p class="text-sm text-white/70">
+                                            {m.year_in_review_finished_note({ appName })}
+                                        </p>
+                                    </div>
+                                </div>
+                                <ol class="grid grid-cols-3 gap-3 sm:grid-cols-6">
+                                    {#each done.titles as show, i (show.id)}
+                                        <li
+                                            class="pop min-w-0"
+                                            style="--d: {200 + i * 90}ms; --tilt: {i % 2 === 0
+                                                ? -2
+                                                : 2}deg">
+                                            <div class="poster-small">
+                                                <img
+                                                    src={posterSrc(show)}
+                                                    alt=""
+                                                    loading="lazy"
+                                                    class="h-full w-full object-cover" />
+                                                <span class="stamp" aria-hidden="true">✓</span>
+                                            </div>
+                                            <p
+                                                class="mt-1.5 line-clamp-2 text-[11px] font-bold leading-tight text-white">
+                                                {show.title}
+                                            </p>
+                                        </li>
+                                    {/each}
+                                </ol>
+                            {/if}
+                            {#if review.abandonedShows.length > 0}
+                                <div class="flex flex-col gap-3">
+                                    <p class="rise stat-label" style="--d: 600ms">
+                                        {m.year_in_review_abandoned_label()}
+                                    </p>
+                                    {#each review.abandonedShows as left, i (left.title.id)}
+                                        {@const pct = Math.round(
+                                            (left.episodesWatched /
+                                                Math.max(1, left.episodesTotal)) *
+                                                100,
+                                        )}
+                                        <div class="rise hanging" style="--d: {680 + i * 110}ms">
+                                            <div class="hanging-poster">
+                                                <img
+                                                    src={posterSrc(left.title)}
+                                                    alt=""
+                                                    loading="lazy"
+                                                    class="h-full w-full object-cover" />
+                                                <span class="paused" aria-hidden="true">
+                                                    <i></i><i></i>
+                                                </span>
+                                            </div>
+                                            <div class="min-w-0 flex-1">
+                                                <p class="truncate font-bold text-white">
+                                                    {left.title.title}
+                                                </p>
+                                                <div class="progress" aria-hidden="true">
+                                                    <span
+                                                        style="--w: {pct}%; --d: {820 + i * 110}ms"
+                                                    ></span>
+                                                </div>
+                                                <p class="mt-1 text-xs text-white/65">
+                                                    {m.year_in_review_abandoned_progress({
+                                                        watched: num(left.episodesWatched),
+                                                        total: num(left.episodesTotal),
+                                                    })}
+                                                </p>
+                                            </div>
+                                        </div>
+                                    {/each}
+                                </div>
+                            {/if}
+                        </div>
+                    {:else if current === 'movies'}
+                        {@const fan = review.topMovies}
+                        <div class="relative flex flex-col gap-4 px-6 py-4">
+                            <h3 class="rise title" style="--d: 0ms">
+                                {m.year_in_review_movies_title()}
+                            </h3>
+                            <div class="spotlight" aria-hidden="true"></div>
+                            <ol class="fan" aria-hidden="true">
+                                {#each fan as movie, i (movie.id)}
+                                    {@const order = fan.length === 3 ? [1, 0, 2][i] : i}
+                                    {@const offset = order - (fan.length - 1) / 2}
+                                    <li
+                                        class="fan-card"
+                                        class:fan-first={i === 0}
+                                        style="--x: {offset * 82}%; --r: {offset *
+                                            9}deg; --y: {Math.abs(offset) * 18}px; --z: {10 -
+                                            Math.abs(offset)}; --d: {180 + i * 160}ms">
+                                        <img
+                                            src={posterSrc(movie)}
+                                            srcset={getCatalogPosterSrcSet(movie.id)}
+                                            sizes="160px"
+                                            alt=""
+                                            loading="lazy"
+                                            class="h-full w-full object-cover" />
+                                        <span class="rank-badge">{i + 1}</span>
                                     </li>
                                 {/each}
                             </ol>
-                        {/if}
-                        {#if review.abandonedShows.length > 0}
-                            <div class="flex flex-col gap-3">
-                                <p class="rise stat-label" style="--d: 600ms">
-                                    {m.year_in_review_abandoned_label()}
-                                </p>
-                                {#each review.abandonedShows as left, i (left.title.id)}
-                                    {@const pct = Math.round(
-                                        (left.episodesWatched / Math.max(1, left.episodesTotal)) *
-                                            100,
-                                    )}
-                                    <div class="rise hanging" style="--d: {680 + i * 110}ms">
-                                        <div class="hanging-poster">
-                                            <img
-                                                src={posterSrc(left.title)}
-                                                alt=""
-                                                loading="lazy"
-                                                class="h-full w-full object-cover" />
-                                            <span class="paused" aria-hidden="true">
-                                                <i></i><i></i>
-                                            </span>
-                                        </div>
-                                        <div class="min-w-0 flex-1">
-                                            <p class="truncate font-bold text-white">
-                                                {left.title.title}
-                                            </p>
-                                            <div class="progress" aria-hidden="true">
-                                                <span style="--w: {pct}%; --d: {820 + i * 110}ms"
-                                                ></span>
-                                            </div>
-                                            <p class="mt-1 text-xs text-white/65">
-                                                {m.year_in_review_abandoned_progress({
-                                                    watched: num(left.episodesWatched),
-                                                    total: num(left.episodesTotal),
-                                                })}
-                                            </p>
-                                        </div>
-                                    </div>
-                                {/each}
-                            </div>
-                        {/if}
-                    </div>
-                {:else if current === 'movies'}
-                    {@const fan = review.topMovies}
-                    <div class="relative flex flex-col gap-4 px-6 py-4">
-                        <h3 class="rise title" style="--d: 0ms">
-                            {m.year_in_review_movies_title()}
-                        </h3>
-                        <div class="spotlight" aria-hidden="true"></div>
-                        <ol class="fan" aria-hidden="true">
-                            {#each fan as movie, i (movie.id)}
-                                {@const order = fan.length === 3 ? [1, 0, 2][i] : i}
-                                {@const offset = order - (fan.length - 1) / 2}
-                                <li
-                                    class="fan-card"
-                                    class:fan-first={i === 0}
-                                    style="--x: {offset * 82}%; --r: {offset *
-                                        9}deg; --y: {Math.abs(offset) * 18}px; --z: {10 -
-                                        Math.abs(offset)}; --d: {180 + i * 160}ms">
-                                    <img
-                                        src={posterSrc(movie)}
-                                        srcset={getCatalogPosterSrcSet(movie.id)}
-                                        sizes="160px"
-                                        alt=""
-                                        loading="lazy"
-                                        class="h-full w-full object-cover" />
-                                    <span class="rank-badge">{i + 1}</span>
-                                </li>
-                            {/each}
-                        </ol>
-                        <ol class="relative flex flex-col gap-2">
-                            {#each fan as movie, i (movie.id)}
-                                <li
-                                    class="rise flex items-baseline gap-3"
-                                    style="--d: {520 + i * 90}ms">
-                                    <span class="w-5 text-right font-black text-amber-300">
-                                        {i + 1}
-                                    </span>
-                                    <span class="min-w-0 flex-1 truncate font-bold text-white">
-                                        {movie.title}
-                                    </span>
-                                    <span class="shrink-0 text-sm text-white/70">
-                                        {#if (movie.timesFinished ?? 0) >= 2}
-                                            {m.year_in_review_movie_repeat({
-                                                count: movie.timesFinished ?? 0,
-                                            })}
-                                        {:else}
-                                            {m.year_in_review_hours_short({
-                                                hours: hours(movie.watchTimeMs),
-                                            })}
-                                        {/if}
-                                    </span>
-                                </li>
-                            {/each}
-                        </ol>
-                    </div>
-                {:else if current === 'people'}
-                    {@const actor = review.favoriteActor}
-                    {@const director = review.favoriteDirector}
-                    <div class="flex flex-col gap-5 px-6 py-4">
-                        <h3 class="rise title" style="--d: 0ms">
-                            {m.year_in_review_people_title()}
-                        </h3>
-                        {#if actor}
-                            <div class="orbit" aria-hidden="true">
-                                <span class="orbit-ring"></span>
-                                <span class="pop spot" style="--d: 120ms">
-                                    {initials(actor.name)}
-                                </span>
-                                {#each actor.titles as t, i (t.id)}
-                                    <span
-                                        class="orbit-slot"
-                                        style="--a: {ORBIT_ANGLES[i % ORBIT_ANGLES.length]}deg">
-                                        <span
-                                            class="pop orbit-poster"
-                                            style="--d: {300 + i * 120}ms; --tilt: {i % 2 === 0
-                                                ? -6
-                                                : 6}deg">
-                                            <img
-                                                src={posterSrc(t)}
-                                                alt=""
-                                                loading="lazy"
-                                                class="h-full w-full object-cover" />
+                            <ol class="relative flex flex-col gap-2">
+                                {#each fan as movie, i (movie.id)}
+                                    <li
+                                        class="rise flex items-baseline gap-3"
+                                        style="--d: {520 + i * 90}ms">
+                                        <span class="w-5 text-right font-black text-amber-300">
+                                            {i + 1}
                                         </span>
-                                    </span>
+                                        <span class="min-w-0 flex-1 truncate font-bold text-white">
+                                            {movie.title}
+                                        </span>
+                                        <span class="shrink-0 text-sm text-white/70">
+                                            {#if (movie.timesFinished ?? 0) >= 2}
+                                                {m.year_in_review_movie_repeat({
+                                                    count: movie.timesFinished ?? 0,
+                                                })}
+                                            {:else}
+                                                {m.year_in_review_hours_short({
+                                                    hours: hours(movie.watchTimeMs),
+                                                })}
+                                            {/if}
+                                        </span>
+                                    </li>
                                 {/each}
-                            </div>
-                            <div class="-mt-2 text-center">
-                                <p class="rise person-name" style="--d: 500ms">{actor.name}</p>
-                                <p class="rise mt-1 text-white/80" style="--d: 600ms">
-                                    {m.year_in_review_actor_body({
-                                        count: num(actor.titleCount),
-                                    })}
-                                </p>
-                                <p class="sr-only">{actor.titles.map((t) => t.title).join(', ')}</p>
-                            </div>
-                        {/if}
-                        {#if director}
-                            <div class="rise stat-tile director-tile" style="--d: 720ms">
-                                <div class="min-w-0 flex-1">
-                                    <span class="stat-label">
-                                        🎬 {m.year_in_review_director_label()}
+                            </ol>
+                        </div>
+                    {:else if current === 'people'}
+                        {@const actor = review.favoriteActor}
+                        {@const director = review.favoriteDirector}
+                        <div class="flex flex-col gap-5 px-6 py-4">
+                            <h3 class="rise title" style="--d: 0ms">
+                                {m.year_in_review_people_title()}
+                            </h3>
+                            {#if actor}
+                                <div class="orbit" aria-hidden="true">
+                                    <span class="orbit-ring"></span>
+                                    <span class="pop spot" style="--d: 120ms">
+                                        {initials(actor.name)}
                                     </span>
-                                    <p class="stat-value truncate">{director.name}</p>
-                                    <p class="text-xs text-white/65">
-                                        {m.year_in_review_director_body({
-                                            count: num(director.titleCount),
+                                    {#each actor.titles as t, i (t.id)}
+                                        <span
+                                            class="orbit-slot"
+                                            style="--a: {ORBIT_ANGLES[i % ORBIT_ANGLES.length]}deg">
+                                            <span
+                                                class="pop orbit-poster"
+                                                style="--d: {300 + i * 120}ms; --tilt: {i % 2 === 0
+                                                    ? -6
+                                                    : 6}deg">
+                                                <img
+                                                    src={posterSrc(t)}
+                                                    alt=""
+                                                    loading="lazy"
+                                                    class="h-full w-full object-cover" />
+                                            </span>
+                                        </span>
+                                    {/each}
+                                </div>
+                                <div class="-mt-2 text-center">
+                                    <p class="rise person-name" style="--d: 500ms">{actor.name}</p>
+                                    <p class="rise mt-1 text-white/80" style="--d: 600ms">
+                                        {m.year_in_review_actor_body({
+                                            count: num(actor.titleCount),
                                         })}
                                     </p>
                                     <p class="sr-only">
-                                        {director.titles.map((t) => t.title).join(', ')}
+                                        {actor.titles.map((t) => t.title).join(', ')}
                                     </p>
                                 </div>
-                                <div class="flex shrink-0 -space-x-4" aria-hidden="true">
-                                    {#each director.titles.slice(0, 3) as t, i (t.id)}
-                                        <span
-                                            class="director-poster"
-                                            style="--tilt: {(i - 1) * 7}deg; z-index: {3 - i}">
-                                            <img
-                                                src={posterSrc(t)}
-                                                alt=""
-                                                loading="lazy"
-                                                class="h-full w-full object-cover" />
+                            {/if}
+                            {#if director}
+                                <div class="rise stat-tile director-tile" style="--d: 720ms">
+                                    <div class="min-w-0 flex-1">
+                                        <span class="stat-label">
+                                            🎬 {m.year_in_review_director_label()}
                                         </span>
+                                        <p class="stat-value truncate">{director.name}</p>
+                                        <p class="text-xs text-white/65">
+                                            {m.year_in_review_director_body({
+                                                count: num(director.titleCount),
+                                            })}
+                                        </p>
+                                        <p class="sr-only">
+                                            {director.titles.map((t) => t.title).join(', ')}
+                                        </p>
+                                    </div>
+                                    <div class="flex shrink-0 -space-x-4" aria-hidden="true">
+                                        {#each director.titles.slice(0, 3) as t, i (t.id)}
+                                            <span
+                                                class="director-poster"
+                                                style="--tilt: {(i - 1) * 7}deg; z-index: {3 - i}">
+                                                <img
+                                                    src={posterSrc(t)}
+                                                    alt=""
+                                                    loading="lazy"
+                                                    class="h-full w-full object-cover" />
+                                            </span>
+                                        {/each}
+                                    </div>
+                                </div>
+                            {/if}
+                        </div>
+                    {:else if current === 'decades' && review.decades}
+                        {@const dec = review.decades}
+                        {@const topShare =
+                            dec.shares.find((s) => s.decade === dec.topDecade)?.percentage ?? 0}
+                        {@const crowded = dec.shares.length > 7}
+                        <div class="flex flex-col gap-4 px-6 py-4">
+                            <h3 class="rise title" style="--d: 0ms">
+                                {m.year_in_review_decades_title()}
+                            </h3>
+                            <p class="rise decade-hero" style="--d: 100ms">
+                                {decadeLabel(dec.topDecade)}
+                            </p>
+                            <p class="rise -mt-2 text-white/80" style="--d: 180ms">
+                                {m.year_in_review_decades_body({ percentage: topShare })}
+                            </p>
+                            <ul class="sr-only">
+                                {#each dec.shares as share (share.decade)}
+                                    <li>{decadeLabel(share.decade)}: {share.percentage}%</li>
+                                {/each}
+                            </ul>
+                            <ol class="bars" aria-hidden="true">
+                                {#each dec.shares as share, i (share.decade)}
+                                    {@const isTop = share.decade === dec.topDecade}
+                                    <li class="bar-col">
+                                        <span
+                                            class="bar-pct"
+                                            class:invisible={crowded && !isTop}
+                                            style="--d: {500 + i * 80}ms">
+                                            {share.percentage}%
+                                        </span>
+                                        <span class="bar-track">
+                                            <span
+                                                class="bar"
+                                                class:bar-top={isTop}
+                                                style="--h: {Math.max(
+                                                    4,
+                                                    (share.percentage / decadeMax) * 100,
+                                                )}%; --d: {260 + i * 80}ms"></span>
+                                        </span>
+                                        <span
+                                            class="bar-label"
+                                            class:invisible={crowded && !isTop && i % 2 === 1}>
+                                            {decadeShort(share.decade)}
+                                        </span>
+                                    </li>
+                                {/each}
+                            </ol>
+                            {#if dec.oldest && dec.newest}
+                                <div class="rise timeline" style="--d: 700ms">
+                                    {#each [{ t: dec.oldest, label: m.year_in_review_oldest() }, { t: dec.newest, label: m.year_in_review_newest() }] as end, i (i)}
+                                        <div
+                                            class="timeline-end"
+                                            class:timeline-end-right={i === 1}>
+                                            <span class="timeline-poster">
+                                                <img
+                                                    src={posterSrc(end.t)}
+                                                    alt=""
+                                                    loading="lazy"
+                                                    class="h-full w-full object-cover" />
+                                            </span>
+                                            <span class="stat-label">{end.label}</span>
+                                            <span class="timeline-year">{end.t.year}</span>
+                                            <span
+                                                class="line-clamp-2 text-xs font-bold leading-tight text-white/90">
+                                                {end.t.title}
+                                            </span>
+                                        </div>
+                                        {#if i === 0}
+                                            <span class="timeline-line" aria-hidden="true"></span>
+                                        {/if}
                                     {/each}
                                 </div>
-                            </div>
-                        {/if}
-                    </div>
-                {:else if current === 'decades' && review.decades}
-                    {@const dec = review.decades}
-                    {@const topShare =
-                        dec.shares.find((s) => s.decade === dec.topDecade)?.percentage ?? 0}
-                    {@const crowded = dec.shares.length > 7}
-                    <div class="flex flex-col gap-4 px-6 py-4">
-                        <h3 class="rise title" style="--d: 0ms">
-                            {m.year_in_review_decades_title()}
-                        </h3>
-                        <p class="rise decade-hero" style="--d: 100ms">
-                            {decadeLabel(dec.topDecade)}
-                        </p>
-                        <p class="rise -mt-2 text-white/80" style="--d: 180ms">
-                            {m.year_in_review_decades_body({ percentage: topShare })}
-                        </p>
-                        <ul class="sr-only">
-                            {#each dec.shares as share (share.decade)}
-                                <li>{decadeLabel(share.decade)}: {share.percentage}%</li>
-                            {/each}
-                        </ul>
-                        <ol class="bars" aria-hidden="true">
-                            {#each dec.shares as share, i (share.decade)}
-                                {@const isTop = share.decade === dec.topDecade}
-                                <li class="bar-col">
-                                    <span
-                                        class="bar-pct"
-                                        class:invisible={crowded && !isTop}
-                                        style="--d: {500 + i * 80}ms">
-                                        {share.percentage}%
-                                    </span>
-                                    <span class="bar-track">
-                                        <span
-                                            class="bar"
-                                            class:bar-top={isTop}
-                                            style="--h: {Math.max(
-                                                4,
-                                                (share.percentage / decadeMax) * 100,
-                                            )}%; --d: {260 + i * 80}ms"></span>
-                                    </span>
-                                    <span
-                                        class="bar-label"
-                                        class:invisible={crowded && !isTop && i % 2 === 1}>
-                                        {decadeShort(share.decade)}
-                                    </span>
-                                </li>
-                            {/each}
-                        </ol>
-                        {#if dec.oldest && dec.newest}
-                            <div class="rise timeline" style="--d: 700ms">
-                                {#each [{ t: dec.oldest, label: m.year_in_review_oldest() }, { t: dec.newest, label: m.year_in_review_newest() }] as end, i (i)}
-                                    <div class="timeline-end" class:timeline-end-right={i === 1}>
-                                        <span class="timeline-poster">
-                                            <img
-                                                src={posterSrc(end.t)}
-                                                alt=""
-                                                loading="lazy"
-                                                class="h-full w-full object-cover" />
+                            {/if}
+                        </div>
+                    {:else if current === 'genres'}
+                        <div class="flex h-full flex-col px-6 py-4">
+                            <h3 class="rise title" style="--d: 0ms">
+                                {m.year_in_review_genres_title()}
+                            </h3>
+                            <ul
+                                class="relative mx-auto mt-6 w-full max-w-[22rem]"
+                                style="height: 330px">
+                                {#each review.topGenres as genre, i (`${i}-${genre.name}`)}
+                                    {@const size = bubbleSize(genre.percentage)}
+                                    <li
+                                        class="bubble pop"
+                                        style="{BUBBLE_SLOTS[
+                                            i % BUBBLE_SLOTS.length
+                                        ]}; width: {size}px; height: {size}px; background: {BUBBLE_COLORS[
+                                            i % BUBBLE_COLORS.length
+                                        ]}; --d: {150 + i * 200}ms">
+                                        <span class="text-3xl font-black leading-none">
+                                            {genre.percentage}%
                                         </span>
-                                        <span class="stat-label">{end.label}</span>
-                                        <span class="timeline-year">{end.t.year}</span>
                                         <span
-                                            class="line-clamp-2 text-xs font-bold leading-tight text-white/90">
-                                            {end.t.title}
+                                            class="mt-1 max-w-[85%] text-center text-sm font-bold leading-tight">
+                                            {genre.name}
+                                        </span>
+                                    </li>
+                                {/each}
+                            </ul>
+                        </div>
+                    {:else if current === 'rhythm'}
+                        <div class="flex flex-col gap-4 px-6 py-4">
+                            <h3 class="rise title" style="--d: 0ms">
+                                {m.year_in_review_rhythm_title()}
+                            </h3>
+
+                            {#if review.peakHour !== undefined}
+                                <div class="pop relative mx-auto" style="--d: 120ms">
+                                    <svg
+                                        viewBox="0 0 {CLOCK * 2} {CLOCK * 2}"
+                                        class="h-60 w-60"
+                                        aria-hidden="true">
+                                        <defs>
+                                            <linearGradient
+                                                id="yir-arc"
+                                                x1="0"
+                                                y1="0"
+                                                x2="1"
+                                                y2="1">
+                                                <stop offset="0%" stop-color="#67e8f9" />
+                                                <stop offset="100%" stop-color="#a78bfa" />
+                                            </linearGradient>
+                                            <filter
+                                                id="yir-glow"
+                                                x="-50%"
+                                                y="-50%"
+                                                width="200%"
+                                                height="200%">
+                                                <feGaussianBlur stdDeviation="4" />
+                                            </filter>
+                                        </defs>
+                                        <circle
+                                            cx={CLOCK}
+                                            cy={CLOCK}
+                                            r={CLOCK_R}
+                                            fill="none"
+                                            stroke="rgb(255 255 255 / 0.12)"
+                                            stroke-width="14" />
+                                        {#each HOURS_OF_DAY as h (h)}
+                                            {@const a = polar(h, CLOCK_R - 16)}
+                                            {@const b = polar(h, CLOCK_R - (h % 6 === 0 ? 24 : 20))}
+                                            <line
+                                                x1={a.x}
+                                                y1={a.y}
+                                                x2={b.x}
+                                                y2={b.y}
+                                                stroke="rgb(255 255 255 / {h % 6 === 0
+                                                    ? 0.6
+                                                    : 0.25})"
+                                                stroke-width={h % 6 === 0 ? 2 : 1}
+                                                stroke-linecap="round" />
+                                        {/each}
+                                        {#each [0, 6, 12, 18] as h (h)}
+                                            {@const p = polar(h, CLOCK_R + 20)}
+                                            <text
+                                                x={p.x}
+                                                y={p.y}
+                                                text-anchor="middle"
+                                                dominant-baseline="central"
+                                                font-size="10"
+                                                fill="rgb(255 255 255 / 0.55)">
+                                                {h}
+                                            </text>
+                                        {/each}
+                                        {#if windowArc}
+                                            <path
+                                                d={windowArc}
+                                                class="clock-arc"
+                                                fill="none"
+                                                stroke="url(#yir-arc)"
+                                                stroke-width="14"
+                                                stroke-linecap="round"
+                                                pathLength="1" />
+                                        {/if}
+                                        {#if peakDot}
+                                            <circle
+                                                cx={peakDot.x}
+                                                cy={peakDot.y}
+                                                r="12"
+                                                fill="#fde68a"
+                                                filter="url(#yir-glow)" />
+                                            <circle
+                                                cx={peakDot.x}
+                                                cy={peakDot.y}
+                                                r="7"
+                                                fill="#fff7d6" />
+                                        {/if}
+                                    </svg>
+                                    <div
+                                        class="absolute inset-0 flex flex-col items-center justify-center text-center">
+                                        <span
+                                            class="text-[10px] font-bold uppercase tracking-widest text-white/60">
+                                            {m.year_in_review_peak_hour()}
+                                        </span>
+                                        <span class="text-2xl font-black text-white">
+                                            {hourLabel(review.peakHour)}
                                         </span>
                                     </div>
-                                    {#if i === 0}
-                                        <span class="timeline-line" aria-hidden="true"></span>
-                                    {/if}
-                                {/each}
-                            </div>
-                        {/if}
-                    </div>
-                {:else if current === 'genres'}
-                    <div class="flex h-full flex-col px-6 py-4">
-                        <h3 class="rise title" style="--d: 0ms">
-                            {m.year_in_review_genres_title()}
-                        </h3>
-                        <ul
-                            class="relative mx-auto mt-6 w-full max-w-[22rem]"
-                            style="height: 330px">
-                            {#each review.topGenres as genre, i (`${i}-${genre.name}`)}
-                                {@const size = bubbleSize(genre.percentage)}
-                                <li
-                                    class="bubble pop"
-                                    style="{BUBBLE_SLOTS[
-                                        i % BUBBLE_SLOTS.length
-                                    ]}; width: {size}px; height: {size}px; background: {BUBBLE_COLORS[
-                                        i % BUBBLE_COLORS.length
-                                    ]}; --d: {150 + i * 200}ms">
-                                    <span class="text-3xl font-black leading-none">
-                                        {genre.percentage}%
-                                    </span>
-                                    <span
-                                        class="mt-1 max-w-[85%] text-center text-sm font-bold leading-tight">
-                                        {genre.name}
-                                    </span>
-                                </li>
-                            {/each}
-                        </ul>
-                    </div>
-                {:else if current === 'rhythm'}
-                    <div class="flex flex-col gap-4 px-6 py-4">
-                        <h3 class="rise title" style="--d: 0ms">
-                            {m.year_in_review_rhythm_title()}
-                        </h3>
-
-                        {#if review.peakHour !== undefined}
-                            <div class="pop relative mx-auto" style="--d: 120ms">
-                                <svg
-                                    viewBox="0 0 {CLOCK * 2} {CLOCK * 2}"
-                                    class="h-60 w-60"
-                                    aria-hidden="true">
-                                    <defs>
-                                        <linearGradient id="yir-arc" x1="0" y1="0" x2="1" y2="1">
-                                            <stop offset="0%" stop-color="#67e8f9" />
-                                            <stop offset="100%" stop-color="#a78bfa" />
-                                        </linearGradient>
-                                        <filter
-                                            id="yir-glow"
-                                            x="-50%"
-                                            y="-50%"
-                                            width="200%"
-                                            height="200%">
-                                            <feGaussianBlur stdDeviation="4" />
-                                        </filter>
-                                    </defs>
-                                    <circle
-                                        cx={CLOCK}
-                                        cy={CLOCK}
-                                        r={CLOCK_R}
-                                        fill="none"
-                                        stroke="rgb(255 255 255 / 0.12)"
-                                        stroke-width="14" />
-                                    {#each HOURS_OF_DAY as h (h)}
-                                        {@const a = polar(h, CLOCK_R - 16)}
-                                        {@const b = polar(h, CLOCK_R - (h % 6 === 0 ? 24 : 20))}
-                                        <line
-                                            x1={a.x}
-                                            y1={a.y}
-                                            x2={b.x}
-                                            y2={b.y}
-                                            stroke="rgb(255 255 255 / {h % 6 === 0 ? 0.6 : 0.25})"
-                                            stroke-width={h % 6 === 0 ? 2 : 1}
-                                            stroke-linecap="round" />
-                                    {/each}
-                                    {#each [0, 6, 12, 18] as h (h)}
-                                        {@const p = polar(h, CLOCK_R + 20)}
-                                        <text
-                                            x={p.x}
-                                            y={p.y}
-                                            text-anchor="middle"
-                                            dominant-baseline="central"
-                                            font-size="10"
-                                            fill="rgb(255 255 255 / 0.55)">
-                                            {h}
-                                        </text>
-                                    {/each}
-                                    {#if windowArc}
-                                        <path
-                                            d={windowArc}
-                                            class="clock-arc"
-                                            fill="none"
-                                            stroke="url(#yir-arc)"
-                                            stroke-width="14"
-                                            stroke-linecap="round"
-                                            pathLength="1" />
-                                    {/if}
-                                    {#if peakDot}
-                                        <circle
-                                            cx={peakDot.x}
-                                            cy={peakDot.y}
-                                            r="12"
-                                            fill="#fde68a"
-                                            filter="url(#yir-glow)" />
-                                        <circle
-                                            cx={peakDot.x}
-                                            cy={peakDot.y}
-                                            r="7"
-                                            fill="#fff7d6" />
-                                    {/if}
-                                </svg>
-                                <div
-                                    class="absolute inset-0 flex flex-col items-center justify-center text-center">
-                                    <span
-                                        class="text-[10px] font-bold uppercase tracking-widest text-white/60">
-                                        {m.year_in_review_peak_hour()}
-                                    </span>
-                                    <span class="text-2xl font-black text-white">
-                                        {hourLabel(review.peakHour)}
-                                    </span>
                                 </div>
-                            </div>
-                            {#if review.typicalWindow}
-                                <p
-                                    class="rise text-center text-sm text-white/75"
-                                    style="--d: 300ms">
-                                    {m.year_in_review_window({
-                                        start: review.typicalWindow.start,
-                                        end: review.typicalWindow.end,
-                                    })}
-                                </p>
-                            {/if}
-                        {/if}
-
-                        <div class="grid grid-cols-2 gap-3">
-                            {#if review.peakWeekday !== undefined}
-                                <div class="rise stat-tile" style="--d: 420ms">
-                                    <span class="stat-label">{m.year_in_review_peak_day()}</span>
-                                    <span class="stat-value">
-                                        {weekdayName(review.peakWeekday)}
-                                    </span>
-                                </div>
-                            {/if}
-                            {#if review.longestStreakDays > 1}
-                                <div class="rise stat-tile stat-fire" style="--d: 520ms">
-                                    <span class="stat-label">{m.year_in_review_streak()}</span>
-                                    <span class="stat-value">
-                                        🔥 {m.year_in_review_streak_days({
-                                            days: num(review.longestStreakDays),
+                                {#if review.typicalWindow}
+                                    <p
+                                        class="rise text-center text-sm text-white/75"
+                                        style="--d: 300ms">
+                                        {m.year_in_review_window({
+                                            start: review.typicalWindow.start,
+                                            end: review.typicalWindow.end,
                                         })}
-                                    </span>
+                                    </p>
+                                {/if}
+                            {/if}
+
+                            <div class="grid grid-cols-2 gap-3">
+                                {#if review.peakWeekday !== undefined}
+                                    <div class="rise stat-tile" style="--d: 420ms">
+                                        <span class="stat-label">
+                                            {m.year_in_review_peak_day()}
+                                        </span>
+                                        <span class="stat-value">
+                                            {weekdayName(review.peakWeekday)}
+                                        </span>
+                                    </div>
+                                {/if}
+                                {#if review.longestStreakDays > 1}
+                                    <div class="rise stat-tile stat-fire" style="--d: 520ms">
+                                        <span class="stat-label">{m.year_in_review_streak()}</span>
+                                        <span class="stat-value">
+                                            🔥 {m.year_in_review_streak_days({
+                                                days: num(review.longestStreakDays),
+                                            })}
+                                        </span>
+                                    </div>
+                                {/if}
+                            </div>
+                        </div>
+                    {:else}
+                        <div
+                            class="relative flex h-full flex-col justify-end overflow-hidden px-6 py-6">
+                            {#if collage.length > 0}
+                                <div class="collage" aria-hidden="true">
+                                    {#each collage as t, i (i)}
+                                        <img
+                                            src={posterSrc(t)}
+                                            alt=""
+                                            loading="lazy"
+                                            style="--d: {i * 50}ms" />
+                                    {/each}
                                 </div>
                             {/if}
-                        </div>
-                    </div>
-                {:else}
-                    <div
-                        class="relative flex h-full flex-col justify-end overflow-hidden px-6 py-6">
-                        {#if collage.length > 0}
-                            <div class="collage" aria-hidden="true">
-                                {#each collage as t, i (i)}
-                                    <img
-                                        src={posterSrc(t)}
-                                        alt=""
-                                        loading="lazy"
-                                        style="--d: {i * 50}ms" />
-                                {/each}
+                            <div class="relative flex flex-col gap-4">
+                                <p class="rise hero-outro" style="--d: 200ms">
+                                    {m.year_in_review_outro_title({ year: review.year })}
+                                </p>
+                                <p class="rise text-xl text-white/90" style="--d: 340ms">
+                                    {m.year_in_review_outro_body({ appName })}
+                                </p>
+                                <a
+                                    href={resolve('/my-stats')}
+                                    class="rise cta mt-2 self-start rounded-full px-6 py-3 font-bold shadow-lg shadow-black/30"
+                                    style="--d: 480ms"
+                                    onclick={close}>
+                                    {m.year_in_review_all_stats()}
+                                </a>
                             </div>
-                        {/if}
-                        <div class="relative flex flex-col gap-4">
-                            <p class="rise hero-outro" style="--d: 200ms">
-                                {m.year_in_review_outro_title({ year: review.year })}
-                            </p>
-                            <p class="rise text-xl text-white/90" style="--d: 340ms">
-                                {m.year_in_review_outro_body({ appName })}
-                            </p>
-                            <a
-                                href={resolve('/my-stats')}
-                                class="rise cta mt-2 self-start rounded-full px-6 py-3 font-bold shadow-lg shadow-black/30"
-                                style="--d: 480ms"
-                                onclick={close}>
-                                {m.year_in_review_all_stats()}
-                            </a>
                         </div>
-                    </div>
-                {/if}
-            {/key}
+                    {/if}
+                {/key}
+            </div>
         </div>
         <div class="scroll-fade" class:scroll-fade-on={moreBelow} aria-hidden="true"></div>
     </div>
