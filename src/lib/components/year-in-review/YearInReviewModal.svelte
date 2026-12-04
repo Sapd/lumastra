@@ -83,6 +83,19 @@
         return n.toLocaleString(locale);
     }
 
+    // No plural rules in the messages: pick the singular in code.
+    function moviesCount(n: number): string {
+        return n === 1
+            ? m.year_in_review_movies_count_one()
+            : m.year_in_review_movies_count({ count: num(n) });
+    }
+
+    function episodesCount(n: number): string {
+        return n === 1
+            ? m.year_in_review_episodes_count_one()
+            : m.year_in_review_episodes_count({ count: num(n) });
+    }
+
     function monthName(month: number): string {
         return new Intl.DateTimeFormat(locale, { month: 'short' }).format(
             new Date(2024, month - 1, 1),
@@ -446,8 +459,8 @@
                             style="--d: 360ms">
                             {m.year_in_review_intro_body({
                                 titles: num(review.titlesWatched),
-                                movies: num(review.moviesWatched),
-                                episodes: num(review.episodesWatched),
+                                movies: moviesCount(review.moviesWatched),
+                                episodes: episodesCount(review.episodesWatched),
                             })}
                         </p>
                         <div
@@ -490,7 +503,7 @@
                                 </p>
                                 <p class="mt-1 text-sm text-white/75">
                                     {m.year_in_review_show_meta({
-                                        episodes: num(top.episodesWatched ?? 0),
+                                        episodes: episodesCount(top.episodesWatched ?? 0),
                                         hours: hours(top.watchTimeMs),
                                     })}
                                 </p>
@@ -537,7 +550,8 @@
                         <p class="rise mb-2 px-2 text-white/75" style="--d: 80ms">
                             {m.year_in_review_journey_body()}
                         </p>
-                        <ol
+                        <!-- The road is a sibling of the list: an <ol> may only hold <li>. -->
+                        <div
                             class="relative"
                             style="height: {review.journey.length * ROW}px"
                             bind:clientWidth={journeyWidth}>
@@ -573,51 +587,54 @@
                                 {/each}
                             </svg>
 
-                            {#each journeyNodes as node, i (`${node.step.fromMonth}-${node.step.title.id}`)}
-                                {@const isTop = i === journeyTopIndex}
-                                <li
-                                    class="absolute"
-                                    style="left: {node.x - POSTER_W / 2}px; top: {node.y -
-                                        POSTER_H /
-                                            2}px; width: {POSTER_W}px; height: {POSTER_H}px;">
-                                    <div
-                                        class="pop journey-poster"
-                                        class:journey-top={isTop}
-                                        style="--d: {140 + i * 220}ms; --tilt: {node.left
-                                            ? -4
-                                            : 4}deg">
-                                        <img
-                                            src={posterSrc(node.step.title)}
-                                            srcset={getCatalogPosterSrcSet(node.step.title.id)}
-                                            sizes="48px"
-                                            alt=""
-                                            loading="lazy"
-                                            class="h-full w-full object-cover" />
-                                        {#if isTop}
-                                            <span class="crown" aria-hidden="true">★</span>
-                                        {/if}
-                                    </div>
-                                    <div
-                                        class="rise journey-label absolute flex flex-col justify-center"
-                                        style="width: {journeyLabelWidth}px; --d: {200 + i * 220}ms"
-                                        class:journey-label-left={node.left}
-                                        class:journey-label-right={!node.left}>
-                                        <span class="month-pill">
-                                            {monthRange(node.step.fromMonth, node.step.toMonth)}
-                                        </span>
-                                        <span
-                                            class="mt-1 line-clamp-2 text-[13px] font-bold leading-tight text-white">
-                                            {node.step.title.title}
-                                        </span>
-                                        <span class="text-[11px] text-white/60">
-                                            {m.year_in_review_hours_short({
-                                                hours: hours(node.step.title.watchTimeMs),
-                                            })}
-                                        </span>
-                                    </div>
-                                </li>
-                            {/each}
-                        </ol>
+                            <ol class="absolute inset-0">
+                                {#each journeyNodes as node, i (`${node.step.fromMonth}-${node.step.title.id}`)}
+                                    {@const isTop = i === journeyTopIndex}
+                                    <li
+                                        class="absolute"
+                                        style="left: {node.x - POSTER_W / 2}px; top: {node.y -
+                                            POSTER_H /
+                                                2}px; width: {POSTER_W}px; height: {POSTER_H}px;">
+                                        <div
+                                            class="pop journey-poster"
+                                            class:journey-top={isTop}
+                                            style="--d: {140 + i * 220}ms; --tilt: {node.left
+                                                ? -4
+                                                : 4}deg">
+                                            <img
+                                                src={posterSrc(node.step.title)}
+                                                srcset={getCatalogPosterSrcSet(node.step.title.id)}
+                                                sizes="48px"
+                                                alt=""
+                                                loading="lazy"
+                                                class="h-full w-full object-cover" />
+                                            {#if isTop}
+                                                <span class="crown" aria-hidden="true">★</span>
+                                            {/if}
+                                        </div>
+                                        <div
+                                            class="rise journey-label absolute flex flex-col justify-center"
+                                            style="width: {journeyLabelWidth}px; --d: {200 +
+                                                i * 220}ms"
+                                            class:journey-label-left={node.left}
+                                            class:journey-label-right={!node.left}>
+                                            <span class="month-pill">
+                                                {monthRange(node.step.fromMonth, node.step.toMonth)}
+                                            </span>
+                                            <span
+                                                class="mt-1 line-clamp-2 text-[13px] font-bold leading-tight text-white">
+                                                {node.step.title.title}
+                                            </span>
+                                            <span class="text-[11px] text-white/60">
+                                                {m.year_in_review_hours_short({
+                                                    hours: hours(node.step.title.watchTimeMs),
+                                                })}
+                                            </span>
+                                        </div>
+                                    </li>
+                                {/each}
+                            </ol>
+                        </div>
                     </div>
                 {:else if current === 'binge' && review.bingeRecord}
                     {@const binge = review.bingeRecord}

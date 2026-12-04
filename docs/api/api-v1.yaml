@@ -191918,10 +191918,10 @@ components:
           description: Calendar year
         watchTimeMs:
           type: integer
-          description: Total watch time (ms)
+          description: Total watch time of movies and episodes (ms)
         titlesWatched:
           type: integer
-          description: Distinct titles watched
+          description: Distinct movies plus distinct episodes watched
         moviesWatched:
           type: integer
           description: Distinct movies watched
@@ -191987,10 +191987,10 @@ components:
           additionalProperties: false
         longestStreakDays:
           type: integer
-          description: Longest run of days with viewing
+          description: Longest run of days with viewing, inside the year
         bingeDays:
           type: integer
-          description: Days with 3+ hours of one series
+          description: Days of the year with 3+ hours of one series
         bingeRecord:
           description: The day with the most episodes of one series (3 or more)
           type: object
@@ -192066,7 +192066,7 @@ components:
                     description: First year of the decade
                   percentage:
                     type: number
-                    description: Share of watch time (%)
+                    description: Share of the year's watch time (%), at least 1
                 required:
                   - decade
                   - percentage

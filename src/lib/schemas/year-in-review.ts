@@ -61,8 +61,8 @@ export type YearInReviewPerson = z.infer<typeof YearInReviewPersonSchema>;
 export const YearInReviewSchema = z
     .object({
         year: z.number().int().describe('Calendar year'),
-        watchTimeMs: z.number().int().describe('Total watch time (ms)'),
-        titlesWatched: z.number().int().describe('Distinct titles watched'),
+        watchTimeMs: z.number().int().describe('Total watch time of movies and episodes (ms)'),
+        titlesWatched: z.number().int().describe('Distinct movies plus distinct episodes watched'),
         moviesWatched: z.number().int().describe('Distinct movies watched'),
         episodesWatched: z.number().int().describe('Distinct episodes watched'),
         topShows: z.array(YearInReviewTitleSchema).describe('Most-watched shows, up to 5'),
@@ -99,8 +99,11 @@ export const YearInReviewSchema = z
             })
             .optional()
             .describe('When viewing usually starts (10th to 90th percentile)'),
-        longestStreakDays: z.number().int().describe('Longest run of days with viewing'),
-        bingeDays: z.number().int().describe('Days with 3+ hours of one series'),
+        longestStreakDays: z
+            .number()
+            .int()
+            .describe('Longest run of days with viewing, inside the year'),
+        bingeDays: z.number().int().describe('Days of the year with 3+ hours of one series'),
         bingeRecord: z
             .object({
                 title: YearInReviewTitleSchema.describe('The series'),
@@ -142,7 +145,9 @@ export const YearInReviewSchema = z
                     .array(
                         z.object({
                             decade: z.number().int().describe('First year of the decade'),
-                            percentage: z.number().describe('Share of watch time (%)'),
+                            percentage: z
+                                .number()
+                                .describe("Share of the year's watch time (%), at least 1"),
                         }),
                     )
                     .describe('Every decade watched, oldest first'),

@@ -311,6 +311,145 @@ describe('year in review (Integration)', () => {
         expect(restricted.director).toBeUndefined();
     });
 
+    it('builds every number from visible video only', async () => {
+        const films: string[] = [];
+        for (let i = 0; i < 3; i++) films.push(await mediaItem(`Kids Film ${i}`, 'movie'));
+        const secret = await mediaItem('Secret Film', 'movie');
+        await sql`UPDATE media_items SET age_rating = 6 WHERE id = ANY(${films}::uuid[])`;
+        await sql`UPDATE media_items SET age_rating = 18 WHERE id = ${secret}::uuid`;
+        for (const [i, film] of films.entries()) await watch(film, 'movie', 3 + i, 2);
+        await watch(secret, 'movie', 6, 10);
+        // Ten hours of music: never part of the video year.
+        const track = randomUUID();
+        await sql`
+            INSERT INTO media_items (id, title, media_type, status, has_files)
+            VALUES (${track}::uuid, 'Album Track', 'track', 'active', true)
+        `;
+        await sql`
+            INSERT INTO watch_history (
+                user_id, media_id, media_type, title, session_start_time,
+                completion_percentage, actual_watch_time_seconds, status
+            ) VALUES (
+                ${userId}::uuid, ${track}::uuid, 'track', 'Album Track',
+                ${new Date(Date.UTC(YEAR, 6, 15, 12))}, 100, ${10 * 3600}, 'completed'
+            )
+        `;
+
+        const all = await buildYearInReview(userId, YEAR, unrestrictedAccess(), 'v1');
+        expect(all?.watchTimeMs).toBe(16 * 3600 * 1000);
+        expect(all?.titlesWatched).toBe(4);
+        expect(all?.moviesWatched).toBe(4);
+
+        const kid = restrictedAccess({ deniedGroupIds: [], maxAgeRating: 12, allowUnrated: false });
+        const review = await buildYearInReview(userId, YEAR, kid, 'v1');
+        expect(review?.watchTimeMs).toBe(6 * 3600 * 1000);
+        expect(review?.titlesWatched).toBe(3);
+        expect(review?.moviesWatched).toBe(3);
+        expect(review?.episodesWatched).toBe(0);
+        const json = JSON.stringify(review);
+        expect(json).not.toContain('Secret Film');
+        expect(json).not.toContain(secret);
+        expect(json).not.toContain('Album Track');
+
+        // Two visible films are under the minimum, whatever was hidden.
+        await sql`UPDATE media_items SET age_rating = 18 WHERE id = ${films[0]}::uuid`;
+        expect(await buildYearInReview(userId, YEAR, kid, 'v1')).toBeNull();
+    });
+
+    it('keeps the streak inside the year', async () => {
+        const film = await mediaItem('Daily Film', 'movie');
+        const at = async (date: Date): Promise<void> => {
+            await sql`
+                INSERT INTO watch_history (
+                    user_id, media_id, media_type, title, session_start_time,
+                    completion_percentage, actual_watch_time_seconds, status
+                ) VALUES (${userId}::uuid, ${film}::uuid, 'movie', 'Title', ${date}, 50, 1800, 'completed')
+            `;
+        };
+        // Five days before New Year, then 1–3 January: the year's streak is 3.
+        for (let d = 27; d <= 31; d++) await at(new Date(Date.UTC(YEAR - 1, 11, d, 12)));
+        for (let d = 1; d <= 3; d++) await at(new Date(Date.UTC(YEAR, 0, d, 12)));
+        await at(new Date(Date.UTC(YEAR, 4, 10, 12)));
+
+        const h = await personalStatsService.getYearHighlights(userId, YEAR, unrestrictedAccess());
+        expect(h.rhythm.longestStreakDays).toBe(3);
+    });
+
+    it('finishes and drops series at the rule edges, most recent finish first', async () => {
+        const state = async (
+            ep: string,
+            watched: boolean,
+            first: Date | null,
+            last: Date,
+        ): Promise<void> => {
+            await sql`
+                INSERT INTO user_media_state (user_id, media_id, is_watched, first_watched_at, last_watched_at, last_event_at)
+                VALUES (${userId}::uuid, ${ep}::uuid, ${watched}, ${first}, ${last}, ${last})
+            `;
+        };
+        const d = (month: number, day = 15): Date => new Date(Date.UTC(YEAR, month - 1, day));
+
+        // Finished in February; an unwatched special and an episode without
+        // files do not keep it open. Two episodes in a day is no binge.
+        const specials = await series('Specials Show', 2);
+        const s0 = await mediaItem('Specials Show S0', 'season', specials.id);
+        await sql`UPDATE media_items SET season_number = 0 WHERE id = ${s0}::uuid`;
+        await mediaItem('Special', 'episode', s0);
+        const noFile = await mediaItem(
+            'Missing',
+            'episode',
+            (
+                await sql<
+                    { parent_id: string }[]
+                >`SELECT parent_id::text FROM media_items WHERE id = ${specials.episodes[0]}::uuid`
+            )[0].parent_id,
+        );
+        await sql`UPDATE media_items SET has_files = false WHERE id = ${noFile}::uuid`;
+        for (const ep of specials.episodes) {
+            await watch(ep, 'episode', 2, 0.5);
+            await state(ep, true, d(2), d(2));
+        }
+        // Finished in March, one episode rewatched in November: stays behind June.
+        const early = await series('Early Done', 2);
+        await watch(early.episodes[0], 'episode', 3, 0.5);
+        await state(early.episodes[0], true, d(3), d(11));
+        await state(early.episodes[1], true, d(3), d(3));
+        const late = await series('Late Done', 2);
+        await sql`UPDATE media_items SET year = 1999 WHERE id = ${late.id}::uuid`;
+        await sql`UPDATE media_items SET year = 2024 WHERE id = ANY(${late.episodes}::uuid[])`;
+        await watch(late.episodes[0], 'episode', 6, 0.5);
+        for (const ep of late.episodes) await state(ep, true, d(6), d(6));
+
+        // Dropped: 6+ episodes, half or less watched, idle for 60 days.
+        const dropped = async (
+            title: string,
+            total: number,
+            watched: number,
+            last: Date,
+        ): Promise<void> => {
+            const show = await series(title, total);
+            await watch(show.episodes[0], 'episode', 2, 0.5);
+            for (const ep of show.episodes.slice(0, watched)) await state(ep, true, d(2), last);
+        };
+        await dropped('Five Show', 5, 1, d(2));
+        await dropped('Half Show', 6, 3, d(2));
+        await dropped('More Show', 6, 4, d(2));
+        await dropped('Recent Show', 8, 2, d(12, 1));
+
+        const h = await personalStatsService.getYearHighlights(userId, YEAR, unrestrictedAccess());
+        expect(h.finished.map((t) => t.title)).toEqual([
+            'Late Done',
+            'Early Done',
+            'Specials Show',
+        ]);
+        expect(h.abandoned.map((a) => [a.show.title, a.watched, a.total])).toEqual([
+            ['Half Show', 3, 6],
+        ]);
+        expect(h.binge).toBeUndefined();
+        // A series is dated by its own year, never an episode's.
+        expect(h.titles.find((t) => t.title === 'Late Done')?.year).toBe(1999);
+    });
+
     it('has no review for a year with too little viewing', async () => {
         const film = await mediaItem('Short', 'movie');
         await watch(film, 'movie', 7, 2);

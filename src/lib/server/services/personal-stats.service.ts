@@ -150,10 +150,26 @@ export interface YearHighlightPerson {
     titles: YearHighlightTitle[];
 }
 
-/** The year-in-review facts beyond the overview stats (see getYearHighlights). */
+/** When the year's viewing happened (see getYearHighlights). */
+export interface YearRhythm {
+    /** Busiest weekday (0 = Sunday) and hour: the single busiest weekday-hour cell. */
+    peakWeekday?: number;
+    peakHour?: number;
+    /** 10th to 90th percentile of session start times, "HH:MM". */
+    window?: { start: string; end: string };
+    /** Longest run of consecutive local days with viewing, inside the year. */
+    longestStreakDays: number;
+    /** Local days with 3+ hours of one series. */
+    bingeDays: number;
+}
+
+/** The year-in-review facts (see getYearHighlights). */
 export interface YearHighlights {
     /** Every title of the year the caller may see, most watched first. */
     titles: YearHighlightTitle[];
+    /** Totals over those titles: watch time, movies, distinct episodes. */
+    totals: { seconds: number; movies: number; episodes: number };
+    rhythm: YearRhythm;
     /** The local day with the most episodes of one series. */
     binge?: { show: YearHighlightTitle; episodes: number; date: string };
     /** Series whose every episode on this server is now watched, the last of them in the year. */
@@ -174,6 +190,8 @@ const HIGHLIGHT_ACTOR_TOP_BILLING = 5;
 const HIGHLIGHT_BINGE_MIN_EPISODES = 3;
 const HIGHLIGHT_ABANDONED_MIN_EPISODES = 6;
 const HIGHLIGHT_ABANDONED_IDLE_DAYS = 60;
+/** A binge day: this much of one series on one day (the stats page's rule). */
+const HIGHLIGHT_BINGE_DAY_SECONDS = 3 * 3600;
 
 const APP_TIMEZONE = resolveAppTimezone();
 
@@ -393,6 +411,82 @@ export function accessFingerprint(access: MediaAccessBoundary): string {
  */
 function hasAccessRestrictions(access: MediaAccessBoundary): boolean {
     return !isUnrestricted(access);
+}
+
+/** One visible session of the year, as getYearHighlights reads it. */
+interface RhythmSession {
+    root_id: string;
+    media_type: 'movie' | 'series';
+    seconds: string | number;
+    day: string;
+    dow: number;
+    hour: number;
+    hod: string | number;
+}
+
+/** Linear-interpolated percentile of sorted values (PostgreSQL's percentile_cont). */
+function percentileCont(sorted: number[], p: number): number {
+    const pos = p * (sorted.length - 1);
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+/**
+ * When the year's viewing happened, from its sessions: the busiest
+ * weekday-hour cell (ties go to the earlier cell), the typical start window,
+ * the longest streak of local days and the binge days. Exported for tests.
+ */
+export function yearRhythm(sessions: RhythmSession[]): YearRhythm {
+    if (sessions.length === 0) return { longestStreakDays: 0, bingeDays: 0 };
+    const cells = new Map<number, number>();
+    for (const s of sessions) {
+        const key = Number(s.dow) * 24 + Number(s.hour);
+        cells.set(key, (cells.get(key) ?? 0) + 1);
+    }
+    let peak = -1;
+    let peakCount = 0;
+    for (const [key, count] of [...cells].sort((a, b) => a[0] - b[0])) {
+        if (count > peakCount) {
+            peak = key;
+            peakCount = count;
+        }
+    }
+    const hods = sessions.map((s) => Number(s.hod)).sort((a, b) => a - b);
+
+    const dayNumbers = [...new Set(sessions.map((s) => s.day))]
+        .map((d) => Date.parse(`${d}T00:00:00Z`) / 86_400_000)
+        .sort((a, b) => a - b);
+    let longest = 0;
+    let run = 0;
+    for (let i = 0; i < dayNumbers.length; i++) {
+        run = i > 0 && dayNumbers[i] - dayNumbers[i - 1] === 1 ? run + 1 : 1;
+        longest = Math.max(longest, run);
+    }
+
+    const seriesDays = new Map<string, number>();
+    for (const s of sessions) {
+        if (s.media_type !== 'series') continue;
+        const key = `${s.day}|${s.root_id}`;
+        seriesDays.set(key, (seriesDays.get(key) ?? 0) + (Number(s.seconds) || 0));
+    }
+    // Days, not day-series pairs: two long shows on one day are one binge day.
+    const bingeDays = new Set(
+        [...seriesDays]
+            .filter(([, sec]) => sec >= HIGHLIGHT_BINGE_DAY_SECONDS)
+            .map(([key]) => key.split('|')[0]),
+    ).size;
+
+    return {
+        peakWeekday: Math.floor(peak / 24),
+        peakHour: peak % 24,
+        window: {
+            start: viewingDayHoursToClock(percentileCont(hods, 0.1)),
+            end: viewingDayHoursToClock(percentileCont(hods, 0.9)),
+        },
+        longestStreakDays: longest,
+        bingeDays,
+    };
 }
 
 /**
@@ -654,6 +748,8 @@ class PersonalStatsService {
 				AND actual_watch_time_seconds >= ${MIN_SESSION_SECONDS}
 				AND ${periodFilter(this.sql!, period)}
 			GROUP BY 1, 2
+			-- Ordered so a tie for the busiest cell always goes the same way.
+			ORDER BY 1, 2
 		`;
 
         // Derive totals from the grouped result set — one scan, no extra queries.
@@ -2051,39 +2147,50 @@ class PersonalStatsService {
         const from = sql`make_timestamptz(${year}, 1, 1, 0, 0, 0, ${APP_TIMEZONE})`;
         const to = sql`make_timestamptz(${year + 1}, 1, 1, 0, 0, 0, ${APP_TIMEZONE})`;
 
-        type TitleRow = {
+        // One row per session; titles, totals and the rhythm are derived from
+        // the sessions of visible titles only, so a hidden title cannot tip a
+        // number, and music or radio never count.
+        type SessionRow = {
             root_id: string;
+            media_id: string;
             title: string;
             media_type: 'movie' | 'series';
             year: number | null;
             seconds: string | number;
+            day: string;
+            dow: number;
+            hour: number;
+            hod: string | number;
         };
-        const titleRows = await sql<TitleRow[]>`
-			WITH scoped AS (
-				SELECT COALESCE(series.id, mi.id) AS root_id,
-					COALESCE(series.title, mi.title) AS title,
-					CASE WHEN series.id IS NOT NULL THEN 'series' ELSE 'movie' END AS media_type,
-					-- A series' own year, never an episode's air year.
-					CASE WHEN series.id IS NOT NULL THEN series.year ELSE mi.year END AS year,
-					${effectiveSeconds(sql, 'wh')} AS seconds
-				FROM watch_history wh
-				JOIN media_items mi ON mi.id = wh.media_id
-				LEFT JOIN media_items season
-					ON mi.media_type = 'episode' AND season.id = mi.parent_id AND season.media_type = 'season'
-				LEFT JOIN media_items series
-					ON series.id = season.parent_id AND series.media_type = 'tv'
-				WHERE wh.user_id = ${userId}
-					AND wh.media_type IN ('movie', 'episode')
-					AND wh.actual_watch_time_seconds >= ${MIN_SESSION_SECONDS}
-					AND wh.session_start_time >= ${from}
-					AND wh.session_start_time < ${to}
-					AND (mi.media_type = 'movie' OR series.id IS NOT NULL)
-			)
-			SELECT root_id::text AS root_id, MAX(title) AS title, MAX(media_type) AS media_type,
-				MAX(year) AS year, SUM(seconds) AS seconds
-			FROM scoped
-			GROUP BY root_id
-			ORDER BY SUM(seconds) DESC, root_id
+        const sessionRows = await sql<SessionRow[]>`
+			SELECT COALESCE(series.id, mi.id)::text AS root_id,
+				mi.id::text AS media_id,
+				COALESCE(series.title, mi.title) AS title,
+				CASE WHEN series.id IS NOT NULL THEN 'series' ELSE 'movie' END AS media_type,
+				-- A series' own year, never an episode's air year.
+				CASE WHEN series.id IS NOT NULL THEN series.year ELSE mi.year END AS year,
+				${effectiveSeconds(sql, 'wh')} AS seconds,
+				to_char(wh.session_start_time AT TIME ZONE ${APP_TIMEZONE}, 'YYYY-MM-DD') AS day,
+				EXTRACT(DOW FROM wh.session_start_time AT TIME ZONE ${APP_TIMEZONE})::int AS dow,
+				EXTRACT(HOUR FROM wh.session_start_time AT TIME ZONE ${APP_TIMEZONE})::int AS hour,
+				-- Hours after the viewing-day start, as the stats page's window.
+				MOD(
+					EXTRACT(HOUR FROM wh.session_start_time AT TIME ZONE ${APP_TIMEZONE})
+						+ EXTRACT(MINUTE FROM wh.session_start_time AT TIME ZONE ${APP_TIMEZONE}) / 60.0
+						+ ${24 - VIEWING_DAY_START_HOUR},
+					24) AS hod
+			FROM watch_history wh
+			JOIN media_items mi ON mi.id = wh.media_id
+			LEFT JOIN media_items season
+				ON mi.media_type = 'episode' AND season.id = mi.parent_id AND season.media_type = 'season'
+			LEFT JOIN media_items series
+				ON series.id = season.parent_id AND series.media_type = 'tv'
+			WHERE wh.user_id = ${userId}
+				AND wh.media_type IN ('movie', 'episode')
+				AND wh.actual_watch_time_seconds >= ${MIN_SESSION_SECONDS}
+				AND wh.session_start_time >= ${from}
+				AND wh.session_start_time < ${to}
+				AND (mi.media_type = 'movie' OR series.id IS NOT NULL)
 		`;
 
         let allowed: Set<string> | null = null;
@@ -2091,23 +2198,44 @@ class PersonalStatsService {
             const { filterAccessibleMediaIds } = await import('../utils/media-access-batch.js');
             allowed = await filterAccessibleMediaIds(
                 sql,
-                titleRows.map((r) => r.root_id),
+                [...new Set(sessionRows.map((r) => r.root_id))],
                 access,
             );
         }
-        const titles: YearHighlightTitle[] = titleRows
-            .filter((r) => !allowed || allowed.has(r.root_id))
-            .map((r) => ({
+        const sessions = sessionRows.filter((r) => !allowed || allowed.has(r.root_id));
+        const titleMap = new Map<string, YearHighlightTitle>();
+        for (const r of sessions) {
+            const seconds = Number(r.seconds) || 0;
+            const known = titleMap.get(r.root_id);
+            if (known) {
+                known.seconds += seconds;
+                continue;
+            }
+            titleMap.set(r.root_id, {
                 internalId: r.root_id,
                 title: r.title,
                 mediaType: r.media_type,
                 year: r.year != null && Number(r.year) > 0 ? Number(r.year) : undefined,
-                seconds: Number(r.seconds) || 0,
-            }));
+                seconds,
+            });
+        }
+        const titles = [...titleMap.values()].sort(
+            (a, b) =>
+                b.seconds - a.seconds ||
+                (a.internalId < b.internalId ? -1 : a.internalId > b.internalId ? 1 : 0),
+        );
+        const totals = {
+            seconds: titles.reduce((sum, t) => sum + t.seconds, 0),
+            movies: titles.filter((t) => t.mediaType === 'movie').length,
+            episodes: new Set(
+                sessions.filter((r) => r.media_type === 'series').map((r) => r.media_id),
+            ).size,
+        };
+        const rhythm = yearRhythm(sessions);
         const byId = new Map(titles.map((t) => [t.internalId, t]));
         const ids = titles.map((t) => t.internalId);
         const seriesIds = titles.filter((t) => t.mediaType === 'series').map((t) => t.internalId);
-        if (ids.length === 0) return { titles, finished: [], abandoned: [] };
+        if (ids.length === 0) return { titles, totals, rhythm, finished: [], abandoned: [] };
 
         type BingeRow = { day: string; root_id: string; episodes: string | number };
         type ProgressRow = {
@@ -2116,7 +2244,7 @@ class PersonalStatsService {
             watched: string | number;
             finished_in_year: boolean | null;
             idle: boolean | null;
-            last_at: Date | string | null;
+            finished_at: Date | string | null;
         };
         type PersonRow = { media_id: string; name: string; role: 'actor' | 'director' };
         const [bingeRows, progressRows, personRows] = await Promise.all([
@@ -2164,7 +2292,7 @@ class PersonalStatsService {
 						AS finished_in_year,
 					MAX(COALESCE(ums.last_event_at, ums.last_watched_at))
 						< LEAST(now(), ${to}) - make_interval(days => ${HIGHLIGHT_ABANDONED_IDLE_DAYS}) AS idle,
-					MAX(COALESCE(ums.last_event_at, ums.last_watched_at)) AS last_at
+					MAX(COALESCE(ums.first_watched_at, ums.last_watched_at)) FILTER (WHERE ums.is_watched) AS finished_at
 				FROM eps
 				LEFT JOIN user_media_state ums ON ums.user_id = ${userId} AND ums.media_id = eps.ep_id
 				GROUP BY eps.series_id
@@ -2201,13 +2329,14 @@ class PersonalStatsService {
 
         const finished: YearHighlightTitle[] = [];
         const abandoned: YearHighlights['abandoned'] = [];
-        const lastAt = new Map<string, number>();
+        // Most recently finished first; a later rewatch must not reorder them.
+        const finishedAt = new Map<string, number>();
         for (const r of progressRows) {
             const show = byId.get(r.series_id);
             if (!show) continue;
             const total = Number(r.total) || 0;
             const watched = Number(r.watched) || 0;
-            lastAt.set(r.series_id, r.last_at ? new Date(r.last_at).getTime() : 0);
+            finishedAt.set(r.series_id, r.finished_at ? new Date(r.finished_at).getTime() : 0);
             if (total > 0 && watched >= total && r.finished_in_year) {
                 finished.push(show);
             } else if (
@@ -2219,11 +2348,15 @@ class PersonalStatsService {
                 abandoned.push({ show, watched, total });
             }
         }
-        finished.sort((a, b) => (lastAt.get(b.internalId) ?? 0) - (lastAt.get(a.internalId) ?? 0));
+        finished.sort(
+            (a, b) => (finishedAt.get(b.internalId) ?? 0) - (finishedAt.get(a.internalId) ?? 0),
+        );
         abandoned.sort((a, b) => b.show.seconds - a.show.seconds);
 
         return {
             titles,
+            totals,
+            rhythm,
             binge:
                 bingeShow && Number(binge.episodes) >= HIGHLIGHT_BINGE_MIN_EPISODES
                     ? { show: bingeShow, episodes: Number(binge.episodes), date: binge.day }

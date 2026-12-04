@@ -27,8 +27,6 @@ import type {
 } from '$lib/schemas/year-in-review.js';
 import type { TopTitleItem } from '$lib/schemas/personal-stats-types.js';
 
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
 /** A month only joins the journey with at least this much of its leader… */
 const JOURNEY_MONTH_MAX_THRESHOLD_SECONDS = 3 * 3600;
 
@@ -113,8 +111,9 @@ function person(
 
 /**
  * Watch time by release decade, with the oldest and newest title. Shares are
- * rounded to whole percent; undefined with fewer than DECADES_MIN_TITLES dated
- * titles (one film does not make a decade "yours").
+ * of all the year's watch time (as the card says), rounded to whole percent
+ * and at least 1 for a decade that was watched at all; undefined with fewer
+ * than DECADES_MIN_TITLES dated titles (one film does not make a decade "yours").
  */
 export function buildDecades(
     titles: YearHighlightTitle[],
@@ -122,8 +121,8 @@ export function buildDecades(
 ): YearInReview['decades'] {
     const dated = titles.filter((t): t is YearHighlightTitle & { year: number } => !!t.year);
     if (dated.length < DECADES_MIN_TITLES) return undefined;
-    const total = dated.reduce((sum, t) => sum + t.seconds, 0);
-    if (total <= 0) return undefined;
+    if (dated.reduce((sum, t) => sum + t.seconds, 0) <= 0) return undefined;
+    const total = titles.reduce((sum, t) => sum + t.seconds, 0);
     const perDecade = new Map<number, number>();
     for (const t of dated) {
         const decade = Math.floor(t.year / 10) * 10;
@@ -131,7 +130,10 @@ export function buildDecades(
     }
     const shares = [...perDecade.entries()]
         .sort(([a], [b]) => a - b)
-        .map(([decade, seconds]) => ({ decade, percentage: Math.round((seconds / total) * 100) }));
+        .map(([decade, seconds]) => ({
+            decade,
+            percentage: seconds > 0 ? Math.max(1, Math.round((seconds / total) * 100)) : 0,
+        }));
     let topDecade = shares[0].decade;
     let topSeconds = -1;
     for (const [decade, seconds] of perDecade) {
@@ -177,22 +179,20 @@ export async function buildYearInReview(
     access: MediaAccessBoundary,
     surface: ApiSurface,
 ): Promise<YearInReview | null> {
-    const period = `year:${year}` as const;
-    const overview = await personalStatsService.getOverviewStats(userId, period);
-    if (
-        overview.totalWatchTimeSeconds < YEAR_IN_REVIEW_MIN_SECONDS ||
-        overview.uniqueContent < YEAR_IN_REVIEW_MIN_TITLES
-    ) {
+    // Every number comes from the year's visible video titles: a hidden title
+    // or an album must neither show up nor tip a total (getYearHighlights).
+    const highlights = await personalStatsService.getYearHighlights(userId, year, access);
+    const { totals, rhythm } = highlights;
+    const titlesWatched = totals.movies + totals.episodes;
+    if (totals.seconds < YEAR_IN_REVIEW_MIN_SECONDS || titlesWatched < YEAR_IN_REVIEW_MIN_TITLES) {
         return null;
     }
 
-    const [top, genres, peak, records, candidates, highlights] = await Promise.all([
+    const period = `year:${year}` as const;
+    const [top, genres, candidates] = await Promise.all([
         personalStatsService.getTopTitles(userId, period, access),
         personalStatsService.getGenreStats(userId, period),
-        personalStatsService.getPeakHoursStats(userId, period),
-        personalStatsService.getFunRecords(userId, period, access),
         personalStatsService.getYearJourneyCandidates(userId, year, access),
-        personalStatsService.getYearHighlights(userId, year, access),
     ]);
 
     const titles = (items: TopTitleItem[], n: number): YearInReviewTitle[] =>
@@ -201,26 +201,23 @@ export async function buildYearInReview(
             .filter((t): t is YearInReviewTitle => t !== null)
             .slice(0, n);
 
-    const weekday = WEEKDAYS.indexOf(peak.peakDay);
     return {
         year,
-        watchTimeMs: Math.round(overview.totalWatchTimeSeconds * 1000),
-        titlesWatched: overview.uniqueContent,
-        moviesWatched: overview.moviesWatched,
-        episodesWatched: overview.episodesWatched,
+        watchTimeMs: Math.round(totals.seconds * 1000),
+        titlesWatched,
+        moviesWatched: totals.movies,
+        episodesWatched: totals.episodes,
         topShows: titles(top.shows, 5),
         topMovies: titles(top.movies, 3),
         journey: buildJourney(candidates, surface),
         topGenres: genres.genres
             .slice(0, 3)
             .map((g) => ({ name: g.genreName, percentage: g.percentage })),
-        peakWeekday: weekday >= 0 ? weekday : undefined,
-        peakHour: weekday >= 0 ? peak.peakHour : undefined,
-        typicalWindow: records.typicalViewingWindow
-            ? { start: records.typicalViewingWindow.start, end: records.typicalViewingWindow.end }
-            : undefined,
-        longestStreakDays: records.longestStreak,
-        bingeDays: records.totalBingeDays,
+        peakWeekday: rhythm.peakWeekday,
+        peakHour: rhythm.peakHour,
+        typicalWindow: rhythm.window,
+        longestStreakDays: rhythm.longestStreakDays,
+        bingeDays: rhythm.bingeDays,
         bingeRecord: highlights.binge
             ? {
                   title: highlightTitle(highlights.binge.show, surface),
