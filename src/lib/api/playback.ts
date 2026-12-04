@@ -278,7 +278,9 @@ export function startPlaySession(body: PlaybackStartRequest) {
         ...body,
         clientInfo: {
             ...body.clientInfo,
-            client: 'web',
+            // The display name stats and the admin sessions list show. Plain 'web'
+            // (2026-10-21 … 12-04) split the web player from its own history.
+            client: 'Lumastra Web',
             version,
             userAgent: typeof navigator === 'undefined' ? undefined : navigator.userAgent,
         },

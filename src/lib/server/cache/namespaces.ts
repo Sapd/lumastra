@@ -1625,7 +1625,9 @@ export const CACHE_KEY_VERSIONS = {
     // v5: title-level completion, genre/device/keyword/record fixes and the
     // runtime-capped watch time (2026-09-27) — cached payloads carry the old
     // per-session numbers.
-    personalStats: 'v5',
+    // v6: keyword stat no longer fails on a JSON-null keyword list; older web
+    // client names merged into "Lumastra Web" (2026-12-04).
+    personalStats: 'v6',
     assistantOpener: 'v1',
     /**
      * a1: Admin stats keyed in a DISTINCT version namespace from personalStats so
@@ -1633,7 +1635,8 @@ export const CACHE_KEY_VERSIONS = {
      * the personal and admin surfaces (B3). (Previously both were 'v2'.)
      */
     // a3: same payload changes as personalStats v5.
-    adminStats: 'a3',
+    // a4: same payload changes as personalStats v6.
+    adminStats: 'a4',
     absoluteNumberingDecline: 'v1',
 } as const;
 

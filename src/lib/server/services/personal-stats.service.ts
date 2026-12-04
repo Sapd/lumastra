@@ -217,13 +217,29 @@ function periodFilter(sql: postgres.Sql, period: StatsPeriod, alias?: string): p
 }
 
 /**
+ * Older names of one client, lower-cased and version-free → the current name.
+ * The web player recorded "Warp10 Dashboard" / "Stellar Dashboard" (old brand
+ * names) and, from 2026-10-21 to the fix, plain "web"; one Android TV build
+ * says "Jellyfin for Android TV".
+ */
+const CLIENT_NAME_ALIASES: ReadonlyMap<string, string> = new Map([
+    ['web', 'Lumastra Web'],
+    ['warp10 dashboard', 'Lumastra Web'],
+    ['stellar dashboard', 'Lumastra Web'],
+    ['jellyfin for android tv', 'Jellyfin Android TV'],
+    ['jellyfin android undefined', 'Jellyfin Android'],
+]);
+
+/**
  * A client name without its version ("Infuse-Direct 8.4.4" → "Infuse-Direct"),
- * so one app does not split into a row per release. 'Unknown' when absent.
+ * so one app does not split into a row per release, with older names of the
+ * same client merged (see CLIENT_NAME_ALIASES). 'Unknown' when absent.
  */
 function normalizeClientName(raw: string | null | undefined): string {
     const name = (raw ?? '').trim();
     if (!name || name === 'Unknown') return 'Unknown';
-    return name.replace(/\s+v?\d+(?:\.\d+)+\s*$/, '').trim() || name;
+    const versionless = name.replace(/\s+v?\d+(?:\.\d+)+\s*$/, '').trim() || name;
+    return CLIENT_NAME_ALIASES.get(versionless.toLowerCase()) ?? versionless;
 }
 
 /**
@@ -937,11 +953,17 @@ class PersonalStatsService {
 					AND vs.media_id IS NOT NULL
 			),
 			media_keywords AS (
-				SELECT wm.media_id, pm.metadata->'mdblist_keywords' as keywords
+				-- Anything but an array becomes []. A stored JSON null passed the
+				-- old IS NOT NULL filter and jsonb_array_length threw "cannot get
+				-- array length of a scalar", failing the whole stat (prod: 28 such
+				-- rows). A CASE, because Postgres does not evaluate AND in order.
+				SELECT wm.media_id,
+					CASE WHEN jsonb_typeof(pm.metadata->'mdblist_keywords') = 'array'
+						THEN pm.metadata->'mdblist_keywords'
+						ELSE '[]'::jsonb
+					END AS keywords
 				FROM watched_media wm
 				JOIN provider_metadata pm ON pm.media_id = wm.media_id
-				WHERE pm.metadata->'mdblist_keywords' IS NOT NULL
-					AND jsonb_array_length(pm.metadata->'mdblist_keywords') > 0
 			)
 			SELECT
 				keyword::text,

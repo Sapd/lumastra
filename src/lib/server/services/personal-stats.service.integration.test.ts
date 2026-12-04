@@ -278,6 +278,31 @@ describe('personal stats (Integration)', () => {
         expect(keywords.map((k) => k.keyword)).toEqual(['heist']);
     });
 
+    it('skips titles whose keyword list is a JSON null instead of failing', async () => {
+        const nullKeywords = await mediaItem({ title: 'Null keywords', mediaType: 'movie' });
+        const tagged = await mediaItem({ title: 'Tagged', mediaType: 'movie' });
+        await sql`
+            INSERT INTO provider_metadata (media_id, provider, metadata)
+            VALUES (${nullKeywords}::uuid, 'mdblist', '{"mdblist_keywords": null}'::jsonb),
+                   (${tagged}::uuid, 'mdblist', ${sql.json({ mdblist_keywords: ['heist'] })})
+        `;
+        await session({ mediaId: nullKeywords });
+        await session({ mediaId: tagged });
+        const { keywords } = await personalStatsService.getKeywordStats(userId, 'all');
+        expect(keywords.map((k) => k.keyword)).toEqual(['heist']);
+    });
+
+    it('merges older names of the web player into Lumastra Web', async () => {
+        const movie = await mediaItem({ title: 'Any', mediaType: 'movie' });
+        for (const clientName of ['Lumastra Web', 'web', 'Warp10 Dashboard 1.0.0']) {
+            await session({ mediaId: movie, clientName, deviceName: 'Unknown' });
+        }
+        const stats = await personalStatsService.getDeviceStats(userId, 'all');
+        expect(stats.devices.map((d) => [d.clientName, d.sessionCount])).toEqual([
+            ['Lumastra Web', 3],
+        ]);
+    });
+
     it('merges device rows that differ only by version and classifies them', async () => {
         const movie = await mediaItem({ title: 'Any', mediaType: 'movie' });
         const chrome = (v: number): string =>

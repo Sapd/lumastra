@@ -46,7 +46,11 @@ it('starts using the camelCase public body and envelope', async () => {
     expect((await startPlaySession(body)).data).toBe(start);
     expect(api.post).toHaveBeenCalledWith('/api/play-sessions', expect.anything(), {
         ...body,
-        clientInfo: { client: 'web', version: 'v0.1.0-test-build', userAgent: 'Web test agent' },
+        clientInfo: {
+            client: 'Lumastra Web',
+            version: 'v0.1.0-test-build',
+            userAgent: 'Web test agent',
+        },
     });
 });
 it('probes with typed capabilities and file selection in the body', async () => {
@@ -107,7 +111,7 @@ it('forwards music AirPlay cast intent through the public start API', async () =
             mediaId: 'track',
             castTarget: true,
             clientInfo: {
-                client: 'web',
+                client: 'Lumastra Web',
                 version: 'v0.1.0-test-build',
                 userAgent: 'Web test agent',
             },
@@ -130,7 +134,7 @@ it('adds web build metadata to audiobook starts', async () => {
         expect.objectContaining({
             mediaId: 'book',
             clientInfo: {
-                client: 'web',
+                client: 'Lumastra Web',
                 version: 'v0.1.0-test-build',
                 userAgent: 'Web test agent',
             },
