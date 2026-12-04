@@ -494,6 +494,12 @@ export const ERASURE_TABLE_REGISTRY: readonly ErasureTableEntry[] = [
     { table: 'user_section_feedback', keyColumn: 'user_id', keyType: 'uuid', strategy: 'cascade' },
     { table: 'user_sessions', keyColumn: 'user_id', keyType: 'uuid', strategy: 'cascade' },
     { table: 'user_widget_order', keyColumn: 'user_id', keyType: 'uuid', strategy: 'cascade' },
+    {
+        table: 'user_year_in_review_dismissals',
+        keyColumn: 'user_id',
+        keyType: 'uuid',
+        strategy: 'cascade',
+    },
     { table: 'watch_history', keyColumn: 'user_id', keyType: 'uuid', strategy: 'cascade' },
     {
         table: 'watch_state_pending_resolution',

@@ -86,6 +86,8 @@ export const EXPORT_TABLE_ALLOWLIST: ReadonlyArray<string> = [
     // Per-book social-sharing suppressions (migration 16.180.0) — the set of
     // titles the subject chose to hide from their trust circle
     'user_media_share_opt_out',
+    // Years whose year-in-review popup the subject dismissed (migration 16.475.0)
+    'user_year_in_review_dismissals',
     // user_excluded_series and user_notification_dismissals were folded into
     // user_media_flags in migration 16.108.0 — they no longer exist as tables.
     // user_media_flags (already listed above) covers their data.
@@ -450,6 +452,9 @@ export async function collectUserExport(
 
         shareOptOutRows,
         shareOptOutCount,
+
+        yearInReviewDismissalRows,
+        yearInReviewDismissalCount,
 
         playSessionRows,
         playSessionCount,
@@ -926,6 +931,17 @@ export async function collectUserExport(
             { count: string }[]
         >`SELECT COUNT(*)::text AS count FROM user_media_share_opt_out WHERE user_id = ${userId}::uuid`,
 
+        // user_year_in_review_dismissals — years whose recap popup the subject
+        // dismissed (migration 16.475.0; FK → users.id ON DELETE CASCADE)
+        sql<Record<string, unknown>[]>`
+            SELECT user_id, year, dismissed_at
+            FROM user_year_in_review_dismissals WHERE user_id = ${userId}::uuid
+            ORDER BY year DESC LIMIT ${PER_TABLE_LIMIT}
+        `,
+        sql<
+            { count: string }[]
+        >`SELECT COUNT(*)::text AS count FROM user_year_in_review_dismissals WHERE user_id = ${userId}::uuid`,
+
         // play_sessions — primary viewing session log (capped); FK → users.id ON DELETE CASCADE
         sql<Record<string, unknown>[]>`
             SELECT id, media_id, user_id, device_id, user_agent, client_name, client_version,
@@ -1358,6 +1374,10 @@ export async function collectUserExport(
         taste_dampers: toSection(tasteDamperRows, countOf(tasteDamperCount)),
         rate_skips: toSection(rateSkipRows, countOf(rateSkipCount)),
         media_share_opt_out: toSection(shareOptOutRows, countOf(shareOptOutCount)),
+        year_in_review_dismissals: toSection(
+            yearInReviewDismissalRows,
+            countOf(yearInReviewDismissalCount),
+        ),
 
         play_sessions: toSection(playSessionRows, countOf(playSessionCount)),
         watch_state_sync_log: toSection(watchStateSyncRows, countOf(watchStateSyncCount)),

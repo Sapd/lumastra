@@ -171,6 +171,9 @@ export const UserDataExportSchema = z
         media_share_opt_out: TruncatedSectionSchema.describe(
             'user_media_share_opt_out rows — titles the subject suppressed from their social trust circle (media_id, created_at).',
         ),
+        year_in_review_dismissals: TruncatedSectionSchema.describe(
+            'user_year_in_review_dismissals rows — years whose year-in-review popup the subject dismissed (year, dismissed_at).',
+        ),
 
         // ── Viewing session log
         play_sessions: TruncatedSectionSchema.describe(

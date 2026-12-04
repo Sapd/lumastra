@@ -191,6 +191,8 @@ export const SYNC_IGNORED_TABLES: Readonly<Record<string, string>> = {
     user_suggestions: 'Outside the library sync projection: user suggestions.',
     user_taste_dampers: 'Outside the library sync projection: user taste dampers.',
     user_widget_order: 'Outside the library sync projection: user widget order.',
+    user_year_in_review_dismissals:
+        'Outside the library sync projection: year-in-review dismissals.',
     watch_history: 'Historical viewing events; user_media_state captures canonical current state.',
     watch_state_pending_resolution:
         'Outside the library sync projection: watch state pending resolution.',
