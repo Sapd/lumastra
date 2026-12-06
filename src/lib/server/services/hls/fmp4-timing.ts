@@ -93,21 +93,59 @@ export function readFragmentStart(
     }
 
     let cto = 0;
-    const trun = find(seg, 'trun', traf.start, traf.end);
-    if (trun && trun.start + 8 <= trun.end) {
-        const version = seg[trun.start];
-        const flags = seg.readUIntBE(trun.start + 1, 3);
-        const sampleCount = seg.readUInt32BE(trun.start + 4);
-        let at = trun.start + 8;
-        if (flags & 0x1) at += 4; // data_offset
-        if (flags & 0x4) at += 4; // first_sample_flags
-        if (sampleCount > 0 && flags & 0x800) {
-            if (flags & 0x100) at += 4; // sample_duration
-            if (flags & 0x200) at += 4; // sample_size
-            if (flags & 0x400) at += 4; // sample_flags
-            if (at + 4 > trun.end) return null;
-            cto = version === 1 ? seg.readInt32BE(at) : seg.readUInt32BE(at);
-        }
+    const field = firstSampleCtoField(seg, traf);
+    if (field === undefined) return null;
+    if (field) {
+        cto = field.signed ? seg.readInt32BE(field.at) : seg.readUInt32BE(field.at);
     }
     return { decodeSeconds: decode / timescale, presentationSeconds: (decode + cto) / timescale };
+}
+
+/**
+ * Where the first sample's composition time offset sits in the first traf's
+ * trun: null when the trun carries none (cto 0), undefined when truncated.
+ */
+function firstSampleCtoField(
+    seg: Buffer,
+    traf: BoxRef,
+): { at: number; signed: boolean } | null | undefined {
+    const trun = find(seg, 'trun', traf.start, traf.end);
+    if (!trun || trun.start + 8 > trun.end) return null;
+    const version = seg[trun.start];
+    const flags = seg.readUIntBE(trun.start + 1, 3);
+    const sampleCount = seg.readUInt32BE(trun.start + 4);
+    if (!(sampleCount > 0 && flags & 0x800)) return null;
+    let at = trun.start + 8;
+    if (flags & 0x1) at += 4; // data_offset
+    if (flags & 0x4) at += 4; // first_sample_flags
+    if (flags & 0x100) at += 4; // sample_duration
+    if (flags & 0x200) at += 4; // sample_size
+    if (flags & 0x400) at += 4; // sample_flags
+    if (at + 4 > trun.end) return undefined;
+    return { at, signed: version === 1 };
+}
+
+/**
+ * Rewrite, in place, the first sample's composition offset so it presents at
+ * `presentationSeconds`. False when the fragment has no such field or the
+ * value does not fit (a version-0 trun cannot hold a negative offset).
+ */
+export function setFirstSamplePresentation(
+    seg: Buffer,
+    timescale: number,
+    presentationSeconds: number,
+): boolean {
+    const start = readFragmentStart(seg, timescale);
+    const traf = find(seg, 'traf');
+    if (!start || !traf) return false;
+    const field = firstSampleCtoField(seg, traf);
+    if (!field) return false;
+    const decode = Math.round(start.decodeSeconds * timescale);
+    const cto = Math.round(presentationSeconds * timescale) - decode;
+    if (field.signed ? cto < -0x80000000 || cto > 0x7fffffff : cto < 0 || cto > 0xffffffff) {
+        return false;
+    }
+    if (field.signed) seg.writeInt32BE(cto, field.at);
+    else seg.writeUInt32BE(cto, field.at);
+    return true;
 }

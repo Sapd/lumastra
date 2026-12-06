@@ -33,7 +33,11 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { pipeline } from 'stream/promises';
 
-import { readFragmentStart, readTrackTimescale } from './fmp4-timing.js';
+import {
+    readFragmentStart,
+    readTrackTimescale,
+    setFirstSamplePresentation,
+} from './fmp4-timing.js';
 import type { GopGrid } from './gop-grid.js';
 
 /** Max distance (s) between a video part's presentation time and its keyframe. */
@@ -104,6 +108,13 @@ interface PartInfo {
     start: number;
     /** Video: decode time. */
     decode?: number;
+    /**
+     * Video: keyed through its leading pictures (an open-GOP keyframe). FFmpeg's
+     * HLS muxer writes such a keyframe, when it opens a fragment, with its
+     * leading pictures' first time instead of its own (jellyfin-ffmpeg 7.1.4):
+     * the picture order jumps back on screen. Its time is rewritten on assembly.
+     */
+    leading?: boolean;
 }
 
 interface StreamState {
@@ -308,11 +319,15 @@ export class GopSegmentAssembler {
             // A run's very first fragment can carry a reorder delay larger than
             // the tolerance (deep B-pyramid, low frame rate); its decode time is
             // the keyframe's then.
-            const kf =
+            let kf =
                 this.nearestKeyframe(p.start - offset, KEYFRAME_EXACT_SECONDS) ??
                 this.nearestKeyframe(p.start - offset) ??
-                this.nearestKeyframe(p.decode ?? p.start) ??
-                this.leadingPicturesKeyframe(p.start - offset, previousKey);
+                this.nearestKeyframe(p.decode ?? p.start);
+            p.leading = false;
+            if (kf === null) {
+                kf = this.leadingPicturesKeyframe(p.start - offset, previousKey);
+                p.leading = kf !== null;
+            }
             if (kf === null) {
                 this.markBroken(
                     s,
@@ -577,10 +592,20 @@ export class GopSegmentAssembler {
         const tmp = `${target}.tmp`;
         await fs.rm(tmp, { force: true });
         for (const p of parts) {
-            await pipeline(
-                createReadStream(path.join(s.cfg.partsDir, p.name)),
-                createWriteStream(tmp, { flags: 'a' }),
-            );
+            const file = path.join(s.cfg.partsDir, p.name);
+            if (p.leading && s.timescale && s.offset !== null) {
+                // Present the keyframe at its own time (see PartInfo.leading).
+                const buf = await fs.readFile(file);
+                const at = this.grid.keyframes[p.key] + s.offset;
+                if (!setFirstSamplePresentation(buf, s.timescale, at)) {
+                    this.log.warn('GOP assembler: could not retime an open-GOP keyframe', {
+                        part: p.name,
+                    });
+                }
+                await fs.appendFile(tmp, buf);
+                continue;
+            }
+            await pipeline(createReadStream(file), createWriteStream(tmp, { flags: 'a' }));
         }
         await fs.rename(tmp, target);
         // The entry exists from here on: record it BEFORE anything else can

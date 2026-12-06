@@ -4,7 +4,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { box, buildFragment, buildInit } from './__fixtures__/fmp4-boxes.js';
-import { readFragmentStart, readTrackTimescale } from './fmp4-timing.js';
+import {
+    readFragmentStart,
+    readTrackTimescale,
+    setFirstSamplePresentation,
+} from './fmp4-timing.js';
 
 describe('readTrackTimescale', () => {
     it('reads mdhd v0 and v1', () => {
@@ -63,5 +67,31 @@ describe('readFragmentStart', () => {
         expect(readFragmentStart(frag.subarray(0, 30), 1000)).toBeNull();
         expect(readFragmentStart(Buffer.alloc(0), 1000)).toBeNull();
         expect(readFragmentStart(frag, 0)).toBeNull();
+    });
+});
+
+describe('setFirstSamplePresentation', () => {
+    it('moves an open-GOP keyframe back to its own time (trun v0)', () => {
+        // Serenity at 4735.731: FFmpeg wrote cto 84 ms instead of 417 ms.
+        const seg = buildFragment({ decodeTime: 4735396, firstCto: 84, trunVersion: 0 });
+        expect(setFirstSamplePresentation(seg, 1000, 4735.814)).toBe(true);
+        expect(readFragmentStart(seg, 1000)).toEqual({
+            decodeSeconds: 4735.396,
+            presentationSeconds: 4735.814,
+        });
+    });
+
+    it('writes a negative offset only into a signed (v1) trun', () => {
+        const v1 = buildFragment({ decodeTime: 5000, firstCto: 100, trunVersion: 1 });
+        expect(setFirstSamplePresentation(v1, 1000, 4.9)).toBe(true);
+        expect(readFragmentStart(v1, 1000)!.presentationSeconds).toBe(4.9);
+        const v0 = buildFragment({ decodeTime: 5000, firstCto: 100, trunVersion: 0 });
+        expect(setFirstSamplePresentation(v0, 1000, 4.9)).toBe(false);
+        expect(readFragmentStart(v0, 1000)!.presentationSeconds).toBe(5.1);
+    });
+
+    it('refuses a fragment without composition offsets', () => {
+        const seg = buildFragment({ decodeTime: 5000 });
+        expect(setFirstSamplePresentation(seg, 1000, 5.2)).toBe(false);
     });
 });

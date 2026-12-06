@@ -348,7 +348,8 @@ describe('GopSegmentAssembler', () => {
         await a.tick();
         expect(a.broken).toBeNull();
         expect(a.readyEntries).toBe(2);
-        expect(await segmentStarts(s.video.streamDir)).toEqual([0, 12.916]);
+        // The keyframe presents at its own time again, not its leading pictures'.
+        expect(await segmentStarts(s.video.streamDir)).toEqual([0, 13.25]);
     });
 
     it('does not take a leading-pictures match across half a short GOP', async () => {
@@ -375,7 +376,8 @@ describe('GopSegmentAssembler', () => {
         await a.tick();
         expect(a.broken).toBeNull();
         expect(a.readyEntries).toBe(2);
-        expect(await segmentStarts(s.video.streamDir)).toEqual([0, 12.916]);
+        // The keyframe presents at its own time again, not its leading pictures'.
+        expect(await segmentStarts(s.video.streamDir)).toEqual([0, 13.25]);
     });
 
     it('still fails closed on a part far before any keyframe', async () => {
