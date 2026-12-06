@@ -49,6 +49,7 @@ const CACHE_ONLY_KEY_PREFIXES: readonly string[] = [
     'v1:jf:stream-limit-notice:', // "stream limit reached" notice dedup
     'v1:stream-limit:recheck:', // throttle on stream-limit reconciliation; admission still enforces
     'preview:autodisabled', // load-breaker cool-off; the next admission under load re-trips it
+    'hls:gop-trip:v1:', // GOP-mode fallback per title; a miss retries GOP mode, which trips again on the next break
     'oauth:refresh:replay:v1:', // retry grace for a lost rotation response; a miss rotates again (see rotate())
     'v1:sonic:', // embedder crash-suspect sets and engine-broken marker; documented best-effort
     'v1:artwork-backfill:budget:', // hourly provider-call budget; fail-open by design, resets next hour
