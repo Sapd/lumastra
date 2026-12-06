@@ -43,6 +43,13 @@ const KEYFRAME_MATCH_TOLERANCE_SECONDS = 0.3;
  * the source's own timestamps, so they agree far closer than one frame.
  */
 const KEYFRAME_EXACT_SECONDS = 0.002;
+/**
+ * How far before its keyframe an open-GOP part may start presenting. A CRA
+ * keyframe's leading pictures follow it in decode order but show before it, so
+ * the part FFmpeg cuts at that keyframe starts presenting several frames early:
+ * Serenity (2005, HEVC Blu-ray) has 8 of them, 0.33 s (prod 2026-12-06).
+ */
+const LEADING_PICTURES_MAX_SECONDS = 1.0;
 /** Most recent video part times the run's offset is learned from. */
 const OFFSET_SAMPLES = 64;
 /**
@@ -296,6 +303,7 @@ export class GopSegmentAssembler {
             s.offsetAmbiguous = learned.ambiguous;
         }
         const offset = s.offset;
+        let previousKey = -1;
         for (const p of parts) {
             // A run's very first fragment can carry a reorder delay larger than
             // the tolerance (deep B-pyramid, low frame rate); its decode time is
@@ -303,17 +311,37 @@ export class GopSegmentAssembler {
             const kf =
                 this.nearestKeyframe(p.start - offset, KEYFRAME_EXACT_SECONDS) ??
                 this.nearestKeyframe(p.start - offset) ??
-                this.nearestKeyframe(p.decode ?? p.start);
+                this.nearestKeyframe(p.decode ?? p.start) ??
+                this.leadingPicturesKeyframe(p.start - offset, previousKey);
             if (kf === null) {
                 this.markBroken(
                     s,
-                    `${p.name} starts at ${p.start.toFixed(3)}s, no keyframe within ${KEYFRAME_MATCH_TOLERANCE_SECONDS}s`,
+                    `${p.name} starts at ${p.start.toFixed(3)}s, no keyframe within ${KEYFRAME_MATCH_TOLERANCE_SECONDS}s (or ${LEADING_PICTURES_MAX_SECONDS}s after it for leading pictures)`,
                 );
                 return false;
             }
             p.key = kf;
+            previousKey = kf;
         }
         return true;
+    }
+
+    /**
+     * The keyframe of an open-GOP part: the first keyframe after where the part
+     * starts presenting, when it is only leading pictures away and no earlier
+     * part of this pass already took it. Leading pictures never reach back half
+     * a GOP, so the part must also sit in the later half of the gap before that
+     * keyframe: with dense keyframes a part of the previous one never qualifies.
+     * A part further away still matches nothing and breaks the run.
+     */
+    private leadingPicturesKeyframe(t: number, previousKey: number): number | null {
+        const kfs = this.grid.keyframes;
+        const i = this.keyframeIndexAtOrAfter(t);
+        if (i >= kfs.length || i <= previousKey) return null;
+        const early = kfs[i] - t;
+        if (early > LEADING_PICTURES_MAX_SECONDS) return null;
+        if (i > 0 && early >= (kfs[i] - kfs[i - 1]) / 2) return null;
+        return i;
     }
 
     /**

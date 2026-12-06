@@ -85,6 +85,22 @@ vi.mock('$lib/server/config.js', async () => ({
 
 // F4: records that spawnFFmpeg AWAITS the off-event-loop enumeration before
 // the builder reads the list synchronously.
+// Valkey as a store that outlives vi.resetModules(): a fresh service instance
+// is another web replica that shares it.
+const valkeyStore = vi.hoisted(() => ({
+    map: new Map<string, string>(),
+    ttls: new Map<string, number | undefined>(),
+}));
+vi.mock('$lib/server/cache/valkey.js', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('$lib/server/cache/valkey.js')>()),
+    cacheGet: async (key: string) => valkeyStore.map.get(key) ?? null,
+    cacheSet: async (key: string, value: string, ttlSeconds?: number) => {
+        valkeyStore.map.set(key, value);
+        valkeyStore.ttls.set(key, ttlSeconds);
+        return true;
+    },
+}));
+
 const formatWhitelistCalls = vi.hoisted((): string[] => []);
 vi.mock('$lib/server/utils/media-format-whitelist.js', async (importOriginal) => ({
     ...(await importOriginal<typeof import('$lib/server/utils/media-format-whitelist.js')>()),
@@ -371,6 +387,8 @@ describe('GOP mode at the service seam', () => {
 
     beforeEach(async () => {
         vi.resetModules();
+        valkeyStore.map.clear();
+        valkeyStore.ttls.clear();
         mockCfg.HLS_COPY_GOP_SEGMENTS = true;
         mockProcessRunner.spawnFFmpeg.mockReset();
         mockProcessRunner.spawnFFmpeg.mockResolvedValue(undefined);
@@ -503,6 +521,8 @@ describe('GOP mode lifecycle at the service seam', () => {
 
     beforeEach(async () => {
         vi.resetModules();
+        valkeyStore.map.clear();
+        valkeyStore.ttls.clear();
         mockCfg.HLS_COPY_GOP_SEGMENTS = true;
         spawnSafely.impl = null;
         mockProcessRunner.spawnFFmpeg.mockReset();
@@ -615,6 +635,44 @@ describe('GOP mode lifecycle at the service seam', () => {
         expect(next.config.gopSegments).toBe(false);
         await svc.stopJob('gop-fallback').catch(() => {});
         await svc.stopJob('gop-fallback-2').catch(() => {});
+    });
+
+    it('shares the trip with another replica through Valkey', async () => {
+        const { FullTranscodeStrategy } = await import('./transcoding/index.js');
+        const original = FullTranscodeStrategy.prototype.buildArgs;
+        const spy = vi
+            .spyOn(FullTranscodeStrategy.prototype, 'buildArgs')
+            .mockImplementation(function (this: InstanceType<typeof FullTranscodeStrategy>, cfg) {
+                return { ...original.call(this, cfg), gopSplit: false };
+            });
+        const replicaA = svcModule.getFFmpegTranscodeService();
+        await replicaA.startJob(demuxCopyConfig('gop-shared-a', RESUME_SECONDS));
+        spy.mockRestore();
+        const keys = [...valkeyStore.map.keys()];
+        expect(keys).toHaveLength(1);
+        expect(keys[0]).toMatch(/^hls:gop-trip:v1:[0-9a-f]{32}$/);
+        expect(valkeyStore.ttls.get(keys[0])).toBe(6 * 60 * 60);
+        await replicaA.stopJob('gop-shared-a').catch(() => {});
+
+        // Replica B never saw the break: a fresh module instance, empty local map.
+        vi.resetModules();
+        const replicaB = (
+            await import('./ffmpeg-transcode.service.js')
+        ).getFFmpegTranscodeService();
+        expect(replicaB).not.toBe(replicaA);
+        const onB = await replicaB.startJob(demuxCopyConfig('gop-shared-b', RESUME_SECONDS));
+        expect(onB.config.gopSegments).toBe(false);
+        await replicaB.stopJob('gop-shared-b').catch(() => {});
+
+        // Without the shared key a fresh replica uses GOP mode again.
+        valkeyStore.map.clear();
+        vi.resetModules();
+        const replicaC = (
+            await import('./ffmpeg-transcode.service.js')
+        ).getFFmpegTranscodeService();
+        const onC = await replicaC.startJob(demuxCopyConfig('gop-shared-c', RESUME_SECONDS));
+        expect(onC.config.gopSegments).toBe(true);
+        await replicaC.stopJob('gop-shared-c').catch(() => {});
     });
 
     it('keeps a stored "no" decision instead of re-deciding', async () => {

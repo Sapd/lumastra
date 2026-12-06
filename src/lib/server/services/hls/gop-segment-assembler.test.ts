@@ -335,6 +335,57 @@ describe('GopSegmentAssembler', () => {
         expect(await segmentStarts(s.video.streamDir)).toEqual([0.083]);
     });
 
+    it('keys an open-GOP part whose leading pictures show before its keyframe', async () => {
+        // Serenity (2005) on prod: the CRA keyframe at 4735.731 has 8 leading
+        // pictures, so FFmpeg's part cut there starts presenting at 4735.48,
+        // 0.33 s early — just past the match tolerance. It broke the run (410).
+        const s = streams();
+        for (const k of [0, 3.5]) await videoPart(k);
+        await videoPart(13.25 - 0.334); // entry 1's keyframe, open GOP
+        for (const k of [14, 27.875]) await videoPart(k);
+        await audioParts(0, 28.5);
+        const { a } = assembler();
+        await a.tick();
+        expect(a.broken).toBeNull();
+        expect(a.readyEntries).toBe(2);
+        expect(await segmentStarts(s.video.streamDir)).toEqual([0, 12.916]);
+    });
+
+    it('does not take a leading-pictures match across half a short GOP', async () => {
+        // Keyframes 13.25 and 14.75 are 1.5 s apart. A part at 13.95 is 0.8 s
+        // before 14.75 (inside the 1 s window) but in the first half of the gap:
+        // that is 13.25's part shifted, not 14.75's leading pictures — it must
+        // still break the run instead of being keyed one keyframe late.
+        grid = buildGopGrid([0, 3.5, 13.25, 14.75, 27.875, 31, 44.5, 52, 63.75], TOTAL, 10)!;
+        for (const k of [0, 3.5]) await videoPart(k);
+        await videoPart(13.95);
+        const { a } = assembler();
+        await a.tick();
+        expect(a.broken).toMatch(/no keyframe within/);
+    });
+
+    it('keys back-to-back open-GOP parts to consecutive keyframes', async () => {
+        const s = streams();
+        await videoPart(0);
+        await videoPart(3.5 - 0.334);
+        await videoPart(13.25 - 0.334);
+        for (const k of [14, 27.875]) await videoPart(k);
+        await audioParts(0, 28.5);
+        const { a } = assembler();
+        await a.tick();
+        expect(a.broken).toBeNull();
+        expect(a.readyEntries).toBe(2);
+        expect(await segmentStarts(s.video.streamDir)).toEqual([0, 12.916]);
+    });
+
+    it('still fails closed on a part far before any keyframe', async () => {
+        for (const k of [0, 3.5]) await videoPart(k);
+        await videoPart(11.5); // 1.75 s before 13.25: not leading pictures
+        const { a } = assembler();
+        await a.tick();
+        expect(a.broken).toMatch(/no keyframe within/);
+    });
+
     it('matches a first fragment by decode time when its reorder delay is large', async () => {
         const s = streams();
         // presentation 0.45 s (deep B-pyramid), decode 0: keyframe 0.

@@ -29,7 +29,7 @@ import * as fs from 'fs/promises';
 import { defaultAudioAbsoluteIndex } from '$lib/shared/stream-index.js';
 import { readFileSync } from 'node:fs';
 import * as path from 'path';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { config } from '../config.js';
 import { ShutdownInterruptedError } from '$lib/server/lifecycle/shutdown-interrupted.js';
 import { isShuttingDown as isWebShuttingDown } from '$lib/server/lifecycle/web-shutdown.js';
@@ -72,7 +72,12 @@ import { UserJobCapReachedError } from './transcoding/user-job-cap-error.js';
 import { TranscodeCapacityError } from './transcoding/transcode-capacity-error.js';
 import { getProcessResourceUsage, getIntelGpuVideoUsage } from './transcoding/resource-monitor.js';
 import { publishJobStats, readJobStats, deleteJobStats } from './transcoding/ffmpeg-stats-cache.js';
-import { publishMessage, subscribeToChannel } from '$lib/server/cache/valkey.js';
+import {
+    cacheGet,
+    cacheSet,
+    publishMessage,
+    subscribeToChannel,
+} from '$lib/server/cache/valkey.js';
 import { normalizeItemId, truncateForLog } from './hls/job-item-binding.js';
 import { outputMarkerNamesItem, readOutputMarker, writeOutputMarker } from './hls/output-marker.js';
 import { isPathInsideDirectory } from '$lib/server/utils/hls-segment-utils.js';
@@ -2251,7 +2256,7 @@ class FFmpegTranscodeService {
                     totalSeconds: jobConfig.totalDurationSeconds,
                     isPreview: jobConfig.isPreview,
                 };
-                const gopReason = this.isGopTripped(jobConfig)
+                const gopReason = (await this.isGopTripped(jobConfig))
                     ? 'tripped'
                     : gopIneligibleReason(gopInput);
                 jobConfig.gopSegments = gopReason === null;
@@ -3704,6 +3709,10 @@ class FFmpegTranscodeService {
      * generation closed (410 → the client restarts); without this, a title that
      * breaks deterministically would restart into the same break forever. The
      * next job for it takes the legacy cut instead.
+     *
+     * Kept in Valkey too: the restart lands on any web replica, and one that had
+     * not seen the break built the same broken grid again (prod 2026-12-06, two
+     * replicas). The local map still covers a replica without Valkey.
      */
     private readonly gopTrips = new Map<string, number>();
 
@@ -3711,21 +3720,30 @@ class FFmpegTranscodeService {
         return `${cfg.itemId}|${cfg.localFilePath ?? ''}`;
     }
 
+    private gopTripCacheKey(cfg: TranscodeJobConfig): string {
+        return `hls:gop-trip:v1:${createHash('sha256').update(this.gopTripKey(cfg)).digest('hex').slice(0, 32)}`;
+    }
+
     private tripGop(cfg: TranscodeJobConfig, reason: string): void {
         this.gopTrips.set(this.gopTripKey(cfg), Date.now());
+        void cacheSet(this.gopTripCacheKey(cfg), '1', Math.ceil(GOP_TRIP_TTL_MS / 1000));
         logger.warn('GOP mode: tripped for this title; next jobs use the legacy cut', {
             itemId: cfg.itemId,
             reason,
         });
     }
 
-    private isGopTripped(cfg: TranscodeJobConfig): boolean {
+    private async isGopTripped(cfg: TranscodeJobConfig): Promise<boolean> {
         const at = this.gopTrips.get(this.gopTripKey(cfg));
-        if (at === undefined) return false;
-        if (Date.now() - at > GOP_TRIP_TTL_MS) {
+        if (at !== undefined) {
+            if (Date.now() - at <= GOP_TRIP_TTL_MS) return true;
             this.gopTrips.delete(this.gopTripKey(cfg));
-            return false;
         }
+        // Fails open: with Valkey down, cacheGet answers null and the title tries
+        // GOP mode again — the same as before trips were shared.
+        if ((await cacheGet(this.gopTripCacheKey(cfg))) === null) return false;
+        // Remember it here too, so the next job start skips the round trip.
+        this.gopTrips.set(this.gopTripKey(cfg), Date.now());
         return true;
     }
 
