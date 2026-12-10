@@ -267,6 +267,38 @@ test.describe('series follow preferences', () => {
         await expect(following.getByText(SERIES_TITLE)).toBeVisible();
     });
 
+    test.describe('phone viewport', () => {
+        test.use({ viewport: { width: 375, height: 812 } });
+
+        test('follow menu stays on screen and the reason line fits', async ({ page }) => {
+            test.setTimeout(120_000);
+            await gotoHydrated(page, '/');
+            await newEpisodeCard(page).click();
+            const modal = await seriesModal(page);
+            const trigger = modal.getByRole('button', { name: /, options$/ });
+            await expect(trigger).toBeVisible();
+
+            const reason = modal.getByTestId('series-follow-reason');
+            if (await reason.isVisible()) {
+                const box = await reason.boundingBox();
+                expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+            }
+
+            await trigger.click();
+            const menu = page.getByRole('menu');
+            await expect(menu).toBeVisible();
+            // Let autoUpdate/computePosition settle, then require the panel inside the viewport.
+            await expect
+                .poll(async () => {
+                    const b = await menu.boundingBox();
+                    return b
+                        ? Math.max(0, -b.x, -b.y, b.x + b.width - 375, b.y + b.height - 812)
+                        : -1;
+                })
+                .toBe(0);
+        });
+    });
+
     test('anonymous series __data.json carries neither page data nor the stored choice', async ({
         playwright,
         baseURL,

@@ -122,9 +122,17 @@
         if (!open || !triggerEl || !panelEl) return;
         const cleanup = autoUpdate(triggerEl, panelEl, () => {
             if (!triggerEl || !panelEl) return;
+            // The panel is `position: fixed`, so compute fixed (viewport) coordinates. The default
+            // 'absolute' strategy yields document coordinates, which are off by the page's scrollY
+            // whenever the document is scrolled (the phone case: the panel landed ~600 px low).
+            // Clip against the viewport only. The default clippingAncestors would include the
+            // modal action bar (overflow-x: auto makes it a ~60 px clipping box on phones), where
+            // neither side of the trigger "fits" and flip/shift leave the panel off screen.
+            const bounds = { boundary: [], rootBoundary: 'viewport', padding: 8 } as const;
             void computePosition(triggerEl, panelEl, {
                 placement,
-                middleware: [offset(8), flip({ padding: 8 }), shift({ padding: 8 })],
+                strategy: 'fixed',
+                middleware: [offset(8), flip(bounds), shift(bounds)],
             }).then(({ x, y }) => {
                 if (!panelEl) return;
                 Object.assign(panelEl.style, { left: `${x}px`, top: `${y}px` });

@@ -207,7 +207,14 @@
             {/snippet}
         </ActionPopover>
         {#if reasonLine}
-            <p class="text-xs text-surface-400">{reasonLine}</p>
+            <!-- Phones: the trigger is icon-only, so the line would overflow the narrow action bar.
+                 Its aria-label already carries the state; the reason shows from sm up. -->
+            <p
+                class="hidden sm:block text-xs text-surface-400"
+                data-testid="series-follow-reason"
+                title={reasonLine}>
+                {reasonLine}
+            </p>
         {/if}
     </div>
 {/if}
