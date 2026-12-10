@@ -67199,7 +67199,7 @@ paths:
       x-stability: beta
       description: Following and Not interested are exclusive; none clears both. Setting the stored value again changes
         nothing. Not interested on a series the user cannot access (undo path) works only when the user already has a
-        choice stored for it.
+        choice stored for it. Clearing a stored choice (none) also works after the series was deleted.
       security: *a2
       x-required-grant: write
       operationId: setSeriesPreference
@@ -255040,6 +255040,20 @@ components:
       required:
         - pin
       description: Check the simple-mode lock PIN
+    SeriesPreferencePutBody:
+      type: object
+      properties:
+        choice:
+          type: string
+          enum:
+            - following
+            - muted
+            - none
+          description: The choice to store; none clears both Following and Not interested
+      required:
+        - choice
+      additionalProperties: false
+      description: Set the choice for one series
     StatsPeriod:
       anyOf:
         - type: string
@@ -260088,6 +260102,92 @@ components:
         - updatedAt
         - serverNow
       additionalProperties: false
+    SeriesPreferenceList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SeriesPreferenceListItem"
+          description: Series, newest choice first
+        page:
+          type: object
+          properties:
+            limit:
+              type: integer
+              description: Page size used
+            nextCursor:
+              description: Pass as cursor for the next page; null on the last page
+              type:
+                - string
+                - "null"
+          required:
+            - limit
+            - nextCursor
+          additionalProperties: false
+          description: Cursor paging block
+      required:
+        - items
+        - page
+      additionalProperties: false
+      description: A page of series with one choice
+    SeriesPreferenceListItem:
+      type: object
+      properties:
+        seriesId:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+          description: Series id
+        title:
+          type: string
+          description: Series title; empty when the series no longer exists
+        available:
+          type: boolean
+          description: False when the series was deleted or is no longer available to browse
+      required:
+        - seriesId
+        - title
+        - available
+      additionalProperties: false
+      description: A series the user has a choice for
+    SeriesPreference:
+      type: object
+      properties:
+        choice:
+          type: string
+          enum:
+            - following
+            - muted
+            - none
+          description: 'The stored choice: explicit follow, "Not interested" (muted) or none'
+        effective:
+          type: string
+          enum:
+            - following
+            - auto_following
+            - muted
+            - neutral
+          description: "What the user effectively gets: following (explicit), auto_following (watched or on the watchlist), muted
+            or neutral"
+        reason:
+          type: string
+          enum:
+            - explicit
+            - watched
+            - watchlist
+            - none
+          description: Why the series is followed; none when it is not
+        watchedEpisodeCount:
+          type: integer
+          description: Distinct episodes of this series the user has watched
+      required:
+        - choice
+        - effective
+        - reason
+        - watchedEpisodeCount
+      additionalProperties: false
+      description: A user's choice for one series
     PublicPersonalStatsResponse:
       type: object
       properties:
@@ -266942,106 +267042,6 @@ components:
         - episodes
       additionalProperties: false
       description: Physical or logical season in the selected ordering
-    SeriesPreferencePutBody:
-      type: object
-      properties:
-        choice:
-          type: string
-          enum:
-            - following
-            - muted
-            - none
-          description: The choice to store; none clears both Following and Not interested
-      required:
-        - choice
-      additionalProperties: false
-      description: Set the choice for one series
-    SeriesPreferenceList:
-      type: object
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/SeriesPreferenceListItem"
-          description: Series, newest choice first
-        page:
-          type: object
-          properties:
-            limit:
-              type: integer
-              description: Page size used
-            nextCursor:
-              description: Pass as cursor for the next page; null on the last page
-              type:
-                - string
-                - "null"
-          required:
-            - limit
-            - nextCursor
-          additionalProperties: false
-          description: Cursor paging block
-      required:
-        - items
-        - page
-      additionalProperties: false
-      description: A page of series with one choice
-    SeriesPreferenceListItem:
-      type: object
-      properties:
-        seriesId:
-          type: string
-          format: uuid
-          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
-          description: Series id
-        title:
-          type: string
-          description: Series title; empty when the series no longer exists
-        available:
-          type: boolean
-          description: False when the series was deleted or is no longer available to browse
-      required:
-        - seriesId
-        - title
-        - available
-      additionalProperties: false
-      description: A series the user has a choice for
-    SeriesPreference:
-      type: object
-      properties:
-        choice:
-          type: string
-          enum:
-            - following
-            - muted
-            - none
-          description: 'The stored choice: explicit follow, "Not interested" (muted) or none'
-        effective:
-          type: string
-          enum:
-            - following
-            - auto_following
-            - muted
-            - neutral
-          description: "What the user effectively gets: following (explicit), auto_following (watched or on the watchlist), muted
-            or neutral"
-        reason:
-          type: string
-          enum:
-            - explicit
-            - watched
-            - watchlist
-            - none
-          description: Why the series is followed; none when it is not
-        watchedEpisodeCount:
-          type: integer
-          description: Distinct episodes of this series the user has watched
-      required:
-        - choice
-        - effective
-        - reason
-        - watchedEpisodeCount
-      additionalProperties: false
-      description: A user's choice for one series
     SeriesNode:
       type: object
       properties:
