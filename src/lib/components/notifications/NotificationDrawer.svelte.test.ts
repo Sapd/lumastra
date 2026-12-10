@@ -137,18 +137,38 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+/** Renders the open drawer and expands both series lists, which start collapsed. */
+async function renderDrawer(): Promise<void> {
+    render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+    await fireEvent.click(await screen.findByRole('button', { name: /^Episode notifications \(/ }));
+    await fireEvent.click(await screen.findByRole('button', { name: /^Not interested \(/ }));
+}
+
 describe('NotificationDrawer series lists', () => {
-    test('lists Not interested series; empty title reads Unavailable series', async () => {
+    test('both lists start collapsed and expand on click', async () => {
         render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+        const toggle = await screen.findByRole('button', { name: 'Not interested (2)' });
+        expect(toggle.getAttribute('aria-expanded')).toBe('false');
+        expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull();
+        await fireEvent.click(toggle);
+        expect(toggle.getAttribute('aria-expanded')).toBe('true');
+        expect(screen.getAllByRole('button', { name: /^Undo/ })).toHaveLength(2);
+        const following = screen.getByRole('button', { name: 'Episode notifications (1)' });
+        expect(following.getAttribute('aria-expanded')).toBe('false');
+        expect(screen.queryByText('Harbor Lights')).toBeNull();
+    });
+
+    test('lists Not interested series; empty title reads Unavailable series', async () => {
+        await renderDrawer();
 
         expect(await screen.findByText('Quiet Orchard')).toBeTruthy();
         expect(screen.getByText('Unavailable series')).toBeTruthy();
-        expect(screen.getByRole('heading', { name: /Not interested/ })).toBeTruthy();
+        expect(screen.getByRole('region', { name: 'Not interested' })).toBeTruthy();
     });
 
     test('Undo in the list sets none and removes the row', async () => {
         setSeriesPreference.mockResolvedValue(pref('neutral'));
-        render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+        await renderDrawer();
         await screen.findByText('Quiet Orchard');
 
         const undoButtons = screen.getAllByRole('button', { name: /^Undo/ });
@@ -161,7 +181,7 @@ describe('NotificationDrawer series lists', () => {
 
     test('Unfollow uses none; auto_following shows the still-following message', async () => {
         setSeriesPreference.mockResolvedValue(pref('auto_following', 3));
-        render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+        await renderDrawer();
         await screen.findByText('Harbor Lights');
 
         await fireEvent.click(
@@ -189,7 +209,7 @@ describe('NotificationDrawer series lists', () => {
             data: { choice: 'muted', effective: 'muted', reason: 'none', watchedEpisodeCount: 0 },
             error: null,
         });
-        render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+        await renderDrawer();
         await screen.findByText('Quiet Orchard');
 
         await fireEvent.click(screen.getAllByRole('button', { name: 'Stop for this series' })[0]);
@@ -211,7 +231,7 @@ describe('NotificationDrawer series lists', () => {
 
     test('Stop for a deleted series (404) says it is unavailable', async () => {
         setSeriesPreference.mockResolvedValue({ data: null, error: 'Not found', status: 404 });
-        render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+        await renderDrawer();
         await screen.findByText('Quiet Orchard');
 
         await fireEvent.click(screen.getAllByRole('button', { name: 'Stop for this series' })[0]);
@@ -223,7 +243,7 @@ describe('NotificationDrawer series lists', () => {
 
     test('a second click while the PUT is in flight is ignored', async () => {
         setSeriesPreference.mockReturnValue(new Promise(() => {}));
-        render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+        await renderDrawer();
         await screen.findByText('Quiet Orchard');
 
         const stop = screen.getAllByRole('button', { name: 'Stop for this series' })[0];
@@ -237,7 +257,7 @@ describe('NotificationDrawer series lists', () => {
 
     test('a second Undo click on the same list row is ignored', async () => {
         setSeriesPreference.mockReturnValue(new Promise(() => {}));
-        render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+        await renderDrawer();
         await screen.findByText('Quiet Orchard');
 
         const undo = screen.getAllByRole('button', { name: /^Undo/ })[0];
@@ -250,7 +270,7 @@ describe('NotificationDrawer series lists', () => {
 
     test('Stop toast names the series from the payload, never the headline', async () => {
         setSeriesPreference.mockResolvedValue(pref('neutral'));
-        render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+        await renderDrawer();
         await screen.findByText('Quiet Orchard');
 
         await fireEvent.click(screen.getAllByRole('button', { name: 'Stop for this series' })[1]);
@@ -265,7 +285,7 @@ describe('NotificationDrawer series lists', () => {
             data: { choice: 'none', effective: 'neutral', reason: 'none', watchedEpisodeCount: 0 },
             error: null,
         });
-        render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+        await renderDrawer();
         await screen.findByText('Quiet Orchard');
 
         await fireEvent.click(screen.getAllByRole('button', { name: 'Stop for this series' })[2]);
@@ -285,7 +305,7 @@ describe('NotificationDrawer series lists', () => {
 
     test('a failing toast Undo shows an error', async () => {
         setSeriesPreference.mockResolvedValueOnce(pref('neutral'));
-        render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+        await renderDrawer();
         await screen.findByText('Quiet Orchard');
         await fireEvent.click(screen.getAllByRole('button', { name: 'Stop for this series' })[0]);
         await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
@@ -298,7 +318,7 @@ describe('NotificationDrawer series lists', () => {
 
     test('a failing list Undo keeps the row and shows an error', async () => {
         setSeriesPreference.mockResolvedValue({ data: null, error: 'boom', status: 500 });
-        render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+        await renderDrawer();
         await screen.findByText('Quiet Orchard');
 
         await fireEvent.click(screen.getAllByRole('button', { name: /^Undo/ })[0]);
@@ -309,7 +329,7 @@ describe('NotificationDrawer series lists', () => {
 
     test('a failing Unfollow keeps the row and shows an error', async () => {
         setSeriesPreference.mockResolvedValue({ data: null, error: 'boom', status: 500 });
-        render(NotificationDrawer, { props: { open: true, onclose: vi.fn() } });
+        await renderDrawer();
         await screen.findByText('Harbor Lights');
 
         await fireEvent.click(

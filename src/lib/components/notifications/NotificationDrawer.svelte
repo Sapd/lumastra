@@ -35,7 +35,7 @@
     import { fly, fade } from 'svelte/transition';
     import { flip } from 'svelte/animate';
     import { SvelteSet } from 'svelte/reactivity';
-    import { Icon, CheckCircle, Bell, BellSlash } from 'svelte-hero-icons';
+    import { Icon, CheckCircle, Bell, BellSlash, ChevronRight } from 'svelte-hero-icons';
     import { trapFocus } from '$lib/utils/focus-trap';
     import { Z } from '$lib/utils/z-index';
     import * as m from '$lib/paraglide/messages.js';
@@ -109,6 +109,10 @@
     let followedSeriesLoading = $state(false);
     let mutedSeries = $state<SeriesListEntry[]>([]);
     let mutedSeriesLoading = $state(false);
+    // Both lists sit under the notifications, collapsed: they manage old choices, while a
+    // fresh mute already offers Undo in its toast.
+    let followedOpen = $state(false);
+    let mutedOpen = $state(false);
 
     /** The Undo / "Not interested" toast actions stay up at least this long (accessibility). */
     const UNDO_TOAST_MS = 10_000;
@@ -373,69 +377,6 @@
 
         <!-- Scrollable content -->
         <div class="flex-1 space-y-1 overflow-y-auto overflow-x-hidden p-3">
-            {#if followedSeriesLoading || followedSeries.length > 0}
-                <section
-                    class="mb-3 rounded border border-surface-700 p-2.5"
-                    aria-label={m.series_notifications_title()}>
-                    <h3 class="mb-1.5 text-xs font-semibold text-surface-300">
-                        {m.series_notifications_title()}
-                    </h3>
-                    {#if followedSeriesLoading}
-                        <div class="h-7 animate-pulse rounded bg-surface-700/60"></div>
-                    {:else}
-                        {#each followedSeries as series (series.id)}
-                            <div class="flex items-center justify-between gap-2 py-1">
-                                <span class="truncate text-sm text-surface-200">
-                                    {series.title || m.series_follow_unavailable()}
-                                </span>
-                                <button
-                                    type="button"
-                                    class="shrink-0 rounded p-1 text-surface-400 hover:bg-surface-700 hover:text-surface-100"
-                                    aria-label={m.series_notifications_unfollow({
-                                        title: series.title || m.series_follow_unavailable(),
-                                    })}
-                                    title={m.series_notifications_unfollow({
-                                        title: series.title || m.series_follow_unavailable(),
-                                    })}
-                                    disabled={pending.has(series.id)}
-                                    aria-disabled={pending.has(series.id)}
-                                    onclick={() => unfollowSeries(series.id, series.title)}>
-                                    <Icon src={BellSlash} class="h-4 w-4" />
-                                </button>
-                            </div>
-                        {/each}
-                    {/if}
-                </section>
-            {/if}
-            {#if mutedSeriesLoading || mutedSeries.length > 0}
-                <section
-                    class="mb-3 rounded border border-surface-700 p-2.5"
-                    aria-label={m.series_notifications_not_interested_title()}>
-                    <h3 class="mb-1.5 text-xs font-semibold text-surface-300">
-                        {m.series_notifications_not_interested_title()}
-                        {#if !mutedSeriesLoading}({mutedSeries.length}){/if}
-                    </h3>
-                    {#if mutedSeriesLoading && mutedSeries.length === 0}
-                        <div class="h-7 animate-pulse rounded bg-surface-700/60"></div>
-                    {:else}
-                        {#each mutedSeries as series (series.id)}
-                            {@const name = series.title || m.series_follow_unavailable()}
-                            <div class="flex items-center justify-between gap-2 py-1">
-                                <span class="truncate text-sm text-surface-200">{name}</span>
-                                <button
-                                    type="button"
-                                    class="shrink-0 rounded px-2 py-1 text-xs text-primary-400 hover:bg-surface-700 hover:text-primary-300"
-                                    aria-label="{m.series_follow_undo()}: {name}"
-                                    disabled={pending.has(series.id)}
-                                    aria-disabled={pending.has(series.id)}
-                                    onclick={() => undoMuted(series.id)}>
-                                    {m.series_follow_undo()}
-                                </button>
-                            </div>
-                        {/each}
-                    {/if}
-                </section>
-            {/if}
             {#if pinned.length > 0}
                 <!-- Outside the skeleton/error/empty branch below on purpose: a
                      pinned announcement that has already loaded must keep
@@ -503,6 +444,108 @@
                         </button>
                     </div>
                 {/if}
+            {/if}
+            {#if followedSeriesLoading || followedSeries.length > 0}
+                <section
+                    class="mt-3 rounded border border-surface-700 p-1.5"
+                    aria-label={m.series_notifications_title()}>
+                    <button
+                        type="button"
+                        class="flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-xs font-semibold text-surface-300 hover:text-surface-100"
+                        aria-expanded={followedOpen}
+                        aria-controls="notif-followed-series"
+                        onclick={() => (followedOpen = !followedOpen)}>
+                        <Icon
+                            src={ChevronRight}
+                            class="h-3.5 w-3.5 shrink-0 transition-transform {followedOpen
+                                ? 'rotate-90'
+                                : ''}"
+                            aria-hidden="true" />
+                        <span>
+                            {m.series_notifications_title()}
+                            {#if !followedSeriesLoading}({followedSeries.length}){/if}
+                        </span>
+                    </button>
+                    {#if followedOpen}
+                        <div id="notif-followed-series" class="px-1 pt-1">
+                            {#if followedSeriesLoading}
+                                <div class="h-7 animate-pulse rounded bg-surface-700/60"></div>
+                            {:else}
+                                {#each followedSeries as series (series.id)}
+                                    <div class="flex items-center justify-between gap-2 py-1">
+                                        <span class="truncate text-sm text-surface-200">
+                                            {series.title || m.series_follow_unavailable()}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            class="shrink-0 rounded p-1 text-surface-400 hover:bg-surface-700 hover:text-surface-100"
+                                            aria-label={m.series_notifications_unfollow({
+                                                title:
+                                                    series.title || m.series_follow_unavailable(),
+                                            })}
+                                            title={m.series_notifications_unfollow({
+                                                title:
+                                                    series.title || m.series_follow_unavailable(),
+                                            })}
+                                            disabled={pending.has(series.id)}
+                                            aria-disabled={pending.has(series.id)}
+                                            onclick={() => unfollowSeries(series.id, series.title)}>
+                                            <Icon src={BellSlash} class="h-4 w-4" />
+                                        </button>
+                                    </div>
+                                {/each}
+                            {/if}
+                        </div>
+                    {/if}
+                </section>
+            {/if}
+            {#if mutedSeriesLoading || mutedSeries.length > 0}
+                <section
+                    class="mt-3 rounded border border-surface-700 p-1.5"
+                    aria-label={m.series_notifications_not_interested_title()}>
+                    <button
+                        type="button"
+                        class="flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-xs font-semibold text-surface-300 hover:text-surface-100"
+                        aria-expanded={mutedOpen}
+                        aria-controls="notif-muted-series"
+                        onclick={() => (mutedOpen = !mutedOpen)}>
+                        <Icon
+                            src={ChevronRight}
+                            class="h-3.5 w-3.5 shrink-0 transition-transform {mutedOpen
+                                ? 'rotate-90'
+                                : ''}"
+                            aria-hidden="true" />
+                        <span>
+                            {m.series_notifications_not_interested_title()}
+                            {#if !mutedSeriesLoading}({mutedSeries.length}){/if}
+                        </span>
+                    </button>
+                    {#if mutedOpen}
+                        <div id="notif-muted-series" class="px-1 pt-1">
+                            {#if mutedSeriesLoading && mutedSeries.length === 0}
+                                <div class="h-7 animate-pulse rounded bg-surface-700/60"></div>
+                            {:else}
+                                {#each mutedSeries as series (series.id)}
+                                    {@const name = series.title || m.series_follow_unavailable()}
+                                    <div class="flex items-center justify-between gap-2 py-1">
+                                        <span class="truncate text-sm text-surface-200">
+                                            {name}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            class="shrink-0 rounded px-2 py-1 text-xs text-primary-400 hover:bg-surface-700 hover:text-primary-300"
+                                            aria-label="{m.series_follow_undo()}: {name}"
+                                            disabled={pending.has(series.id)}
+                                            aria-disabled={pending.has(series.id)}
+                                            onclick={() => undoMuted(series.id)}>
+                                            {m.series_follow_undo()}
+                                        </button>
+                                    </div>
+                                {/each}
+                            {/if}
+                        </div>
+                    {/if}
+                </section>
             {/if}
         </div>
     </div>

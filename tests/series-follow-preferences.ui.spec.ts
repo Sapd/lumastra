@@ -171,6 +171,13 @@ function newEpisodeCard(page: Page): ReturnType<Page['locator']> {
 }
 
 /** The series modal that is currently open. */
+/** Opens a collapsed series list in the notification drawer (no-op when already open). */
+async function expandList(region: Locator): Promise<void> {
+    const toggle = region.getByRole('button', { expanded: false });
+    if (await toggle.count()) await toggle.first().click();
+    await expect(region.getByRole('button', { expanded: true })).toBeVisible();
+}
+
 async function seriesModal(page: Page): Promise<Locator> {
     const modal = page.getByRole('dialog').last();
     await expect(modal.getByRole('heading', { level: 1 })).toHaveText(SERIES_TITLE);
@@ -207,6 +214,8 @@ test.describe('series follow preferences', () => {
         expect(await flagsFor(seeded())).toEqual(['series_excluded']);
         const drawer = page.getByRole('dialog', { name: 'Notifications' });
         const notInterested = drawer.getByRole('region', { name: 'Not interested' });
+        // The list sits under the notifications, collapsed.
+        await expandList(notInterested);
         await expect(notInterested.getByText(SERIES_TITLE)).toBeVisible();
 
         // The For You card is gone after a reload, and the series modal agrees.
@@ -228,6 +237,11 @@ test.describe('series follow preferences', () => {
         await modal.getByRole('button', { name: 'Close', exact: true, disabled: false }).click();
         await expect(page.getByRole('dialog')).toHaveCount(0);
         await openDrawer(page);
+        await expandList(
+            page
+                .getByRole('dialog', { name: 'Notifications' })
+                .getByRole('region', { name: 'Not interested' }),
+        );
         await page
             .getByRole('dialog', { name: 'Notifications' })
             .getByRole('button', { name: `Undo: ${SERIES_TITLE}` })
@@ -264,6 +278,7 @@ test.describe('series follow preferences', () => {
         const following = page
             .getByRole('dialog', { name: 'Notifications' })
             .getByRole('region', { name: 'Episode notifications' });
+        await expandList(following);
         await expect(following.getByText(SERIES_TITLE)).toBeVisible();
     });
 
