@@ -2976,6 +2976,21 @@ async function moveMergedItemUserData(
           )
     `;
     await tx`DELETE FROM user_media_flags WHERE target_id = ${mergeId}`;
+    // Follow and "Not interested" are mutually exclusive per series; the per-
+    // flag-type check above lets a follow on one id and a mute on the other both
+    // land on keepId. An explicit follow wins (spec decision 5): drop the mute.
+    await tx`
+        DELETE FROM user_media_flags m
+        WHERE m.flag_type = 'series_excluded'
+          AND m.target_type = 'series'
+          AND LOWER(m.target_id) = LOWER(${keepId}::text)
+          AND EXISTS (
+              SELECT 1 FROM user_media_flags f
+              WHERE f.user_id = m.user_id
+                AND f.flag_type = 'series_episode_notifications'
+                AND LOWER(f.target_id) = LOWER(${keepId}::text)
+          )
+    `;
 
     // Watchlist rows are now ordinary playlist_items rows (playlist_type =
     // 'watchlist') — already folded above by the playlist_items UPDATE/DELETE

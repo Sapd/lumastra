@@ -456,6 +456,26 @@ describe('Duplicate Series Detection and Merge', () => {
         // When keepId ALREADY has a unique-conflicting row, the source row is
         // de-duplicated away (skipped on UPDATE, then deleted) — keepId's
         // existing data wins, and no unique-violation is thrown.
+        it('merge with follow on one id and mute on the other keeps only the follow', async () => {
+            const userId = randomUUID();
+            await ensureTestUser(sql, userId);
+            const [keep] = await sql<[{ id: string }]>`
+                INSERT INTO media_items (title, media_type) VALUES ('Keep', 'tv') RETURNING id`;
+            const [merge] = await sql<[{ id: string }]>`
+                INSERT INTO media_items (title, media_type) VALUES ('Merge', 'tv') RETURNING id`;
+            // Mute on the survivor, follow on the duplicate (and the other way round).
+            await sql`
+                INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type)
+                VALUES (${userId}::uuid, ${keep.id}, 'series', 'series_excluded'),
+                       (${userId}::uuid, ${merge.id}, 'series', 'series_episode_notifications')`;
+
+            await mergeDuplicateSeries(sql, keep.id, merge.id);
+
+            expect(
+                await sql`SELECT flag_type, target_id FROM user_media_flags WHERE user_id = ${userId}::uuid`,
+            ).toEqual([{ flag_type: 'series_episode_notifications', target_id: keep.id }]);
+        });
+
         it('de-dupes CASCADE rows that would collide on keepIds unique key', async () => {
             const userId = randomUUID();
             await ensureTestUser(sql, userId);

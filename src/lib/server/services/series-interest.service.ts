@@ -42,6 +42,7 @@ import {
     type SeriesExclusions,
 } from '$lib/server/utils/excluded-series-match.js';
 import { toUserId } from '$lib/shared/user-id.js';
+import { seriesMuteKeyPredicate } from '$lib/server/database/queries/series-preferences.queries.js';
 import {
     getExcludedSeriesKeys,
     resolveCatalogIdsToExternal,
@@ -141,6 +142,36 @@ export function isSeriesExcludedFor(
 }
 
 /**
+ * Whether a queued `library.new_episode` delivery to this user for this series
+ * must be dropped right before it is sent: the user muted the series ("Not
+ * interested", by catalog id or by a TMDB key that resolves to it) and does not
+ * explicitly follow it. An explicit follow (`series_episode_notifications`)
+ * outranks a mute, as in `effectiveFollow`. The three durable outboxes (push,
+ * user webhook, forwarded notification) all call this, because a delivery can
+ * wait for hours of retries after the follow state changed.
+ */
+export async function isNewEpisodeDeliverySuppressed(
+    sql: postgres.Sql,
+    userId: string,
+    seriesId: string,
+): Promise<boolean> {
+    if (!UUID_TEXT.test(seriesId.toLowerCase())) return false;
+    const exclusions = await loadSeriesExclusionsForUser(sql, userId);
+    if (!isSeriesExcludedFor(exclusions, seriesId.toLowerCase())) return false;
+    const [follow] = await sql<{ followed: boolean }[]>`
+        SELECT EXISTS (
+            SELECT 1
+            FROM user_media_flags
+            WHERE user_id = ${userId}::uuid
+              AND flag_type = 'series_episode_notifications'
+              AND LOWER(target_id) = LOWER(${seriesId}::text)
+              AND (expires_at IS NULL OR expires_at > NOW())
+        ) AS followed
+    `;
+    return !(follow?.followed ?? false);
+}
+
+/**
  * Users who have muted one catalog series, by its id or by its TMDB TV id. The
  * series → users counterpart of {@link loadSeriesExclusionsForUser}.
  *
@@ -159,19 +190,7 @@ export async function listUsersExcludingSeries(
         SELECT DISTINCT user_id::text AS user_id
         FROM user_media_flags
         WHERE flag_type = 'series_excluded'
-          AND (
-              (target_type = 'series' AND LOWER(target_id) = LOWER(${seriesId}::text))
-              OR (
-                  target_type = 'tmdb_tv'
-                  AND target_id IN (
-                      SELECT 'tv:' || ei.external_id
-                      FROM external_ids ei
-                      WHERE ei.media_id = ${seriesId}::uuid
-                        AND ei.provider = 'tmdb'
-                        AND ei.media_type = 'tv'
-                  )
-              )
-          )
+          AND ${seriesMuteKeyPredicate(sql, seriesId)}
     `;
     return new Set(rows.map((r) => r.user_id));
 }

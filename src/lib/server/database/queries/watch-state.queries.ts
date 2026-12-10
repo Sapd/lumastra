@@ -34,6 +34,7 @@ import {
 import type { AgeRatingFilterParams } from './builders/age-rating.builder.js';
 import { buildLibraryAccessFilter } from './builders/library-access.builder.js';
 import { buildContinueWatchingCompletionFilter } from './builders/continue-watching.builder.js';
+import { buildSeriesMutedSinceFilter } from './builders/series-muted-since.builder.js';
 import { pgTextTimestamp } from './builders/keyset-cursor.builder.js';
 
 // =============================================================================
@@ -527,6 +528,10 @@ export const getContinueWatchingFromDb = defineQuery<
                     AND f.flag_type = 'dismissed_cw'
                     AND f.target_id::uuid = COALESCE(grandparent_mi.id, mi.id)
               )
+              -- Series marked "Not interested" stay hidden until the user plays
+              -- something strictly after the mute. Series mutes only: a calendar movie
+              -- mute never matches. target_id is TEXT, so compare as text.
+              AND NOT ${buildSeriesMutedSinceFilter(sql, userId, sql`grandparent_mi.id`, sql`uws.last_event_at`)}
               -- Hard age cutoff: drop rows whose most recent event predates
               -- the configured max-age window. Guards against multi-month-old
               -- "in progress" items the user has clearly abandoned (e.g. a
@@ -1028,6 +1033,7 @@ export const getNextUpForSeriesFromDb = defineQuery<
             SELECT
                 (COALESCE(eo.order_season_number, mi.season_number) * ${EPISODE_ORDER_MULTIPLIER}
                  + COALESCE(eo.order_episode_number, mi.episode_number)) AS recent_order,
+                uws.last_watched_at AS last_watched_at,
                 ${buildCompletionActivityAt(sql, userId, sql`uws.media_id`, sql`uws.last_watched_at`)} AS completed_activity_at
             FROM user_media_state uws
             JOIN media_items mi ON mi.id = uws.media_id
@@ -1095,6 +1101,10 @@ export const getNextUpForSeriesFromDb = defineQuery<
                 AND f.flag_type = 'dismissed_cw'
                 AND f.target_id = ${seriesMediaId}
           )
+          -- Series marked "Not interested" stay hidden until the user plays
+          -- something strictly after the mute. Series mutes only: a calendar movie
+          -- mute never matches. target_id is TEXT, so compare as text.
+          AND NOT ${buildSeriesMutedSinceFilter(sql, userId, sql`${seriesMediaId}::uuid`, sql`rw.last_watched_at`)}
         ORDER BY COALESCE(eo.order_season_number, mi.season_number), COALESCE(eo.order_episode_number, mi.sort_order, mi.episode_number)
         LIMIT 1
     `,

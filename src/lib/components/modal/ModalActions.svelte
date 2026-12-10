@@ -65,6 +65,7 @@
     import { downloadQueue } from '$lib/downloads/download-queue.svelte';
     import DebugPanel from './DebugPanel.svelte';
     import ActionPopover from './ActionPopover.svelte';
+    import SeriesFollowButton from '$lib/components/series/SeriesFollowButton.svelte';
     import * as m from '$lib/paraglide/messages';
     import {
         isAudiobook,
@@ -718,6 +719,12 @@
     let showWatchlistButton = $derived(
         hasValidExternalId(externalIds) && (isMovie(mediaType) || isSeriesType(mediaType)),
     );
+    // Follow / Not interested needs the series' own catalog UUID (never a TMDB id).
+    let seriesFollowId = $derived(
+        isSeries && externalIds?.internal && UUID_RE.test(externalIds.internal)
+            ? externalIds.internal
+            : null,
+    );
     // Episode playlists need the episode's own catalog ID, never a parent ID
     // or a TMDB episode number masquerading as an entity identity.
     let showPlaylistButton = $derived(
@@ -1308,6 +1315,11 @@
             {isAvailable}
             variant="button"
             size="md" />
+    {/if}
+
+    <!-- Follow / Not interested (series modal only) -->
+    {#if seriesFollowId}
+        <SeriesFollowButton seriesId={seriesFollowId} {title} />
     {/if}
 
     <!-- Playlist Button -->

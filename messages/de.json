@@ -2401,14 +2401,14 @@
     "upcoming_watch": "Anschauen",
     "upcoming_refresh": "Aktualisieren",
     "upcoming_settings": "Einstellungen",
-    "upcoming_exclude_series": "Serie ausblenden",
-    "upcoming_exclude_movie": "Film ausblenden",
-    "upcoming_exclude_series_title": "\"{seriesName}\" aus dieser Liste ausblenden?",
-    "upcoming_exclude_movie_title": "\"{movieName}\" aus dieser Liste ausblenden?",
-    "upcoming_exclude_series_confirm": "Ausblenden",
+    "upcoming_exclude_series": "Kein Interesse",
+    "upcoming_exclude_movie": "Kein Interesse",
+    "upcoming_exclude_series_title": "Kein Interesse an \"{seriesName}\"?",
+    "upcoming_exclude_movie_title": "Kein Interesse an \"{movieName}\"?",
+    "upcoming_exclude_series_confirm": "Kein Interesse",
     "upcoming_exclude_series_cancel": "Abbrechen",
-    "upcoming_series_excluded": "Serie ausgeblendet",
-    "upcoming_movie_excluded": "Film ausgeblendet",
+    "upcoming_series_excluded": "Du hörst nichts mehr von dieser Serie",
+    "upcoming_movie_excluded": "Du siehst diesen Film hier nicht mehr",
     "upcoming_excluded_series": "Ausgeblendete Serien",
     "upcoming_excluded_items": "Ausgeblendete Einträge",
     "upcoming_no_excluded_series": "Keine Einträge ausgeblendet",
@@ -7277,6 +7277,39 @@
     "series_notifications_followed": "Du wirst benachrichtigt, wenn neue Episoden von {title} verfügbar sind.",
     "series_notifications_follow_failed": "Episoden-Benachrichtigungen konnten nicht aktiviert werden.",
     "series_notifications_unfollow": "Episoden-Benachrichtigungen für {title} beenden",
+    "series_follow_follow": "Neue Folgen folgen",
+    "series_follow_following": "Folge ich",
+    "series_follow_not_interested": "Kein Interesse",
+    "series_follow_clear": "Zurücksetzen",
+    "series_follow_reason_watched": [
+        {
+            "declarations": ["input count", "local countPlural = count: plural"],
+            "selectors": ["countPlural"],
+            "match": {
+                "countPlural=one": "Folge ich · du hast {count} Folge gesehen",
+                "countPlural=other": "Folge ich · du hast {count} Folgen gesehen"
+            }
+        }
+    ],
+    "series_follow_reason_watchlist": "Folge ich · auf deiner Merkliste",
+    "series_follow_muted_toast": "Du hörst nichts mehr von {title}",
+    "series_follow_still_auto": [
+        {
+            "declarations": ["input count", "local countPlural = count: plural"],
+            "selectors": ["countPlural"],
+            "match": {
+                "countPlural=one": "Du folgst weiter, weil du {count} Folge gesehen hast",
+                "countPlural=other": "Du folgst weiter, weil du {count} Folgen gesehen hast"
+            }
+        }
+    ],
+    "series_follow_undo": "Rückgängig",
+    "series_follow_unavailable": "Nicht verfügbare Serie",
+    "series_follow_options": "{state}, Optionen",
+    "notification_stop_series": "Für diese Serie stoppen",
+    "new_episodes_not_interested": "Kein Interesse an dieser Serie",
+    "new_episodes_hide_for_now": "Vorerst ausblenden",
+    "series_notifications_not_interested_title": "Kein Interesse",
     "settings_reco_tuning": "Empfehlungs-Feintuning",
     "settings_dampers_title": "Weniger zeige ich von",
     "settings_dampers_hint": "Titel, von denen du weniger sehen wolltest. Sie verblassen nach einer Woche von selbst.",

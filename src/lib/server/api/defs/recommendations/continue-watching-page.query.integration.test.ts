@@ -359,4 +359,132 @@ describe('exact Continue Watching page query', () => {
             expect(limited).not.toContain(adult);
         });
     });
+
+    describe('series marked Not interested', () => {
+        const PAGE = {
+            userId: '' as UserId,
+            limit: 10,
+            minMs: 30_000,
+            minPercent: 5,
+            maxAgeDays: 0,
+            deniedGroupIds: null,
+            ageRating: null,
+            page: {
+                offset: 0,
+                mediaTypes: null,
+                staleAfterDays: 30,
+                audiobookStaleAfterDays: 30,
+                minProgressPercent: 5,
+            },
+        };
+
+        async function seedPausedEpisode(
+            userId: UserId,
+        ): Promise<{ seriesId: string; ep: string }> {
+            const seriesId = randomUUID();
+            const seasonId = randomUUID();
+            const ep = randomUUID();
+            await sql`
+                INSERT INTO media_items (id, title, media_type, status, has_files)
+                VALUES (${seriesId}, 'Muted Series', 'tv', 'active', false)
+            `;
+            await sql`
+                INSERT INTO media_items (id, title, media_type, status, parent_id, season_number)
+                VALUES (${seasonId}, 'Season 1', 'season', 'active', ${seriesId}, 1)
+            `;
+            await sql`
+                INSERT INTO media_items (
+                    id, title, media_type, status, has_files, parent_id,
+                    season_number, episode_number, runtime_seconds
+                ) VALUES (${ep}, 'Episode 1', 'episode', 'active', true, ${seasonId}, 1, 1, 3600)
+            `;
+            await sql`
+                INSERT INTO user_media_state (
+                    user_id, media_id, is_watched, resume_position_ms, runtime_ms,
+                    watch_count, last_event_at, last_event_source
+                ) VALUES (${userId}, ${ep}, false, 600000, 3600000, 0,
+                          NOW() - INTERVAL '2 days', 'integration-test')
+            `;
+            return { seriesId, ep };
+        }
+
+        async function mute(
+            userId: string,
+            targetId: string,
+            type: 'series' | 'movie' | 'tmdb_tv',
+            daysAgo: number,
+        ): Promise<void> {
+            await sql`
+                INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type, created_at)
+                VALUES (${userId}, ${targetId}, ${type}, 'series_excluded',
+                        NOW() - (${daysAgo} || ' days')::interval)
+            `;
+        }
+
+        async function ids(userId: UserId): Promise<string[]> {
+            const rows = await getExactContinueWatchingPageFromDb.all(sql, { ...PAGE, userId });
+            return rows.map((r) => r.media_id);
+        }
+
+        it('muted series leaves Continue Watching', async () => {
+            const userId = generateTestUserId('cw_page_muted');
+            await ensureTestUser(sql, userId);
+            const { seriesId, ep } = await seedPausedEpisode(userId);
+            expect(await ids(userId)).toContain(ep);
+            await mute(userId, seriesId, 'series', 0);
+            expect(await ids(userId)).not.toContain(ep);
+        });
+
+        it('a tv:<tmdb> mute that resolves to the series leaves Continue Watching', async () => {
+            const userId = generateTestUserId('cw_page_tmdb');
+            await ensureTestUser(sql, userId);
+            const { seriesId, ep } = await seedPausedEpisode(userId);
+            await sql`
+                INSERT INTO external_ids (media_id, provider, external_id, media_type)
+                VALUES (${seriesId}::uuid, 'tmdb', '990201', 'tv')
+            `;
+            await mute(userId, 'tv:990201', 'tmdb_tv', 0);
+            expect(await ids(userId)).not.toContain(ep);
+            await sql`DELETE FROM user_media_flags WHERE user_id = ${userId}`;
+            await mute(userId, 'tv:990201', 'tmdb_tv', 10);
+            expect(await ids(userId)).toContain(ep);
+        });
+
+        it('episode played after the mute shows again', async () => {
+            const userId = generateTestUserId('cw_page_replayed');
+            await ensureTestUser(sql, userId);
+            const { seriesId, ep } = await seedPausedEpisode(userId);
+            await mute(userId, seriesId, 'series', 10);
+            expect(await ids(userId)).toContain(ep);
+        });
+
+        it('muted movie stays in Continue Watching', async () => {
+            const userId = generateTestUserId('cw_page_movie');
+            await ensureTestUser(sql, userId);
+            const movie = await createAndInsertTestMovie(sql, {
+                title: 'Calendar Movie',
+                withFileItem: true,
+            });
+            await sql`UPDATE media_items SET has_files = true WHERE id = ${movie.id}::uuid`;
+            await sql`
+                INSERT INTO user_media_state (
+                    user_id, media_id, is_watched, resume_position_ms, runtime_ms,
+                    watch_count, last_event_at, last_event_source
+                ) VALUES (${userId}, ${movie.id}::uuid, false, 600000, 3600000, 0,
+                          NOW() - INTERVAL '2 days', 'integration-test')
+            `;
+            await mute(userId, movie.id, 'movie', 0);
+            expect(await ids(userId)).toContain(movie.id);
+        });
+
+        it("another user's mute changes nothing", async () => {
+            const userId = generateTestUserId('cw_page_me');
+            const otherId = generateTestUserId('cw_page_other');
+            await ensureTestUser(sql, userId);
+            await ensureTestUser(sql, otherId);
+            const { seriesId, ep } = await seedPausedEpisode(userId);
+            await mute(otherId, seriesId, 'series', 0);
+            expect(await ids(userId)).toContain(ep);
+        });
+    });
 });

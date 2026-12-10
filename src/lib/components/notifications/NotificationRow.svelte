@@ -27,6 +27,7 @@
 <script lang="ts">
     import {
         Icon,
+        BellSlash,
         Check,
         Trash,
         Film,
@@ -51,9 +52,29 @@
         onRemove: (id: string) => void;
         /** Close the drawer before navigating — mirrors AttentionItemRow's `navigate()`. */
         onNavigate: () => void;
+        /**
+         * "Stop for this series" on a new-episode row. Receives the SERIES id
+         * (`link.mediaId`). Omit it and the action is not offered.
+         */
+        onStopSeries?: (seriesId: string) => void;
+        /** A request for this series is in flight. */
+        stopDisabled?: boolean;
     }
 
-    let { item, onMarkRead, onRemove, onNavigate }: Props = $props();
+    let {
+        item,
+        onMarkRead,
+        onRemove,
+        onNavigate,
+        onStopSeries,
+        stopDisabled = false,
+    }: Props = $props();
+
+    // A new-episode row's link carries the series id in `mediaId`. Without it
+    // there is nothing to stop, so the action stays hidden.
+    const stopSeriesId = $derived(
+        item.kind === 'library.new_episode' && onStopSeries ? item.link?.mediaId : undefined,
+    );
 
     const isUnread = $derived(item.readAt === null);
     const timeLabel = $derived(formatRelativeTime(item.createdAt));
@@ -194,6 +215,18 @@
         </button>
     {/if}
     <div class="flex shrink-0 items-center gap-0.5 pr-1">
+        {#if stopSeriesId}
+            <button
+                type="button"
+                class="rounded p-1 text-surface-500 hover:bg-surface-700/60 hover:text-surface-200"
+                aria-label={m.notification_stop_series()}
+                title={m.notification_stop_series()}
+                disabled={stopDisabled}
+                aria-disabled={stopDisabled}
+                onclick={() => onStopSeries?.(stopSeriesId)}>
+                <Icon src={BellSlash} class="h-3.5 w-3.5" />
+            </button>
+        {/if}
         {#if isUnread}
             <button
                 type="button"

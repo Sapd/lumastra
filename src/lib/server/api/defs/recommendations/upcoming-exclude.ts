@@ -27,6 +27,10 @@ import {
     EXCLUDED_SERIES_LIST_CACHE_KEY,
     invalidateExcludedSeriesCache,
 } from '$lib/server/utils/excluded-series.js';
+import {
+    clearSeriesMute,
+    setSeriesPreference,
+} from '$lib/server/services/series-preference.service.js';
 import { excludeSeriesBodySchema, removeExclusionBodySchema } from '$lib/schemas/common.js';
 
 const logger = Logger.for('UpcomingExcludeDef');
@@ -203,11 +207,31 @@ export const def = defineEndpoint({
                     if (!(await checkMediaAccess(sql, mediaId, user))) {
                         return ApiProblem.notFound('Media item');
                     }
-                    rows = await upsertExcludedSeries.execute(sql, {
-                        userId,
-                        seriesName,
-                        mediaId,
-                    });
+                    const [isTv] = await sql<{ is_tv: boolean }[]>`
+                        SELECT EXISTS(
+                            SELECT 1 FROM media_items
+                            WHERE id = ${mediaId}::uuid AND media_type = 'tv'
+                        ) AS is_tv
+                    `;
+                    if (isTv?.is_tv) {
+                        // A series mute goes through the preference service so it
+                        // drops an explicit follow of the same series.
+                        await setSeriesPreference(sql, userId, mediaId, 'muted');
+                        rows = await sql<{ id: string }[]>`
+                            SELECT id::text AS id FROM user_media_flags
+                            WHERE user_id = ${userId}::uuid
+                              AND flag_type = 'series_excluded'
+                              AND target_type = 'series'
+                              AND target_id = LOWER(${mediaId}::text)
+                        `;
+                    } else {
+                        // Movies keep the plain upsert (a follow is a series-only flag).
+                        rows = await upsertExcludedSeries.execute(sql, {
+                            userId,
+                            seriesName,
+                            mediaId,
+                        });
+                    }
                 } else if (tmdbId) {
                     const { buildSearchAccessContext, searchAccessBoundary } =
                         await import('$lib/server/utils/search-access-context.js');
@@ -273,7 +297,28 @@ export const def = defineEndpoint({
                     return ApiProblem.dependencyUnavailable('Database not available');
                 }
 
-                const result = await removeExcludedSeriesById.all(sql, { userId, id });
+                // A series mute is cleared through the preference service; every
+                // other key (movie, TMDB) keeps the plain delete by row id.
+                const [flag] = await sql<{ target_id: string }[]>`
+                    SELECT f.target_id FROM user_media_flags f
+                    WHERE f.id = ${id}::uuid
+                      AND f.user_id = ${userId}::uuid
+                      AND f.flag_type = 'series_excluded'
+                      AND f.target_type = 'series'
+                      AND EXISTS (
+                          SELECT 1 FROM media_items m
+                          WHERE m.id::text = LOWER(f.target_id) AND m.media_type = 'tv'
+                      )
+                `;
+                let result: { id: string }[];
+                if (flag) {
+                    // Deletes only the mute (under every key), under the preference
+                    // lock: an explicit follow, even one written concurrently, stays.
+                    await clearSeriesMute(sql, userId, flag.target_id);
+                    result = [{ id }];
+                } else {
+                    result = await removeExcludedSeriesById.all(sql, { userId, id });
+                }
 
                 if (result.length === 0) {
                     return ApiProblem.notFound('Excluded series');

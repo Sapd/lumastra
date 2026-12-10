@@ -310,7 +310,11 @@ describe('new-episodes — new-release rule against the database', () => {
         const muted = await insertSeries('Returning Series');
         const dismissed = await insertSeries('Returning Series');
         const shown = await insertSeries('Returning Series');
-        for (const s of [muted, dismissed, shown]) {
+        // The muted series is followed by watching (a mute removes that), not by an
+        // explicit follow (which outranks a mute, see `effectiveFollow`).
+        await watchOldEpisodes(userId, muted, 3, 'separate');
+        await insertEpisode(muted, { episode: 10, premiere: dayAgo(2), addedAt: ago(1) });
+        for (const s of [dismissed, shown]) {
             await follow(userId, s.seriesId);
             await insertEpisode(s, { episode: 1, premiere: dayAgo(2), addedAt: ago(1) });
         }

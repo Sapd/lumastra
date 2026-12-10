@@ -34,6 +34,7 @@
     import { browser } from '$app/environment';
     import { fly, fade } from 'svelte/transition';
     import { flip } from 'svelte/animate';
+    import { SvelteSet } from 'svelte/reactivity';
     import { Icon, CheckCircle, Bell, BellSlash } from 'svelte-hero-icons';
     import { trapFocus } from '$lib/utils/focus-trap';
     import { Z } from '$lib/utils/z-index';
@@ -41,9 +42,12 @@
     import { notificationInbox } from '$lib/stores/notification-inbox.js';
     import NotificationRow from './NotificationRow.svelte';
     import {
-        getSeriesFollows,
-        unfollowSeries as removeSeriesFollow,
+        getSeriesPreference,
+        listSeriesPreferences,
+        setSeriesPreference,
     } from '$lib/api/notifications.js';
+    import type { SeriesChoice } from '$lib/api/notifications.js';
+    import { toasts } from '$lib/stores/toast.store';
 
     interface Props {
         open: boolean;
@@ -96,32 +100,161 @@
     const hasMore = $derived($notificationInbox.hasMore);
     // First load with nothing yet known — distinguishes "loading" from "empty".
     const showSkeleton = $derived(loading && items.length === 0 && !error);
-    let followedSeries = $state<Array<{ id: string; title: string }>>([]);
+    interface SeriesListEntry {
+        id: string;
+        /** Empty when the series no longer exists; rendered as "Unavailable series". */
+        title: string;
+    }
+    let followedSeries = $state<SeriesListEntry[]>([]);
     let followedSeriesLoading = $state(false);
+    let mutedSeries = $state<SeriesListEntry[]>([]);
+    let mutedSeriesLoading = $state(false);
+
+    /** The Undo / "Not interested" toast actions stay up at least this long (accessibility). */
+    const UNDO_TOAST_MS = 10_000;
 
     $effect(() => {
         if (!open) return;
         void loadFollowedSeries();
+        void loadMutedSeries();
     });
+
+    async function loadSeriesList(choice: 'following' | 'muted'): Promise<SeriesListEntry[]> {
+        const entries: SeriesListEntry[] = [];
+        let cursor: string | undefined;
+        while (true) {
+            const { data } = await listSeriesPreferences(choice, cursor);
+            if (!data) break;
+            entries.push(...data.items.map((i) => ({ id: i.seriesId, title: i.title })));
+            if (!data.page.nextCursor) break;
+            cursor = data.page.nextCursor;
+        }
+        return entries;
+    }
 
     async function loadFollowedSeries(): Promise<void> {
         followedSeriesLoading = true;
-        const items: { id: string; title: string }[] = [];
-        let offset = 0;
-        while (true) {
-            const { data } = await getSeriesFollows(100, offset);
-            if (!data) break;
-            items.push(...data.items);
-            if (!data.page.hasMore) break;
-            offset += data.page.limit;
+        try {
+            followedSeries = await loadSeriesList('following');
+        } finally {
+            followedSeriesLoading = false;
         }
-        followedSeries = items;
-        followedSeriesLoading = false;
     }
 
-    async function unfollowSeries(id: string): Promise<void> {
-        const { error } = await removeSeriesFollow(id);
-        if (!error) followedSeries = followedSeries.filter((series) => series.id !== id);
+    async function loadMutedSeries(): Promise<void> {
+        mutedSeriesLoading = true;
+        try {
+            mutedSeries = await loadSeriesList('muted');
+        } finally {
+            mutedSeriesLoading = false;
+        }
+    }
+
+    /** Series ids with a request in flight: a second action on the same series is ignored. */
+    const pending = new SvelteSet<string>();
+
+    async function guarded(id: string, run: () => Promise<void>): Promise<void> {
+        if (pending.has(id)) return;
+        pending.add(id);
+        try {
+            await run();
+        } finally {
+            pending.delete(id);
+        }
+    }
+
+    /** One PUT; null (after an error toast) when it failed. A 404 means the series is gone. */
+    async function write(id: string, choice: SeriesChoice) {
+        const res = await setSeriesPreference(id, choice).catch(() => null);
+        if (!res?.data) {
+            toasts.error(res?.status === 404 ? m.series_follow_unavailable() : m.error_generic(), {
+                ariaLive: 'polite',
+            });
+            return null;
+        }
+        return res.data;
+    }
+
+    async function restore(id: string, choice: SeriesChoice): Promise<void> {
+        await guarded(id, async () => {
+            if (await write(id, choice)) {
+                void loadFollowedSeries();
+                void loadMutedSeries();
+            }
+        });
+    }
+
+    /** "Not interested" from the still-following message. */
+    async function muteSeries(id: string, title: string): Promise<void> {
+        await guarded(id, async () => {
+            if (!(await write(id, 'muted'))) return;
+            void loadMutedSeries();
+            toasts.success(m.series_follow_muted_toast({ title }), {
+                timeout: UNDO_TOAST_MS,
+                ariaLive: 'polite',
+                action: { label: m.series_follow_undo(), onClick: () => void restore(id, 'none') },
+            });
+        });
+    }
+
+    async function unfollowSeries(id: string, title: string): Promise<void> {
+        await guarded(id, async () => {
+            const next = await write(id, 'none');
+            if (!next) return;
+            followedSeries = followedSeries.filter((series) => series.id !== id);
+            if (next.effective === 'auto_following') {
+                toasts.info(m.series_follow_still_auto({ count: next.watchedEpisodeCount }), {
+                    timeout: UNDO_TOAST_MS,
+                    ariaLive: 'polite',
+                    action: {
+                        label: m.series_follow_not_interested(),
+                        onClick: () => void muteSeries(id, title),
+                    },
+                });
+            }
+        });
+    }
+
+    /** "Stop for this series" on a notification row. */
+    async function stopSeries(id: string): Promise<void> {
+        await guarded(id, async () => {
+            // Restore what the user had: an explicit follow comes back as one, anything else as none.
+            const previous: SeriesChoice =
+                (await getSeriesPreference(id).catch(() => null))?.data?.choice ?? 'none';
+            // The row headline ("New: ...") is not a series title; the stored payload's
+            // `seriesTitle` is. Without either, the toast carries no title.
+            const row = items.concat(pinned).find((i) => i.link?.mediaId === id);
+            const payloadTitle = row?.payload?.seriesTitle;
+            const title =
+                followedSeries.find((s) => s.id === id)?.title ||
+                (typeof payloadTitle === 'string' ? payloadTitle : '');
+            if (!(await write(id, 'muted'))) return;
+            // The server marked that series' unread new-episode rows read; pick that up.
+            void notificationInbox.loadInitial();
+            void loadFollowedSeries();
+            void loadMutedSeries();
+            toasts.success(
+                title ? m.series_follow_muted_toast({ title }) : m.series_follow_not_interested(),
+                {
+                    timeout: UNDO_TOAST_MS,
+                    ariaLive: 'polite',
+                    action: {
+                        label: m.series_follow_undo(),
+                        onClick: () => void restore(id, previous),
+                    },
+                },
+            );
+        });
+    }
+
+    async function undoMuted(id: string): Promise<void> {
+        await guarded(id, async () => {
+            const res = await write(id, 'none');
+            if (!res) return;
+            mutedSeries = mutedSeries.filter((series) => series.id !== id);
+            // An inferred follow can come back; the Following list only shows explicit ones.
+            void loadFollowedSeries();
+        });
     }
 
     function handleDrawerKeydown(e: KeyboardEvent): void {
@@ -252,17 +385,51 @@
                     {:else}
                         {#each followedSeries as series (series.id)}
                             <div class="flex items-center justify-between gap-2 py-1">
-                                <span class="truncate text-sm text-surface-200"
-                                    >{series.title}</span>
+                                <span class="truncate text-sm text-surface-200">
+                                    {series.title || m.series_follow_unavailable()}
+                                </span>
                                 <button
                                     type="button"
                                     class="shrink-0 rounded p-1 text-surface-400 hover:bg-surface-700 hover:text-surface-100"
                                     aria-label={m.series_notifications_unfollow({
-                                        title: series.title,
+                                        title: series.title || m.series_follow_unavailable(),
                                     })}
-                                    title={m.series_notifications_unfollow({ title: series.title })}
-                                    onclick={() => unfollowSeries(series.id)}>
+                                    title={m.series_notifications_unfollow({
+                                        title: series.title || m.series_follow_unavailable(),
+                                    })}
+                                    disabled={pending.has(series.id)}
+                                    aria-disabled={pending.has(series.id)}
+                                    onclick={() => unfollowSeries(series.id, series.title)}>
                                     <Icon src={BellSlash} class="h-4 w-4" />
+                                </button>
+                            </div>
+                        {/each}
+                    {/if}
+                </section>
+            {/if}
+            {#if mutedSeriesLoading || mutedSeries.length > 0}
+                <section
+                    class="mb-3 rounded border border-surface-700 p-2.5"
+                    aria-label={m.series_notifications_not_interested_title()}>
+                    <h3 class="mb-1.5 text-xs font-semibold text-surface-300">
+                        {m.series_notifications_not_interested_title()}
+                        {#if !mutedSeriesLoading}({mutedSeries.length}){/if}
+                    </h3>
+                    {#if mutedSeriesLoading && mutedSeries.length === 0}
+                        <div class="h-7 animate-pulse rounded bg-surface-700/60"></div>
+                    {:else}
+                        {#each mutedSeries as series (series.id)}
+                            {@const name = series.title || m.series_follow_unavailable()}
+                            <div class="flex items-center justify-between gap-2 py-1">
+                                <span class="truncate text-sm text-surface-200">{name}</span>
+                                <button
+                                    type="button"
+                                    class="shrink-0 rounded px-2 py-1 text-xs text-primary-400 hover:bg-surface-700 hover:text-primary-300"
+                                    aria-label="{m.series_follow_undo()}: {name}"
+                                    disabled={pending.has(series.id)}
+                                    aria-disabled={pending.has(series.id)}
+                                    onclick={() => undoMuted(series.id)}>
+                                    {m.series_follow_undo()}
                                 </button>
                             </div>
                         {/each}
@@ -286,7 +453,9 @@
                             {item}
                             onMarkRead={markRead}
                             onRemove={remove}
-                            onNavigate={onclose} />
+                            onNavigate={onclose}
+                            onStopSeries={stopSeries}
+                            stopDisabled={pending.has(item.link?.mediaId ?? '')} />
                     {/each}
                 </section>
             {/if}
@@ -318,7 +487,9 @@
                             {item}
                             onMarkRead={markRead}
                             onRemove={remove}
-                            onNavigate={onclose} />
+                            onNavigate={onclose}
+                            onStopSeries={stopSeries}
+                            stopDisabled={pending.has(item.link?.mediaId ?? '')} />
                     </div>
                 {/each}
                 {#if hasMore}

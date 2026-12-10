@@ -11,6 +11,7 @@ import {
     buildMovedOnKeepPredicate,
 } from '$lib/server/database/queries/builders/moved-on-gate.builder.js';
 import { buildLibraryAccessFilter } from '$lib/server/database/queries/builders/library-access.builder.js';
+import { buildSeriesMutedSinceFilter } from '$lib/server/database/queries/builders/series-muted-since.builder.js';
 import {
     buildSeriesOwnedAgeRatingFilter,
     type AgeRatingFilterParams,
@@ -135,6 +136,10 @@ export const getExactContinueWatchingPageFromDb = defineQuery<
                     AND f.flag_type = 'dismissed_cw'
                     AND f.target_id::uuid = COALESCE(grandparent_mi.id, mi.id)
               )
+              -- Series marked "Not interested" stay hidden until the user plays
+              -- something strictly after the mute. Series mutes only: a calendar movie
+              -- mute never matches. target_id is TEXT, so compare as text.
+              AND NOT ${buildSeriesMutedSinceFilter(sql, userId, sql`grandparent_mi.id`, sql`uws.last_event_at`)}
               AND (
                   ${maxAgeDays} = 0
                   OR uws.last_event_at IS NULL

@@ -238,3 +238,154 @@ describe('WebhookOutbox.deliveryPass — C8: a disabled user’s queued rows mus
         expect(afterReenable.attempts).toBe(retired.attempts);
     });
 });
+
+describe('WebhookOutbox.deliveryPass — queued new-episode deliveries respect Not interested', () => {
+    const recipientId = randomUUID();
+    const seriesId = randomUUID();
+
+    interface DeliveryRow {
+        attempts: number;
+        dead: boolean;
+        last_error: string | null;
+        next_attempt_at: Date;
+    }
+
+    function newEpisodeEvent(extraData: Record<string, unknown> = {}): Record<string, unknown> {
+        return {
+            specversion: '1.0',
+            id: `evt-${randomUUID()}`,
+            type: 'org.lumastra.user.notification',
+            data: {
+                kind: 'library.new_episode',
+                title: 'Lanterns',
+                body: 'New episode',
+                mediaId: randomUUID(),
+                seriesId,
+                ...extraData,
+            },
+        };
+    }
+
+    async function flag(flagType: string): Promise<void> {
+        const sql = getTestDb();
+        await sql`
+            INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type)
+            VALUES (${recipientId}::uuid, ${seriesId}, 'series', ${flagType})
+        `;
+    }
+
+    async function wipe(): Promise<void> {
+        const sql = getTestDb();
+        await sql`DELETE FROM task_webhook_outbox WHERE payload->'data'->>'seriesId' = ${seriesId}`;
+        await sql`DELETE FROM task_webhook_hooks WHERE created_by = 'sfp-test'`;
+        await sql`DELETE FROM user_notification_webhooks WHERE user_id = ${recipientId}::uuid`;
+        await sql`DELETE FROM user_media_flags WHERE user_id = ${recipientId}::uuid`;
+        await sql`DELETE FROM users WHERE id = ${recipientId}::uuid`;
+    }
+
+    beforeEach(async () => {
+        await wipe();
+        await ensureTestUser(getTestDb(), recipientId);
+    });
+
+    afterEach(wipe);
+
+    /** One queued per-user-hook row; the loopback URL makes a real attempt fail with the SSRF guard. */
+    async function queueUserHookRow(): Promise<string> {
+        const sql = getTestDb();
+        const hook = await upsertUserNotificationWebhook(sql, {
+            userId: recipientId,
+            url: 'http://127.0.0.1:1/new-episode',
+            secretEncrypted: Buffer.from('dummy-secret'),
+        });
+        await enqueueUserWebhookDelivery(sql, {
+            userHookId: hook.id,
+            eventId: `evt-${randomUUID()}`,
+            payload: newEpisodeEvent(),
+        });
+        return hook.id;
+    }
+
+    async function userHookRow(hookId: string): Promise<DeliveryRow> {
+        const [row] = await getTestDb()<DeliveryRow[]>`
+            SELECT attempts, dead, last_error, next_attempt_at FROM task_webhook_outbox
+            WHERE user_hook_id = ${hookId}::uuid
+        `;
+        return row;
+    }
+
+    async function queueForwardedRow(): Promise<string> {
+        const sql = getTestDb();
+        await sql`UPDATE users SET notification_forwarding = true WHERE id = ${recipientId}::uuid`;
+        const [hook] = await sql<{ id: string }[]>`
+            INSERT INTO task_webhook_hooks (url, secret_encrypted, event_filter, created_by)
+            VALUES ('http://127.0.0.1:1/forward', ${Buffer.from('dummy')}, '[]'::jsonb, 'sfp-test')
+            RETURNING id::text
+        `;
+        await sql`
+            INSERT INTO task_webhook_outbox (hook_id, event_id, payload, next_attempt_at)
+            VALUES (${hook.id}::uuid, ${`evt-${randomUUID()}`},
+                    ${sql.json(newEpisodeEvent({ user: { id: recipientId, username: 'x' } }) as Record<string, never>)},
+                    NOW())
+        `;
+        return hook.id;
+    }
+
+    async function forwardedRow(hookId: string): Promise<DeliveryRow> {
+        const [row] = await getTestDb()<DeliveryRow[]>`
+            SELECT attempts, dead, last_error, next_attempt_at FROM task_webhook_outbox
+            WHERE hook_id = ${hookId}::uuid
+        `;
+        return row;
+    }
+
+    it('queued new-episode delivery is dropped after Not interested (user webhook)', async () => {
+        const hookId = await queueUserHookRow();
+        await flag('series_excluded');
+
+        await new WebhookOutbox(getTestDb()).deliveryPass();
+
+        const row = await userHookRow(hookId);
+        expect(row.dead).toBe(true);
+        expect(row.attempts).toBe(0);
+        expect(row.last_error).toContain(OUTBOX_RETIRED_ERROR_PREFIX);
+    });
+
+    it('explicit follow beats the mute at send time (user webhook)', async () => {
+        const hookId = await queueUserHookRow();
+        await flag('series_excluded');
+        await flag('series_episode_notifications');
+
+        await new WebhookOutbox(getTestDb()).deliveryPass();
+
+        const row = await userHookRow(hookId);
+        // Went down the delivery path: the SSRF guard rejected the loopback URL.
+        expect(row.dead).toBe(false);
+        expect(row.attempts).toBe(1);
+        expect(row.last_error).toContain('SSRF guard');
+    });
+
+    it('queued new-episode delivery is dropped after Not interested (forwarded notification)', async () => {
+        const hookId = await queueForwardedRow();
+        await flag('series_excluded');
+
+        await new WebhookOutbox(getTestDb()).deliveryPass();
+
+        const row = await forwardedRow(hookId);
+        expect(row.dead).toBe(true);
+        expect(row.attempts).toBe(0);
+        expect(row.last_error).toContain(OUTBOX_RETIRED_ERROR_PREFIX);
+    });
+
+    it('explicit follow beats the mute at send time (forwarded notification)', async () => {
+        const hookId = await queueForwardedRow();
+        await flag('series_excluded');
+        await flag('series_episode_notifications');
+
+        await new WebhookOutbox(getTestDb()).deliveryPass();
+
+        const row = await forwardedRow(hookId);
+        expect(row.dead).toBe(false);
+        expect(row.attempts).toBe(1);
+    });
+});

@@ -9,20 +9,9 @@ import { ApiProblem, paginate } from '$lib/server/api/problem.js';
 import { getDb } from '$lib/server/database/connection.js';
 import { getUserFlags } from '$lib/server/database/queries/user-media-flags.queries.js';
 import { checkMediaAccess } from '$lib/server/middleware/media-access.js';
-import { cacheManager, CACHE_NAMESPACES } from '$lib/server/cache';
 
-/**
- * The upcoming-episodes list includes followed series, so a follow change must
- * not wait out that list's per-user cache. Best-effort: a failed delete only
- * leaves the list stale until its TTL.
- */
-export async function invalidateUpcoming(userId: string): Promise<void> {
-    try {
-        await cacheManager.for(CACHE_NAMESPACES.upcomingEpisodes).deleteUserCache(userId);
-    } catch {
-        // stale for at most the cache TTL
-    }
-}
+// Moved to the preference service; re-exported so existing imports keep working.
+export { invalidateUpcoming } from '$lib/server/services/series-preference.service.js';
 
 const QuerySchema = z.object({
     limit: z.coerce.number().int().min(1).max(100).default(50),

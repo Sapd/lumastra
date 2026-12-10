@@ -40,7 +40,10 @@ export function isAiringStatus(status: string | null): boolean | null {
     return null;
 }
 
-type FollowScope = { kind: 'user'; userId: UserId } | { kind: 'series'; seriesId: string };
+type FollowScope =
+    | { kind: 'user'; userId: UserId }
+    | { kind: 'series'; seriesId: string }
+    | { kind: 'pair'; userId: UserId; seriesId: string };
 
 /** A follow-state row of one (user, series) pair; the series → users direction. */
 export interface SeriesFollowerRow extends SeriesFollowRow {
@@ -59,7 +62,9 @@ async function selectSeriesFollowStates(
     const watchedScope =
         scope.kind === 'user'
             ? sql`ums.user_id = ${scope.userId}::uuid`
-            : sql`season.parent_id = ${scope.seriesId}::uuid`;
+            : scope.kind === 'pair'
+              ? sql`ums.user_id = ${scope.userId}::uuid AND season.parent_id = ${scope.seriesId}::uuid`
+              : sql`season.parent_id = ${scope.seriesId}::uuid`;
     // target_id is compared as text in the series scope (series.id::text is
     // canonical lowercase, which is what the flag endpoint writes); the user
     // scope casts, guarded by CASE against non-UUID target_ids of other flag types.
@@ -73,7 +78,9 @@ async function selectSeriesFollowStates(
     const followedScope =
         scope.kind === 'user'
             ? sql`f.user_id = ${scope.userId}::uuid`
-            : sql`LOWER(f.target_id) = LOWER(${scope.seriesId}::text)`;
+            : scope.kind === 'pair'
+              ? sql`f.user_id = ${scope.userId}::uuid AND LOWER(f.target_id) = LOWER(${scope.seriesId}::text)`
+              : sql`LOWER(f.target_id) = LOWER(${scope.seriesId}::text)`;
     // eslint-disable-next-line callback-safety/no-unscoped-media-items -- the callers access-filter the series ids (filterAccessibleMediaIds) before any row is shown or sent.
     const rows = await sql<SeriesFollowerRow[]>`
         WITH watched_rows AS (
@@ -191,6 +198,28 @@ export async function getSeriesFollowers(
     momentGapSeconds: number,
 ): Promise<SeriesFollowerRow[]> {
     return selectSeriesFollowStates(sql, { kind: 'series', seriesId }, momentGapSeconds);
+}
+
+/**
+ * The same facts for ONE (user, series) pair; null when the user has neither
+ * watched an episode of the series nor explicitly follows it (or the series
+ * is not an active `tv` row). Not access-filtered.
+ */
+export async function getSeriesFollowStateForUser(
+    sql: postgres.Sql,
+    userId: UserId,
+    seriesId: string,
+    momentGapSeconds: number,
+): Promise<SeriesFollowRow | null> {
+    const rows = await selectSeriesFollowStates(
+        sql,
+        { kind: 'pair', userId, seriesId },
+        momentGapSeconds,
+    );
+    const row = rows[0];
+    if (!row) return null;
+    const { user_id: _userId, ...rest } = row;
+    return rest;
 }
 
 export interface EpisodeArrivalRow {

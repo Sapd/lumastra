@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     DEFAULT_NEW_RELEASE_CONFIG,
+    effectiveFollow,
     followReasonFor,
     isBulkArrival,
     isNewRelease,
@@ -215,6 +216,39 @@ describe('who follows a series', () => {
         expect(
             followReasonFor(series({ watchedEpisodeCount: 24, watchedMomentCount: 1 })),
         ).toBeNull();
+    });
+});
+
+describe('effectiveFollow', () => {
+    it('an explicit follow wins over a mute', () => {
+        const s = series({ explicitlyFollowed: true });
+        expect(effectiveFollow(s, true)).toEqual({ effective: 'following', reason: 'followed' });
+    });
+
+    it('a mute beats automatic following', () => {
+        const s = series({ watchedEpisodeCount: 5, watchedMomentCount: 5 });
+        expect(effectiveFollow(s, true)).toEqual({ effective: 'muted', reason: null });
+    });
+
+    it('enough viewing moments auto-follow', () => {
+        const s = series({ watchedEpisodeCount: 2, watchedMomentCount: 2 });
+        expect(effectiveFollow(s, false)).toEqual({
+            effective: 'auto_following',
+            reason: 'watched',
+        });
+    });
+
+    it('the watchlist plus one moment auto-follows', () => {
+        const s = series({ watchedEpisodeCount: 1, watchedMomentCount: 1, inWatchlist: true });
+        expect(effectiveFollow(s, false)).toEqual({
+            effective: 'auto_following',
+            reason: 'watchlist',
+        });
+    });
+
+    it('the watchlist without a watch is neutral', () => {
+        const s = series({ watchedEpisodeCount: 0, watchedMomentCount: 0, inWatchlist: true });
+        expect(effectiveFollow(s, false)).toEqual({ effective: 'neutral', reason: null });
     });
 });
 

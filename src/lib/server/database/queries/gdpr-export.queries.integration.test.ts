@@ -21,6 +21,7 @@ import {
     insertTestRating,
     createTestRating,
     createAndInsertTestMovie,
+    createAndInsertTestTvShow,
     derivedUsername,
 } from '../../../../../tests/integration/fixtures/index.js';
 import { createTestUser } from '../../../../../tests/integration/helpers/users.js';
@@ -412,6 +413,49 @@ describe('GDPR Export Queries', () => {
     // -------------------------------------------------------------------------
     // Security: sensitive columns must not appear in any section
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Explicit series follows (series_episode_notifications) are the subject's
+    // own choice: Art. 15 covers them with the series title and id, in their own
+    // section next to the mutes (excluded_series, series_excluded).
+    // -------------------------------------------------------------------------
+    it("exports a user's explicit series follows with title and id, not mutes or other users' follows", async () => {
+        const userId = generateTestUserId();
+        await ensureTestUser(sql, userId);
+        const username = derivedUsername(userId);
+        const otherId = generateTestUserId();
+        await ensureTestUser(sql, otherId);
+
+        const { id: followedId } = await createAndInsertTestTvShow(sql, {
+            title: 'Export Followed Show',
+        });
+        const { id: mutedId } = await createAndInsertTestTvShow(sql, {
+            title: 'Export Muted Show',
+        });
+
+        await sql`
+            INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type)
+            VALUES
+                (${userId}::uuid, ${followedId}, 'series', 'series_episode_notifications'),
+                (${userId}::uuid, ${mutedId}, 'series', 'series_excluded'),
+                (${otherId}::uuid, ${mutedId}, 'series', 'series_episode_notifications')
+        `;
+
+        const result = await collectUserExport(sql, username);
+        if (!result) throw new Error('export was null');
+
+        expect(result.followed_series.total_count).toBe(1);
+        expect(result.followed_series.rows.length).toBe(1);
+        const row = result.followed_series.rows[0] as Record<string, unknown>;
+        expect(row.media_id).toBe(followedId);
+        expect(row.series_name).toBe('Export Followed Show');
+        expect(row.user_id).toBe(userId);
+        expect(row.followed_at).toBeDefined();
+
+        // The mute stays where it was: in excluded_series, never in the follows.
+        expect(result.excluded_series.total_count).toBe(1);
+        expect(result.excluded_series.rows.length).toBe(1);
+    });
+
     it('excludes password_hash, avatar_data, and embedding vectors', async () => {
         const userId = generateTestUserId();
         await ensureTestUser(sql, userId);

@@ -397,7 +397,7 @@ export const ERASURE_TABLE_REGISTRY: readonly ErasureTableEntry[] = [
         keyColumn: 'user_id',
         keyType: 'uuid',
         strategy: 'cascade',
-        note: 'Generic flag store. Covers dismissed_cw, featured_pick_shown, new_episode_alert_dismissed, request_dismissed (formerly user_notification_dismissals), series_excluded (formerly user_excluded_series). All removed by cascade.',
+        note: 'Generic flag store. Covers dismissed_cw, featured_pick_shown, new_episode_alert_dismissed, request_dismissed (formerly user_notification_dismissals), series_excluded (formerly user_excluded_series), series_episode_notifications (explicit series follows). All removed by cascade.',
     },
     { table: 'user_media_state', keyColumn: 'user_id', keyType: 'uuid', strategy: 'cascade' },
     { table: 'user_music_state', keyColumn: 'user_id', keyType: 'uuid', strategy: 'cascade' },

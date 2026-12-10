@@ -29,6 +29,7 @@ import {
     LUMASTRA_WEBHOOK_DELIVERY_CONCURRENCY,
     config,
 } from '$lib/server/config.js';
+import { isNewEpisodeDeliverySuppressed } from '$lib/server/services/series-interest.service.js';
 import { decrypt, encrypt, deriveMasterKey, type StoreRotationResult } from './secrets.js';
 import { isAadBoundBlob } from '$lib/server/crypto/secret-box.js';
 import { resolveMasterKey } from '$lib/server/crypto/master-key.js';
@@ -97,6 +98,9 @@ const RETIRED_OWNER_INACTIVE = `${OUTBOX_RETIRED_ERROR_PREFIX}the owning user ac
 
 /** A forwarded notification whose recipient opted out, or whose account went away, after it was queued. */
 const RETIRED_FORWARDING_REVOKED = `${OUTBOX_RETIRED_ERROR_PREFIX}the user turned notification forwarding off or the account is disabled or deleted`;
+
+/** A queued new-episode delivery whose recipient muted the series ("Not interested") after it was queued. */
+const RETIRED_SERIES_MUTED = `${OUTBOX_RETIRED_ERROR_PREFIX}the user marked the series Not interested after the notification was queued`;
 
 /**
  * The CloudEvent type of a user's notification forwarded to an operator hook
@@ -186,6 +190,25 @@ function forwardRecipientIdSql(sql: postgres.Sql): postgres.PendingQuery<postgre
             THEN (o.payload->'data'->'user'->>'id')::uuid
         END
     )`;
+}
+
+/**
+ * (recipient, series) of a queued `library.new_episode` notification row, or
+ * NULL for any other row. Both the per-user hook row (recipient = the hook's
+ * owner) and the forwarded row (recipient = `data.user.id`) carry the
+ * notification CloudEvent, whose `data.seriesId` names the series.
+ */
+function newEpisodeTarget(row: OutboxRow): { userId: string; seriesId: string } | null {
+    const payload = row.payload as unknown as {
+        type?: unknown;
+        data?: { kind?: unknown; seriesId?: unknown; user?: { id?: unknown } };
+    } | null;
+    if (payload?.type !== FORWARDED_NOTIFICATION_TYPE) return null;
+    if (payload.data?.kind !== 'library.new_episode') return null;
+    const seriesId = payload.data.seriesId;
+    const userId = row.owner_user_id ?? payload.data.user?.id;
+    if (typeof seriesId !== 'string' || typeof userId !== 'string') return null;
+    return { userId, seriesId };
 }
 
 /**
@@ -803,6 +826,8 @@ export class WebhookOutbox {
             }
         }
 
+        rows = await this.dropMutedNewEpisodes(rows);
+
         let delivered = 0;
         let failed = 0;
 
@@ -871,6 +896,60 @@ export class WebhookOutbox {
         const remaining = parseInt(countRows[0]?.n ?? '0', 10);
 
         return { delivered, failed, remaining };
+    }
+
+    /**
+     * "Not interested" at send time. A per-user hook row or a forwarded
+     * notification carrying `library.new_episode` for a series its recipient has
+     * muted since it was queued (and does not explicitly follow) is retired
+     * instead of delivered. Fails open: a lookup error leaves the row to be
+     * delivered rather than blocking the batch.
+     */
+    private async dropMutedNewEpisodes(rows: OutboxRow[]): Promise<OutboxRow[]> {
+        const keep: OutboxRow[] = [];
+        const drop: string[] = [];
+        for (const row of rows) {
+            const target = newEpisodeTarget(row);
+            if (!target) {
+                keep.push(row);
+                continue;
+            }
+            try {
+                if (
+                    await isNewEpisodeDeliverySuppressed(this.sql, target.userId, target.seriesId)
+                ) {
+                    drop.push(row.id);
+                    continue;
+                }
+            } catch (err) {
+                log.warn('WebhookOutbox: new-episode mute check failed, delivering', {
+                    id: row.id,
+                    err: errMsg(err),
+                });
+            }
+            keep.push(row);
+        }
+        if (drop.length > 0) {
+            try {
+                await this.sql`
+                    UPDATE task_webhook_outbox
+                    SET dead = true,
+                        last_error = ${RETIRED_SERIES_MUTED}
+                    WHERE id = ANY(${drop}::uuid[])
+                `;
+                log.debug('WebhookOutbox: dropped new-episode deliveries, series muted', {
+                    count: drop.length,
+                });
+            } catch (err) {
+                log.warn('WebhookOutbox: failed to retire muted new-episode rows', {
+                    count: drop.length,
+                    err: errMsg(err),
+                });
+                // Not retired, so deliver nothing now either: the claim TTL
+                // makes the row eligible again and the next pass re-checks.
+            }
+        }
+        return keep;
     }
 
     // -- Single delivery ------------------------------------------------------

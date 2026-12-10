@@ -112,7 +112,8 @@ export const webhookDeliveriesTotal = new Counter({
  * this is the series that answers "are pushes getting through".
  *
  * Bounded cardinality: `outcome` is one of `delivered` | `dead` | `retry` |
- * `no_tokens`. `no_tokens` is split out from `delivered` on purpose — a row for
+ * `no_tokens` | `suppressed` (row deleted unsent: the user is Not interested in
+ * that series). `no_tokens` is split out from `delivered` on purpose — a row for
  * a user whose every device token has been deactivated is not a delivery, and
  * folding it in would let a fleet that has lost all its tokens report as 100%
  * healthy.

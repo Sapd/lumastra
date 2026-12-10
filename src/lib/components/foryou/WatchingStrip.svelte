@@ -43,7 +43,8 @@
         type CwDismissTargetType,
     } from '$lib/utils/cw-dismiss-helper';
     import * as forYouApi from '$lib/api/for-you';
-    import * as contentApi from '$lib/api/content';
+    import { setSeriesPreference } from '$lib/api/notifications';
+    import { notificationInbox } from '$lib/stores/notification-inbox.js';
     import * as userApi from '$lib/api/user';
     import * as playbackApi from '$lib/api/playback';
     import { watchStateVersion } from '$lib/stores/watch-state-version';
@@ -141,6 +142,8 @@
     // the new-episodes service anti-joins on the user's active flags so
     // the banner doesn't re-appear after a reload or on another device.
     let newEpisodeAlerts: NewEpisodeAlert[] = $state([]);
+    /** Series whose "Not interested" PUT is in flight (guards repeats, disables the menu item). */
+    let mutingSeriesIds: string[] = $state([]);
 
     // If SSR delivered the strip, the strip itself isn't loading even if
     // an overlay-catchup or alerts fetch is still in flight (those don't
@@ -161,6 +164,9 @@
     let forYouDestroyed = false;
     let lastLifecycleWatchRefreshAt = $state(0);
     const WATCHING_LIFECYCLE_REFRESH_COOLDOWN_MS = 1000;
+
+    /** The "Not interested" Undo toast stays up at least this long (accessibility: >= 10 s). */
+    const UNDO_TOAST_MS = 10_000;
 
     function notifyHasContinueWatchingChange(): void {
         const next = watchingSections.some(
@@ -608,24 +614,62 @@
         // A mute is keyed by the series UUID; without one there is nothing to mute.
         if (!seriesInternalId) return;
 
-        try {
-            // The name is only the label.
-            const { error: excludeErr } = await contentApi.excludeSeries({
-                seriesName,
-                mediaId: seriesInternalId,
-                mediaType: 'series',
-            });
+        // A second "Not interested" on a still-visible card must not send a second PUT.
+        if (mutingSeriesIds.includes(seriesInternalId)) return;
+        mutingSeriesIds = [...mutingSeriesIds, seriesInternalId];
 
-            if (!excludeErr) {
-                // L3: remove by series UUID, not the non-unique `seriesName`,
-                // so a same-named sibling series isn't over-removed.
-                newEpisodeAlerts = newEpisodeAlerts.filter(
-                    (a) => a.context?.series?.catalogId !== seriesInternalId,
-                );
+        // Undo restores the choice the card was showing under: an explicit follow comes back.
+        const removedIndex = newEpisodeAlerts.findIndex(
+            (a) => a.context?.series?.catalogId === seriesInternalId,
+        );
+        const removedAlert = removedIndex >= 0 ? newEpisodeAlerts[removedIndex] : undefined;
+        const previous =
+            removedAlert?.newEpisodes.followReason === 'followed' ? 'following' : 'none';
+        try {
+            const res = await setSeriesPreference(seriesInternalId, 'muted').catch(() => null);
+            if (!res?.data) {
+                toasts.error(m.error_generic(), { ariaLive: 'polite' });
+                return;
             }
-        } catch (err) {
-            console.error('[ForYou] Error excluding series:', err);
+            // L3: remove by series UUID, not the non-unique `seriesName`,
+            // so a same-named sibling series isn't over-removed.
+            newEpisodeAlerts = newEpisodeAlerts.filter(
+                (a) => a.context?.series?.catalogId !== seriesInternalId,
+            );
+            // The server marked this series' unread new-episode rows read: refresh the badge.
+            void notificationInbox.loadInitial();
+            toasts.success(m.series_follow_muted_toast({ title: seriesName }), {
+                timeout: UNDO_TOAST_MS,
+                ariaLive: 'polite',
+                action: {
+                    label: m.series_follow_undo(),
+                    onClick: () =>
+                        void undoMute(seriesInternalId, previous, removedAlert, removedIndex),
+                },
+            });
+        } finally {
+            mutingSeriesIds = mutingSeriesIds.filter((id) => id !== seriesInternalId);
         }
+    }
+
+    /** Undo of a mute: restore the previous choice and bring the card back where it was. */
+    async function undoMute(
+        seriesId: string,
+        previous: 'following' | 'none',
+        removed: NewEpisodeAlert | undefined,
+        index: number,
+    ): Promise<void> {
+        const res = await setSeriesPreference(seriesId, previous).catch(() => null);
+        if (!res?.data) {
+            toasts.error(m.error_generic(), { ariaLive: 'polite' });
+            return;
+        }
+        if (!removed || newEpisodeAlerts.some((a) => a.context?.series?.catalogId === seriesId)) {
+            return;
+        }
+        const next = [...newEpisodeAlerts];
+        next.splice(Math.min(index, next.length), 0, removed);
+        newEpisodeAlerts = next;
     }
 
     // =========================================================================
@@ -730,6 +774,7 @@
         alerts={newEpisodeAlerts}
         ondismiss={handleBannerDismiss}
         onexclude={handleBannerExclude}
+        busySeriesIds={mutingSeriesIds}
         onopenSeries={handleBannerOpenSeries}
         onwatch={handleBannerWatch} />
 {/if}

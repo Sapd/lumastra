@@ -7,8 +7,9 @@ import type { RequestEvent } from '@sveltejs/kit';
 const mocks = vi.hoisted(() => ({
     sql: vi.fn(),
     flags: vi.fn(),
-    set: vi.fn(),
-    remove: vi.fn(),
+    setPref: vi.fn(),
+    clearFollow: vi.fn(),
+    stored: vi.fn(),
     access: vi.fn(),
     invalidate: vi.fn(),
 }));
@@ -20,8 +21,12 @@ vi.mock('$lib/server/database/queries/availability.queries.js', async (original)
 }));
 vi.mock('$lib/server/database/queries/user-media-flags.queries.js', () => ({
     getUserFlags: { all: mocks.flags },
-    setFlag: { execute: mocks.set },
-    removeFlag: mocks.remove,
+}));
+vi.mock('$lib/server/services/series-preference.service.js', () => ({
+    setSeriesPreference: mocks.setPref,
+    clearSeriesFollow: mocks.clearFollow,
+    getStoredSeriesChoice: mocks.stored,
+    invalidateUpcoming: mocks.invalidate,
 }));
 vi.mock('$lib/server/middleware/media-access.js', () => ({ checkMediaAccess: mocks.access }));
 vi.mock('$lib/server/cache', () => ({
@@ -44,23 +49,18 @@ beforeEach(() => {
     mocks.sql.mockResolvedValue([{ exists: true }]);
     mocks.flags.mockResolvedValue([]);
     mocks.invalidate.mockResolvedValue(undefined);
+    mocks.stored.mockResolvedValue({ choice: 'following', hasRow: true });
 });
 
 describe('user/series-follows', () => {
-    it('follows idempotently with PUT, returns no body and invalidates upcoming', async () => {
+    it('follows idempotently with PUT through the preference service', async () => {
         for (let i = 0; i < 2; i++) {
             const response = await detail.handlers.PUT!(event, mutation as never);
             expect(response.status).toBe(204);
             expect(await response.text()).toBe('');
         }
-        expect(mocks.set).toHaveBeenCalledWith(mocks.sql, {
-            userId,
-            targetId: seriesId,
-            targetType: 'series',
-            flagType: 'series_episode_notifications',
-        });
-        expect(mocks.invalidate).toHaveBeenCalledTimes(2);
-        expect(mocks.invalidate).toHaveBeenCalledWith(userId);
+        expect(mocks.setPref).toHaveBeenCalledTimes(2);
+        expect(mocks.setPref).toHaveBeenCalledWith(mocks.sql, userId, seriesId, 'following');
     });
 
     it('does not follow inaccessible media or a non-series', async () => {
@@ -69,23 +69,19 @@ describe('user/series-follows', () => {
         expect(mocks.sql).not.toHaveBeenCalled();
         mocks.sql.mockResolvedValueOnce([{ exists: false }]);
         expect((await detail.handlers.PUT!(event, mutation as never)).status).toBe(404);
-        expect(mocks.set).not.toHaveBeenCalled();
-        expect(mocks.invalidate).not.toHaveBeenCalled();
+        expect(mocks.setPref).not.toHaveBeenCalled();
     });
 
-    it('unfollows repeatedly, including inaccessible series, and invalidates upcoming', async () => {
+    it('unfollows repeatedly, including inaccessible series, deleting only the follow', async () => {
         mocks.access.mockResolvedValue(false);
         for (let i = 0; i < 2; i++) {
             const response = await detail.handlers.DELETE!(event, mutation as never);
             expect(response.status).toBe(204);
             expect(await response.text()).toBe('');
         }
-        expect(mocks.remove).toHaveBeenCalledWith(mocks.sql, {
-            userId,
-            targetId: seriesId,
-            flagType: 'series_episode_notifications',
-        });
-        expect(mocks.invalidate).toHaveBeenCalledTimes(2);
+        expect(mocks.clearFollow).toHaveBeenCalledTimes(2);
+        expect(mocks.clearFollow).toHaveBeenCalledWith(mocks.sql, userId, seriesId);
+        expect(mocks.setPref).not.toHaveBeenCalled();
         expect(mocks.access).not.toHaveBeenCalled();
     });
 
@@ -109,11 +105,6 @@ describe('user/series-follows', () => {
             items: [{ id: otherId, title: 'Beta' }],
             page: { limit: 1, offset: 1, hasMore: false },
         });
-    });
-
-    it('does not fail a successful mutation when cache invalidation is unavailable', async () => {
-        mocks.invalidate.mockRejectedValueOnce(new Error('Cache unavailable'));
-        expect((await detail.handlers.PUT!(event, mutation as never)).status).toBe(204);
     });
 
     it('requires authentication and validates series UUIDs', async () => {

@@ -56,7 +56,7 @@ import {
 } from './series-interest.service.js';
 import {
     DEFAULT_NEW_RELEASE_CONFIG,
-    followReasonFor,
+    effectiveFollow,
     qualifiesAsNewRelease,
     type EpisodeCandidate,
     type FollowReason,
@@ -438,14 +438,14 @@ async function emitNewEpisode(sql: postgres.Sql, resolved: ResolvedItem): Promis
         listUsersWhoWatched(sql, [episode.id, target.id]),
     ]);
 
-    // `series_excluded` (the mute) removes everyone but an explicit follower:
-    // switching on episode notifications for a series outranks the mute.
+    // `effectiveFollow`: the mute removes everyone but an explicit follower
+    // (switching on episode notifications outranks it), as for the banner.
     const candidateReasons = new Map<string, NewEpisodeReason>();
     for (const row of followers) {
         const state = toFollowState(row);
-        const follow = followReasonFor(state, config);
+        // `reason` is null exactly when the user is muted or neutral.
+        const { reason: follow } = effectiveFollow(state, excluded.has(row.user_id), config);
         if (!follow) continue;
-        if (excluded.has(row.user_id) && follow !== 'followed') continue;
         const candidate = { ...target, watched: watchedBy.has(row.user_id) };
         if (!qualifiesAsNewRelease(candidate, state, arrivals, now, config)) continue;
         candidateReasons.set(row.user_id, REASON_FOR_FOLLOW[follow]);

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import type postgres from 'postgres';
 import { getTestDb, closeTestDb } from '../../../../tests/integration/setup/test-database.js';
 import type { UserId } from '$lib/shared/user-id';
@@ -824,4 +825,79 @@ describe('PushOutbox.stop', () => {
             await outbox.stop();
         }
     }, 15_000);
+});
+
+describe('PushOutbox.deliveryPass — queued new-episode push respects Not interested', () => {
+    async function queueNewEpisode(seriesId: string): Promise<string> {
+        const [row] = await sql<{ id: string }[]>`
+            INSERT INTO user_notifications (user_id, kind, payload, expires_at)
+            VALUES (${user}, 'library.new_episode',
+                    ${sql.json({ seriesId, mediaId: randomUUID(), seriesTitle: 'Lanterns' })},
+                    NOW() + INTERVAL '30 days')
+            RETURNING id
+        `;
+        await enqueuePushOutbox(sql, {
+            userId: user,
+            notificationId: row.id,
+            kind: 'library.new_episode',
+        });
+        return row.id;
+    }
+
+    async function flag(flagType: string, seriesId: string): Promise<void> {
+        await sql`
+            INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type)
+            VALUES (${user}, ${seriesId}, 'series', ${flagType})
+        `;
+    }
+
+    it('queued new-episode delivery is dropped after Not interested', async () => {
+        await addToken('tok-mute', 'en-US');
+        const seriesId = randomUUID();
+        await queueNewEpisode(seriesId);
+        await flag('series_excluded', seriesId);
+
+        await outbox.deliveryPass();
+
+        expect(transport.calls).toHaveLength(0);
+        // Dropped for good: the row is gone (or dead), never rescheduled.
+        const row = await outboxRow();
+        expect(row === undefined || row.dead).toBe(true);
+        await makeReady();
+        await outbox.deliveryPass();
+        expect(transport.calls).toHaveLength(0);
+    });
+
+    it('explicit follow beats the mute at send time', async () => {
+        await addToken('tok-follow', 'en-US');
+        const seriesId = randomUUID();
+        await queueNewEpisode(seriesId);
+        await flag('series_excluded', seriesId);
+        await flag('series_episode_notifications', seriesId);
+
+        await outbox.deliveryPass();
+
+        expect(transport.calls).toHaveLength(1);
+    });
+
+    it('does not touch other kinds of notification for a muted series id', async () => {
+        await addToken('tok-other', 'en-US');
+        const seriesId = randomUUID();
+        const [row] = await sql<{ id: string }[]>`
+            INSERT INTO user_notifications (user_id, kind, payload, expires_at)
+            VALUES (${user}, 'request.available', ${sql.json({ seriesId })},
+                    NOW() + INTERVAL '30 days')
+            RETURNING id
+        `;
+        await enqueuePushOutbox(sql, {
+            userId: user,
+            notificationId: row.id,
+            kind: 'request.available',
+        });
+        await flag('series_excluded', seriesId);
+
+        await outbox.deliveryPass();
+
+        expect(transport.calls).toHaveLength(1);
+    });
 });

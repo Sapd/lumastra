@@ -109,6 +109,9 @@ export const UserDataExportSchema = z
         excluded_series: TruncatedSectionSchema.describe(
             'user_media_flags rows with flag_type=series_excluded (formerly user_excluded_series, folded in migration 16.108.0)',
         ),
+        followed_series: TruncatedSectionSchema.describe(
+            'user_media_flags rows with flag_type=series_episode_notifications: series the subject explicitly follows. series_name = the series title (null if the series is gone), media_id = its catalog id, followed_at = when the follow was made',
+        ),
 
         // ── Stream policy (TEXT-keyed)
         stream_policy: TruncatedSectionSchema.describe(

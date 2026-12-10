@@ -25,6 +25,7 @@ import {
     loadSeriesExclusionsForUser,
     isSeriesExcludedFor,
     listUsersExcludingSeries,
+    isNewEpisodeDeliverySuppressed,
     SERIES_INTEREST_MOMENT_GAP_SECONDS,
 } from './series-interest.service.js';
 import {
@@ -410,6 +411,79 @@ describe('series-interest.service', () => {
             expect(exclusions.tmdbTv.size).toBe(0);
             expect(isSeriesExcludedFor(exclusions, series.seriesId)).toBe(false);
             expect((await listUsersExcludingSeries(sql, series.seriesId)).size).toBe(0);
+        });
+    });
+    describe('isNewEpisodeDeliverySuppressed', () => {
+        async function flagOf(
+            userId: string,
+            flagType: string,
+            targetType: string,
+            targetId: string,
+        ): Promise<void> {
+            await sql`
+                INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type)
+                VALUES (${userId}::uuid, ${targetId}, ${targetType}, ${flagType})
+            `;
+        }
+
+        it('is false without any flag', async () => {
+            const userId = generateTestUserId();
+            await ensureTestUser(sql, userId);
+            const series = await createAndInsertTestSeries(sql, {
+                seasonCount: 1,
+                episodesPerSeason: 1,
+            });
+            expect(await isNewEpisodeDeliverySuppressed(sql, userId, series.seriesId)).toBe(false);
+        });
+
+        it('is true for a mute by series id', async () => {
+            const userId = generateTestUserId();
+            await ensureTestUser(sql, userId);
+            const series = await createAndInsertTestSeries(sql, {
+                seasonCount: 1,
+                episodesPerSeason: 1,
+            });
+            await flagOf(userId, 'series_excluded', 'series', series.seriesId);
+            expect(await isNewEpisodeDeliverySuppressed(sql, userId, series.seriesId)).toBe(true);
+        });
+
+        it('is true for a TMDB-keyed mute that resolves to the series', async () => {
+            const userId = generateTestUserId();
+            await ensureTestUser(sql, userId);
+            const series = await createAndInsertTestSeries(sql, {
+                tmdbId: 770111,
+                seasonCount: 1,
+                episodesPerSeason: 1,
+            });
+            await flagOf(userId, 'series_excluded', 'tmdb_tv', 'tv:770111');
+            expect(await isNewEpisodeDeliverySuppressed(sql, userId, series.seriesId)).toBe(true);
+        });
+
+        it('is false when the user also follows the series explicitly', async () => {
+            const userId = generateTestUserId();
+            await ensureTestUser(sql, userId);
+            const series = await createAndInsertTestSeries(sql, {
+                seasonCount: 1,
+                episodesPerSeason: 1,
+            });
+            await flagOf(userId, 'series_excluded', 'series', series.seriesId);
+            await flagOf(userId, 'series_episode_notifications', 'series', series.seriesId);
+            expect(await isNewEpisodeDeliverySuppressed(sql, userId, series.seriesId)).toBe(false);
+        });
+
+        it('is false when another series is muted', async () => {
+            const userId = generateTestUserId();
+            await ensureTestUser(sql, userId);
+            const muted = await createAndInsertTestSeries(sql, {
+                seasonCount: 1,
+                episodesPerSeason: 1,
+            });
+            const other = await createAndInsertTestSeries(sql, {
+                seasonCount: 1,
+                episodesPerSeason: 1,
+            });
+            await flagOf(userId, 'series_excluded', 'series', muted.seriesId);
+            expect(await isNewEpisodeDeliverySuppressed(sql, userId, other.seriesId)).toBe(false);
         });
     });
 });

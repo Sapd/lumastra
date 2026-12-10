@@ -398,6 +398,9 @@ export async function collectUserExport(
         excludedSeriesRows,
         excludedSeriesCount,
 
+        followedSeriesRows,
+        followedSeriesCount,
+
         streamPolicyRows,
         streamPolicyCount,
 
@@ -743,6 +746,37 @@ export async function collectUserExport(
             FROM user_media_flags
             WHERE user_id = ${userId}::uuid
               AND flag_type = 'series_excluded'
+        `,
+
+        // followed_series — explicit follows (series_episode_notifications), the
+        // subject's own choice, exported next to the mutes above. The title comes
+        // from media_items for the subject's reading. LEFT JOIN, with no library or
+        // age gating: every flag row is exported even when its series is gone, so
+        // the rows always match total_count. The CASE guard keeps the uuid cast off
+        // non-UUID target_ids, as in the followed-series read path.
+        // eslint-disable-next-line callback-safety/no-unscoped-media-items -- user_id-scoped read of the subject's OWN follow flags; media_items is only a title lookup for the row label. Library/age gating must NOT apply: a subject must see their own follow even for a series they can no longer open (same reasoning as getExcludedSeries).
+        sql<Record<string, unknown>[]>`
+            SELECT
+                f.id::text AS id,
+                f.user_id,
+                mi.title   AS series_name,
+                f.target_id AS media_id,
+                f.created_at AS followed_at
+            FROM user_media_flags f
+            LEFT JOIN media_items mi
+              ON mi.id = CASE
+                     WHEN f.target_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                     THEN f.target_id::uuid
+                 END
+            WHERE f.user_id = ${userId}::uuid
+              AND f.flag_type = 'series_episode_notifications'
+            LIMIT ${PER_TABLE_LIMIT}
+        `,
+        sql<{ count: string }[]>`
+            SELECT COUNT(*)::text AS count
+            FROM user_media_flags
+            WHERE user_id = ${userId}::uuid
+              AND flag_type = 'series_episode_notifications'
         `,
 
         // stream_policy — TEXT key = username, EXCLUDE __default__ sentinel
@@ -1345,6 +1379,7 @@ export async function collectUserExport(
         pinned_genres: toSection(pinnedGenreRows, countOf(pinnedGenreCount)),
         section_feedback: toSection(sectionFeedbackRows, countOf(sectionFeedbackCount)),
         excluded_series: toSection(excludedSeriesRows, countOf(excludedSeriesCount)),
+        followed_series: toSection(followedSeriesRows, countOf(followedSeriesCount)),
 
         stream_policy: toSection(streamPolicyRows, countOf(streamPolicyCount)),
 

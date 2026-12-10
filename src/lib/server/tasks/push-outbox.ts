@@ -46,6 +46,7 @@ import {
     resolvePushLocale,
 } from '$lib/server/services/push/push-payload.js';
 import { resolvePushImageTarget } from '$lib/server/services/push/push-rich-content.js';
+import { isNewEpisodeDeliverySuppressed } from '$lib/server/services/series-interest.service.js';
 import { composePushContent } from '$lib/server/services/push/push-content-text.js';
 import { currentPushTransportSelection } from '$lib/server/services/push/push-transport-selector.js';
 import {
@@ -323,6 +324,25 @@ export class PushOutbox {
             await markPushRowDead(this.sql, row.id, 'notification_gone');
             pushDeliveriesTotal.inc({ outcome: 'dead' });
             return;
+        }
+
+        // "Not interested" is re-checked at send time: the row may have waited
+        // out retries since the user muted the series. Dropped, not retried; the
+        // in-app notification row stays.
+        if (row.kind === 'library.new_episode') {
+            const payload = notification.payload as { seriesId?: unknown } | null;
+            const seriesId = typeof payload?.seriesId === 'string' ? payload.seriesId : null;
+            if (
+                seriesId &&
+                (await isNewEpisodeDeliverySuppressed(this.sql, row.user_id, seriesId))
+            ) {
+                await markPushRowDelivered(this.sql, row.id);
+                pushDeliveriesTotal.inc({ outcome: 'suppressed' });
+                log.debug('PushOutbox: dropped new-episode push, series muted since queueing', {
+                    id: row.id,
+                });
+                return;
+            }
         }
 
         const expirationEpochSeconds = pushExpirationEpochSeconds(notification.created_at);

@@ -133,6 +133,33 @@ export function followReasonFor(
     return null;
 }
 
+export type EffectiveFollow = 'following' | 'auto_following' | 'muted' | 'neutral';
+
+export interface EffectiveFollowResult {
+    effective: EffectiveFollow;
+    /** Why the series counts as followed; null unless following or auto_following. */
+    reason: FollowReason | null;
+}
+
+/**
+ * The one follow decision shared by the For You "new episodes" row and the
+ * `library.new_episode` notifier. An explicit follow outranks a mute (a user
+ * who switched notifications on and also muted the series still follows it);
+ * otherwise a mute removes the automatic follow.
+ */
+export function effectiveFollow(
+    state: SeriesFollowState,
+    muted: boolean,
+    config: NewReleaseConfig = DEFAULT_NEW_RELEASE_CONFIG,
+): EffectiveFollowResult {
+    if (state.explicitlyFollowed) return { effective: 'following', reason: 'followed' };
+    if (muted) return { effective: 'muted', reason: null };
+    const reason = followReasonFor(state, config);
+    return reason
+        ? { effective: 'auto_following', reason }
+        : { effective: 'neutral', reason: null };
+}
+
 /** The file arrived before the air date, and by no more than `earlyFileDays`. */
 function arrivedEarly(episode: EpisodeCandidate, config: NewReleaseConfig): boolean {
     if (!episode.airDate || !episode.hasFile || !episode.fileAddedAt) return false;

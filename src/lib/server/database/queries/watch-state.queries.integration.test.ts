@@ -2457,4 +2457,183 @@ describe('Watch State Queries', () => {
             expect(narrowed.map((r) => r.parent_id)).toContain(seriesId);
         });
     });
+
+    describe('series marked Not interested (series_excluded)', () => {
+        async function mute(
+            userId: string,
+            targetId: string,
+            targetType: 'series' | 'movie',
+            createdAtSql: 'now' | 'ten_days_ago',
+        ): Promise<void> {
+            const days = createdAtSql === 'now' ? 0 : 10;
+            await sql`
+                INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type, created_at)
+                VALUES (${userId}, ${targetId}, ${targetType}, 'series_excluded',
+                        NOW() - (${days} || ' days')::interval)
+            `;
+        }
+
+        /** E1 watched 5 days ago (Next Up anchor -> E2), E3 paused 2 days ago. */
+        async function seedSeries(userId: UserId): Promise<{
+            seriesId: string;
+            e2: string;
+            e3: string;
+            nextTitle: string;
+        }> {
+            const series = await createAndInsertPlayableTestSeries(sql, {
+                title: 'Muted Harbor',
+                seasonCount: 1,
+                episodesPerSeason: 3,
+                episodeRuntimeSeconds: 45 * 60,
+            });
+            const e1 = await resolveJfId(sql, series.seasons[0].episodes[0].jellyfin_id);
+            const e2 = await resolveJfId(sql, series.seasons[0].episodes[1].jellyfin_id);
+            const e3 = await resolveJfId(sql, series.seasons[0].episodes[2].jellyfin_id);
+            await seedWatchedEpisode(sql, userId, e1, 'lumastra-player', { lastWatchedDaysAgo: 5 });
+            await sql`
+                INSERT INTO user_media_state (
+                    user_id, media_id, is_watched, resume_position_ms, runtime_ms,
+                    watch_count, last_event_at, last_event_source, highest_session_elapsed_ms
+                ) VALUES (
+                    ${userId}, ${e3}::uuid, false, ${15 * 60 * 1000}, ${45 * 60 * 1000},
+                    0, NOW() - INTERVAL '2 days', 'lumastra-player', ${15 * 60 * 1000}
+                )
+            `;
+            return {
+                seriesId: series.seriesId,
+                e2,
+                e3,
+                nextTitle: series.seasons[0].episodes[1].title,
+            };
+        }
+
+        async function surfaces(
+            userId: UserId,
+            s: { seriesId: string; e3: string; nextTitle: string },
+        ): Promise<{ cw: boolean; nextUp: boolean; nextUpSeries: boolean }> {
+            const cw = await getContinueWatchingFromDb.all(sql, { userId, ...CW_PARAMS });
+            const nu = await getNextUpFromDb.all(sql, { userId, limit: 20, maxAgeDays: 60 });
+            const nus = await getNextUpForSeriesFromDb.one(sql, {
+                userId,
+                seriesMediaId: s.seriesId,
+            });
+            return {
+                cw: cw.some((r) => r.media_id === s.e3),
+                nextUp: nu.some((r) => r.title === s.nextTitle),
+                nextUpSeries: nus != null,
+            };
+        }
+
+        it('muted series leaves Continue Watching and Next Up', async () => {
+            const userId = generateTestUserId('sfp_muted');
+            await ensureTestUser(sql, userId);
+            const s = await seedSeries(userId);
+            expect(await surfaces(userId, s)).toEqual({
+                cw: true,
+                nextUp: true,
+                nextUpSeries: true,
+            });
+            await mute(userId, s.seriesId, 'series', 'now');
+            expect(await surfaces(userId, s)).toEqual({
+                cw: false,
+                nextUp: false,
+                nextUpSeries: false,
+            });
+        });
+
+        it('episode played after the mute shows again', async () => {
+            const userId = generateTestUserId('sfp_replayed');
+            await ensureTestUser(sql, userId);
+            const s = await seedSeries(userId);
+            await mute(userId, s.seriesId, 'series', 'ten_days_ago');
+            expect(await surfaces(userId, s)).toEqual({
+                cw: true,
+                nextUp: true,
+                nextUpSeries: true,
+            });
+        });
+
+        async function tmdbKeyed(seriesId: string, tmdbId: string): Promise<void> {
+            await sql`DELETE FROM external_ids WHERE media_id = ${seriesId}::uuid AND provider = 'tmdb'`;
+            await sql`
+                INSERT INTO external_ids (media_id, provider, external_id, media_type)
+                VALUES (${seriesId}::uuid, 'tmdb', ${tmdbId}, 'tv')
+            `;
+        }
+
+        async function muteTmdb(userId: string, tmdbId: string, daysAgo: number): Promise<void> {
+            await sql`
+                INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type, created_at)
+                VALUES (${userId}, ${'tv:' + tmdbId}, 'tmdb_tv', 'series_excluded',
+                        NOW() - (${daysAgo} || ' days')::interval)
+            `;
+        }
+
+        it('a tv:<tmdb> mute that resolves to the series hides it everywhere', async () => {
+            const userId = generateTestUserId('sfp_tmdb');
+            await ensureTestUser(sql, userId);
+            const s = await seedSeries(userId);
+            await tmdbKeyed(s.seriesId, '990101');
+            await muteTmdb(userId, '990101', 0);
+            expect(await surfaces(userId, s)).toEqual({
+                cw: false,
+                nextUp: false,
+                nextUpSeries: false,
+            });
+        });
+
+        it('a tv:<tmdb> mute older than the last play shows again', async () => {
+            const userId = generateTestUserId('sfp_tmdb_replay');
+            await ensureTestUser(sql, userId);
+            const s = await seedSeries(userId);
+            await tmdbKeyed(s.seriesId, '990102');
+            await muteTmdb(userId, '990102', 10);
+            expect(await surfaces(userId, s)).toEqual({
+                cw: true,
+                nextUp: true,
+                nextUpSeries: true,
+            });
+        });
+
+        it('a series mute stored with an uppercase uuid hides it everywhere', async () => {
+            const userId = generateTestUserId('sfp_upper');
+            await ensureTestUser(sql, userId);
+            const s = await seedSeries(userId);
+            await mute(userId, s.seriesId.toUpperCase(), 'series', 'now');
+            expect(await surfaces(userId, s)).toEqual({
+                cw: false,
+                nextUp: false,
+                nextUpSeries: false,
+            });
+        });
+
+        it('muted movie stays in Continue Watching', async () => {
+            const userId = generateTestUserId('sfp_movie');
+            await ensureTestUser(sql, userId);
+            const movieId = await seedMovieResume(sql, userId, {
+                title: 'Calendar Movie',
+                resumeMs: 50 * 60 * 1000,
+                runtimeMs: 100 * 60 * 1000,
+                source: 'lumastra-player',
+                highestSessionElapsedMs: 50 * 60 * 1000,
+            });
+            await mute(userId, movieId, 'movie', 'now');
+            const rows = await getContinueWatchingFromDb.all(sql, { userId, ...CW_PARAMS });
+            expect(rows.map((r) => r.media_id)).toContain(movieId);
+        });
+
+        it("another user's mute changes nothing", async () => {
+            const userId = generateTestUserId('sfp_me');
+            const otherId = generateTestUserId('sfp_other');
+            await ensureTestUser(sql, userId);
+            await ensureTestUser(sql, otherId);
+            const s = await seedSeries(userId);
+            await mute(otherId, s.seriesId, 'series', 'now');
+            expect(await surfaces(userId, s)).toEqual({
+                cw: true,
+                nextUp: true,
+                nextUpSeries: true,
+            });
+        });
+    });
 });

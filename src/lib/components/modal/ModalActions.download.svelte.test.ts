@@ -33,6 +33,9 @@ vi.mock('$lib/components/ui', () => ({
     Tooltip: vi.fn(),
 }));
 vi.mock('$lib/components/playlist', () => ({ PlaylistButton: vi.fn() }));
+vi.mock('$lib/components/series/SeriesFollowButton.svelte', async () => ({
+    default: (await import('./__fixtures__/SeriesFollowStub.svelte')).default,
+}));
 vi.mock('$lib/components/AIRatingButton.svelte', () => ({ default: vi.fn() }));
 vi.mock('$lib/components/SeasonSelectorModal.svelte', () => ({ default: vi.fn() }));
 vi.mock('./DebugPanel.svelte', () => ({ default: vi.fn() }));

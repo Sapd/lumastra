@@ -16,7 +16,7 @@
  * (reverse tabnabbing) for an address an operator typed.
  */
 
-import { render, cleanup } from '@testing-library/svelte';
+import { render, cleanup, fireEvent } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import NotificationRow from './NotificationRow.svelte';
 import type { InboxNotificationItem } from '$lib/schemas/notifications-types';
@@ -36,9 +36,15 @@ function makeItem(overrides: Partial<InboxNotificationItem> = {}): InboxNotifica
     };
 }
 
-function renderRow(item: InboxNotificationItem) {
+function renderRow(item: InboxNotificationItem, onStopSeries?: (seriesId: string) => void) {
     return render(NotificationRow, {
-        props: { item, onMarkRead: vi.fn(), onRemove: vi.fn(), onNavigate: vi.fn() },
+        props: {
+            item,
+            onMarkRead: vi.fn(),
+            onRemove: vi.fn(),
+            onNavigate: vi.fn(),
+            ...(onStopSeries ? { onStopSeries } : {}),
+        },
     });
 }
 
@@ -92,5 +98,45 @@ describe('NotificationRow — link routing', () => {
 
         expect(container.querySelector('a')).toBeNull();
         expect(getByText('Maintenance on Sunday')).toBeTruthy();
+    });
+});
+
+describe('NotificationRow — Stop for this series', () => {
+    const SERIES = '11111111-1111-4111-8111-111111111111';
+    const episode = (over: Partial<InboxNotificationItem> = {}): InboxNotificationItem =>
+        makeItem({
+            kind: 'library.new_episode',
+            link: { target: 'episode', mediaId: SERIES, seasonNumber: 1, episodeNumber: 2 },
+            ...over,
+        });
+
+    it('offers the action on a new-episode row and passes the series id', async () => {
+        const onStop = vi.fn();
+        const { getByRole } = renderRow(episode(), onStop);
+
+        await fireEvent.click(getByRole('button', { name: 'Stop for this series' }));
+
+        expect(onStop).toHaveBeenCalledWith(SERIES);
+    });
+
+    it('keeps the action on an already-read row', () => {
+        const { queryByRole } = renderRow(episode({ readAt: new Date().toISOString() }), vi.fn());
+        expect(queryByRole('button', { name: 'Stop for this series' })).not.toBeNull();
+    });
+
+    it('hides the action on other kinds, without a link id, or without a handler', () => {
+        const other = renderRow(makeItem({ link: { target: 'media', mediaId: 'm1' } }), vi.fn());
+        expect(other.queryByRole('button', { name: 'Stop for this series' })).toBeNull();
+        cleanup();
+
+        const noId = renderRow(
+            episode({ link: { target: 'episode' } as InboxNotificationItem['link'] }),
+            vi.fn(),
+        );
+        expect(noId.queryByRole('button', { name: 'Stop for this series' })).toBeNull();
+        cleanup();
+
+        const noHandler = renderRow(episode());
+        expect(noHandler.queryByRole('button', { name: 'Stop for this series' })).toBeNull();
     });
 });

@@ -23,6 +23,12 @@ import {
     NotificationReadAllResponseSchema,
     NotificationReadResponseSchema,
 } from '$lib/schemas/notifications-types.js';
+import {
+    SeriesPreferenceSchema,
+    SeriesPreferenceListSchema,
+    type SeriesPreference,
+    type SeriesPreferenceList,
+} from '$lib/schemas/api-for-you-responses.js';
 import { z } from 'zod';
 
 // =========================================================================
@@ -163,6 +169,33 @@ export function followSeries(seriesId: string) {
 
 export function unfollowSeries(seriesId: string) {
     return apiDelete(`/api/me/series-follows/${encodeURIComponent(seriesId)}`, z.null());
+}
+
+export type SeriesChoice = SeriesPreference['choice'];
+export type { SeriesPreference, SeriesPreferenceList };
+
+/** GET /api/me/series-preferences/{id}: the caller's own choice for one series. */
+export function getSeriesPreference(seriesId: string) {
+    return apiGet(
+        `/api/me/series-preferences/${encodeURIComponent(seriesId)}`,
+        SeriesPreferenceSchema,
+    );
+}
+
+/** PUT /api/me/series-preferences/{id}: store a choice; `none` clears Following and Not interested. */
+export function setSeriesPreference(seriesId: string, choice: SeriesChoice) {
+    return apiPut(
+        `/api/me/series-preferences/${encodeURIComponent(seriesId)}`,
+        SeriesPreferenceSchema,
+        { choice },
+    );
+}
+
+/** GET /api/me/series-preferences: series with one explicit choice, newest first. */
+export function listSeriesPreferences(choice: 'muted' | 'following', cursor?: string, limit = 50) {
+    const params: Record<string, string | number> = { choice, limit };
+    if (cursor) params.cursor = cursor;
+    return apiGet('/api/me/series-preferences', SeriesPreferenceListSchema, { params });
 }
 
 /**

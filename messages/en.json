@@ -2445,14 +2445,14 @@
     "upcoming_watch": "Watch",
     "upcoming_refresh": "Refresh",
     "upcoming_settings": "Settings",
-    "upcoming_exclude_series": "Exclude series",
-    "upcoming_exclude_movie": "Exclude movie",
-    "upcoming_exclude_series_title": "Exclude \"{seriesName}\" from this list?",
-    "upcoming_exclude_movie_title": "Exclude \"{movieName}\" from this list?",
-    "upcoming_exclude_series_confirm": "Exclude",
+    "upcoming_exclude_series": "Not interested",
+    "upcoming_exclude_movie": "Not interested",
+    "upcoming_exclude_series_title": "Not interested in \"{seriesName}\"?",
+    "upcoming_exclude_movie_title": "Not interested in \"{movieName}\"?",
+    "upcoming_exclude_series_confirm": "Not interested",
     "upcoming_exclude_series_cancel": "Cancel",
-    "upcoming_series_excluded": "Series excluded",
-    "upcoming_movie_excluded": "Movie excluded",
+    "upcoming_series_excluded": "You won't hear about this series again",
+    "upcoming_movie_excluded": "You won't see this movie here again",
     "upcoming_excluded_series": "Excluded series",
     "upcoming_excluded_items": "Excluded items",
     "upcoming_no_excluded_series": "No items excluded",
@@ -7322,6 +7322,39 @@
     "series_notifications_followed": "You'll be notified when new episodes of {title} are available.",
     "series_notifications_follow_failed": "Couldn't enable episode notifications.",
     "series_notifications_unfollow": "Stop episode notifications for {title}",
+    "series_follow_follow": "Follow new episodes",
+    "series_follow_following": "Following",
+    "series_follow_not_interested": "Not interested",
+    "series_follow_clear": "Clear",
+    "series_follow_reason_watched": [
+        {
+            "declarations": ["input count", "local countPlural = count: plural"],
+            "selectors": ["countPlural"],
+            "match": {
+                "countPlural=one": "Following · you've watched {count} episode",
+                "countPlural=other": "Following · you've watched {count} episodes"
+            }
+        }
+    ],
+    "series_follow_reason_watchlist": "Following · on your watchlist",
+    "series_follow_muted_toast": "You won't hear about {title} again",
+    "series_follow_still_auto": [
+        {
+            "declarations": ["input count", "local countPlural = count: plural"],
+            "selectors": ["countPlural"],
+            "match": {
+                "countPlural=one": "Still following because you've watched {count} episode",
+                "countPlural=other": "Still following because you've watched {count} episodes"
+            }
+        }
+    ],
+    "series_follow_undo": "Undo",
+    "series_follow_unavailable": "Unavailable series",
+    "series_follow_options": "{state}, options",
+    "notification_stop_series": "Stop for this series",
+    "new_episodes_not_interested": "Not interested in this series",
+    "new_episodes_hide_for_now": "Hide for now",
+    "series_notifications_not_interested_title": "Not interested",
     "settings_reco_tuning": "Recommendation tuning",
     "settings_dampers_title": "Showing less of",
     "settings_dampers_hint": "Titles you asked to see less like. These fade on their own after a week.",

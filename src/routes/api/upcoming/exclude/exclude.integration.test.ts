@@ -133,6 +133,45 @@ describe('/api/upcoming/exclude', () => {
         expect(await flags(user.id)).toEqual([{ target_type: 'series', target_id: seriesId }]);
     });
 
+    async function followFlags(userId: string): Promise<string[]> {
+        const rows = await sql<{ target_id: string }[]>`
+            SELECT target_id FROM user_media_flags
+            WHERE user_id = ${userId}::uuid AND flag_type = 'series_episode_notifications'
+        `;
+        return rows.map((r) => r.target_id);
+    }
+
+    it('exclude on a followed series leaves only the mute', async () => {
+        const user = await insertUser();
+        const seriesId = await insertItem(`${PREFIX} Followed Ward`, 'tv');
+        await sql`INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type)
+            VALUES (${user.id}::uuid, ${seriesId}, 'series', 'series_episode_notifications')`;
+
+        const res = await call('POST', user, { seriesName: 'Followed Ward', mediaId: seriesId });
+
+        expect(res.status).toBe(200);
+        expect(typeof ((await res.json()) as { id: string }).id).toBe('string');
+        expect(await flags(user.id)).toEqual([{ target_type: 'series', target_id: seriesId }]);
+        expect(await followFlags(user.id)).toEqual([]);
+    });
+
+    it('unmuting a series row removes the mute and leaves an explicit follow alone', async () => {
+        const user = await insertUser();
+        const seriesId = await insertItem(`${PREFIX} Legacy Both`, 'tv');
+        // Legacy data: both flags at once.
+        await sql`INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type)
+            VALUES (${user.id}::uuid, ${seriesId}, 'series', 'series_episode_notifications'),
+                   (${user.id}::uuid, ${seriesId}, 'series', 'series_excluded')`;
+        const [{ id }] = await sql<{ id: string }[]>`
+            SELECT id::text FROM user_media_flags
+            WHERE user_id = ${user.id}::uuid AND flag_type = 'series_excluded'`;
+
+        expect((await call('DELETE', user, { id })).status).toBe(200);
+
+        expect(await flags(user.id)).toEqual([]);
+        expect(await followFlags(user.id)).toEqual([seriesId]);
+    });
+
     it('answers a denied item like a missing one and writes nothing', async () => {
         const user = await insertUser(12);
         const adultId = await insertItem(`${PREFIX} Night Ledger`, 'tv', 18);

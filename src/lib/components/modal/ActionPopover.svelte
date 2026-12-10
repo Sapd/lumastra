@@ -60,6 +60,10 @@
         panelClass?: string;
         /** role applied to the floating panel. */
         panelRole?: 'menu' | 'dialog' | 'group';
+        /** Value of the trigger's aria-haspopup ('true' is equivalent to 'menu'). */
+        haspopup?: 'true' | 'menu' | 'dialog';
+        /** Disables the trigger (e.g. while an action started from the panel is in flight). */
+        disabled?: boolean;
         trigger: Snippet;
         content: Snippet<[{ close: () => void }]>;
     }
@@ -71,6 +75,8 @@
         triggerClass = '',
         panelClass = '',
         panelRole = 'menu',
+        haspopup = 'true',
+        disabled = false,
         trigger,
         content,
     }: Props = $props();
@@ -206,8 +212,9 @@
     class={triggerClass}
     aria-label={ariaLabel}
     title={title ?? ariaLabel}
-    aria-haspopup="true"
+    aria-haspopup={haspopup}
     aria-expanded={open}
+    {disabled}
     onclick={toggle}>
     {@render trigger()}
 </button>

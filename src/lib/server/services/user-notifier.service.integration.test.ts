@@ -26,6 +26,7 @@ import { toUserId } from '$lib/shared/user-id.js';
 import { upsertWatchlistItem } from '../database/queries/watchlist.queries.js';
 import { getWatchlistPlaylistId } from '../database/queries/watchlist-playlist.queries.js';
 import { createAccessGroup, addMember } from './access-control.service.js';
+import { getNewReleaseGroupsForUser } from './new-episodes.service.js';
 import {
     createAndInsertTestSeries,
     generateTestUserId,
@@ -956,6 +957,30 @@ describe('user-notifier.service (integration)', () => {
         expect(rows).toHaveLength(1);
         // A deliberate opt-in must never be reported as passive watch history.
         expect(rows[0].payload.reason).toBe('following');
+    });
+
+    it('explicit follower who also muted is notified AND the For You row shows the series', async () => {
+        await settledInstall();
+        const series = await makeSeries();
+        const userId = await makeUser();
+        await sql`
+            INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type)
+            VALUES (${userId}::uuid, ${series.seriesId}, 'series', 'series_episode_notifications'),
+                   (${userId}::uuid, ${series.seriesId}, 'series', 'series_excluded')
+        `;
+
+        await dropSeason(series, 2);
+
+        const rows = await notificationsFor(userId);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].kind).toBe('library.new_episode');
+        expect(rows[0].payload.reason).toBe('following');
+        // The row lists episodes with a file; the notifier judges the one that just
+        // became playable.
+        const episodeIds = await episodeMediaIds(series, 2);
+        await sql`UPDATE media_items SET has_files = true WHERE id = ANY(${episodeIds}::uuid[])`;
+        const groups = await getNewReleaseGroupsForUser(sql, toUserId(userId));
+        expect(groups.map((g) => g.series.seriesId)).toEqual([series.seriesId]);
     });
 
     it('ignores a user with no expressed interest at all', async () => {

@@ -52,6 +52,9 @@ vi.mock('$lib/components/ui', async () => ({
     // Pass-through: the audiobook sharing toggle is wrapped in a Tooltip.
     Tooltip: (await import('./__fixtures__/TooltipPassthrough.svelte')).default,
 }));
+vi.mock('$lib/components/series/SeriesFollowButton.svelte', async () => ({
+    default: (await import('./__fixtures__/SeriesFollowStub.svelte')).default,
+}));
 vi.mock('$lib/components/playlist', () => ({ PlaylistButton: vi.fn() }));
 vi.mock('$lib/components/AIRatingButton.svelte', () => ({ default: vi.fn() }));
 vi.mock('$lib/components/SeasonSelectorModal.svelte', () => ({ default: vi.fn() }));
@@ -315,6 +318,28 @@ describe('ModalActions play/request branch chain (H23) — exactly one branch re
         expect(link).toBeTruthy();
         expect(screen.queryByText(/not available yet/i)).toBeNull();
         expect(screen.queryByText('Request')).toBeNull();
+    });
+
+    test('series modal renders the Follow button with the series UUID; movies do not', () => {
+        render(ModalActions, {
+            mediaType: 'tv',
+            isAvailable: true,
+            isSeries: true,
+            externalIds: withJellyfin,
+            title: 'A Series',
+        });
+        expect(screen.getByTestId('series-follow-button').getAttribute('data-series-id')).toBe(
+            withJellyfin.internal,
+        );
+        cleanup();
+        render(ModalActions, {
+            mediaType: 'movie',
+            isAvailable: true,
+            isSeries: false,
+            externalIds: withJellyfin,
+            title: 'A Movie',
+        });
+        expect(screen.queryByTestId('series-follow-button')).toBeNull();
     });
 
     test('sonarrHasFile branch: "file not available" text renders, no Watch/Request', () => {

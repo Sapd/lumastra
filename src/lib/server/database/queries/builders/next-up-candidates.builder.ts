@@ -30,6 +30,7 @@ import type postgres from 'postgres';
 import type { UserId } from '$lib/shared/user-id';
 import { EPISODE_ORDER_MULTIPLIER } from '$lib/server/utils/jellyfin-units.js';
 import { buildAutoEpisodeOrderingJoinFragment } from '../episode-search.queries.js';
+import { buildSeriesMutedSinceFilter } from './series-muted-since.builder.js';
 
 /**
  * When a completion became known, falling back to the historical watch date
@@ -281,6 +282,10 @@ export function buildNextUpCandidateCtes(
                     AND f.flag_type = 'dismissed_cw'
                     AND f.target_id::uuid = season.parent_id
               )
+              -- Series marked "Not interested" stay hidden until the user plays
+              -- something strictly after the mute. Series mutes only: a calendar movie
+              -- mute never matches. target_id is TEXT, so compare as text.
+              AND NOT ${buildSeriesMutedSinceFilter(sql, userId, sql`season.parent_id`, sql`wps.last_watched_at`)}
             ORDER BY season.parent_id, COALESCE(eo.order_season_number, mi.season_number), COALESCE(eo.order_episode_number, mi.sort_order, mi.episode_number)
         )
     `;

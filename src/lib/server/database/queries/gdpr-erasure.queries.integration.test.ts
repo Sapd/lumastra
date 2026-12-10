@@ -25,6 +25,7 @@ import {
     insertTestRating,
     createTestRating,
     createAndInsertTestMovie,
+    createAndInsertTestTvShow,
     derivedUsername,
 } from '../../../../../tests/integration/fixtures/index.js';
 import {
@@ -610,6 +611,64 @@ describe('GDPR Erasure Queries', () => {
             SELECT id FROM jellyfin_display_preferences WHERE user_id = ${userId}::uuid
         `;
         expect(rows.length).toBe(0);
+    });
+
+    // -------------------------------------------------------------------------
+    // user_media_flags holds every per-user flag type (dismissals, mutes and
+    // explicit series follows). Erasure must leave the subject with zero rows,
+    // whatever the flag type, and must not touch another user's rows.
+    // -------------------------------------------------------------------------
+    it('erasure removes every user_media_flags row of the subject, whatever the flag type', async () => {
+        const userId = generateTestUserId();
+        await ensureTestUser(sql, userId);
+        const username = derivedUsername(userId);
+
+        const otherId = generateTestUserId();
+        await ensureTestUser(sql, otherId);
+
+        const { id: seriesId } = await createAndInsertTestTvShow(sql, {
+            title: 'Erasure Flag Show',
+        });
+
+        const subjectFlags: Array<{ targetId: string; targetType: string; flagType: string }> = [
+            { targetId: 'dismissed-cw-1', targetType: 'media', flagType: 'dismissed_cw' },
+            { targetId: 'featured-1', targetType: 'media', flagType: 'featured_pick_shown' },
+            { targetId: 'request-1', targetType: 'request', flagType: 'request_dismissed' },
+            { targetId: 'alert-1', targetType: 'media', flagType: 'new_episode_alert_dismissed' },
+            { targetId: seriesId, targetType: 'series', flagType: 'series_excluded' },
+            {
+                targetId: seriesId,
+                targetType: 'series',
+                flagType: 'series_episode_notifications',
+            },
+        ];
+        for (const flag of subjectFlags) {
+            await sql`
+                INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type)
+                VALUES (${userId}::uuid, ${flag.targetId}, ${flag.targetType}, ${flag.flagType})
+            `;
+        }
+
+        // Another user's follow of the same series must survive.
+        await sql`
+            INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type)
+            VALUES (${otherId}::uuid, ${seriesId}, 'series', 'series_episode_notifications')
+        `;
+
+        const result = await eraseUserData(sql, userId, username);
+        expect(result).not.toBeNull();
+        if (!result) throw new Error('null result');
+        expect(result.userDeleted).toBe(true);
+
+        const subjectLeft = await sql<{ n: number }[]>`
+            SELECT COUNT(*)::int AS n FROM user_media_flags WHERE user_id = ${userId}::uuid
+        `;
+        expect(subjectLeft[0]?.n).toBe(0);
+
+        const otherLeft = await sql<{ n: number }[]>`
+            SELECT COUNT(*)::int AS n FROM user_media_flags WHERE user_id = ${otherId}::uuid
+        `;
+        expect(otherLeft[0]?.n).toBe(1);
     });
 
     // -------------------------------------------------------------------------

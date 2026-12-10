@@ -545,6 +545,19 @@ async function moveReferencesForType(
         `,
     );
 
+    // A survivor must not end up with both a follow and a "Not interested" mute
+    // of the same series (one per id before the move): the follow wins.
+    await tx`
+        DELETE FROM user_media_flags m
+        WHERE m.flag_type = 'series_excluded' AND m.target_type = 'series'
+          AND ${targetKey('m')} = replace(${t}::text, '-', '')
+          AND EXISTS (
+              SELECT 1 FROM user_media_flags f
+              WHERE f.user_id = m.user_id AND f.flag_type = 'series_episode_notifications'
+                AND ${targetKey('f')} = replace(${t}::text, '-', '')
+          )
+    `;
+
     // Inbound aliases follow the duplicate to the survivor; the survivor never
     // aliases itself.
     result.moved += (

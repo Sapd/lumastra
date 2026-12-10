@@ -987,3 +987,69 @@ export const LessLikeThisRequestSchema = z
     .meta({ id: 'LessLikeThisRequest', description: 'Record a show-less-like-this damper' });
 
 export type LessLikeThisRequest = z.infer<typeof LessLikeThisRequestSchema>;
+
+/**
+ * A user's own choice for one series: Following, Not interested (muted) or none,
+ * and what that means for them right now. Enums are never null (Swift client).
+ */
+export const SeriesPreferenceSchema = z
+    .object({
+        choice: z
+            .enum(['following', 'muted', 'none'])
+            .describe('The stored choice: explicit follow, "Not interested" (muted) or none'),
+        effective: z
+            .enum(['following', 'auto_following', 'muted', 'neutral'])
+            .describe(
+                'What the user effectively gets: following (explicit), auto_following (watched or on the watchlist), muted or neutral',
+            ),
+        reason: z
+            .enum(['explicit', 'watched', 'watchlist', 'none'])
+            .describe('Why the series is followed; none when it is not'),
+        watchedEpisodeCount: z
+            .number()
+            .int()
+            .describe('Distinct episodes of this series the user has watched'),
+    })
+    .meta({ id: 'SeriesPreference', description: "A user's choice for one series" });
+
+export type SeriesPreference = z.infer<typeof SeriesPreferenceSchema>;
+
+/** Body of PUT /api/v1/me/series-preferences/{seriesId}. Unknown fields are rejected. */
+export const SeriesPreferencePutBodySchema = z
+    .object({
+        choice: z
+            .enum(['following', 'muted', 'none'])
+            .describe('The choice to store; none clears both Following and Not interested'),
+    })
+    .strict()
+    .meta({ id: 'SeriesPreferencePutBody', description: 'Set the choice for one series' });
+
+export type SeriesPreferencePutBody = z.infer<typeof SeriesPreferencePutBodySchema>;
+
+/** One series in a choice list (GET /api/v1/me/series-preferences). */
+export const SeriesPreferenceListItemSchema = z
+    .object({
+        seriesId: z.string().uuid().describe('Series id'),
+        title: z.string().describe('Series title; empty when the series no longer exists'),
+        available: z
+            .boolean()
+            .describe('False when the series was deleted or is no longer available to browse'),
+    })
+    .meta({ id: 'SeriesPreferenceListItem', description: 'A series the user has a choice for' });
+
+export const SeriesPreferenceListSchema = z
+    .object({
+        items: z.array(SeriesPreferenceListItemSchema).describe('Series, newest choice first'),
+        page: z
+            .object({
+                limit: z.number().int().describe('Page size used'),
+                nextCursor: z
+                    .string()
+                    .nullable()
+                    .describe('Pass as cursor for the next page; null on the last page'),
+            })
+            .describe('Cursor paging block'),
+    })
+    .meta({ id: 'SeriesPreferenceList', description: 'A page of series with one choice' });
+
+export type SeriesPreferenceList = z.infer<typeof SeriesPreferenceListSchema>;

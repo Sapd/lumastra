@@ -49,7 +49,7 @@ import {
 } from './series-interest.service.js';
 import {
     DEFAULT_NEW_RELEASE_CONFIG,
-    followReasonFor,
+    effectiveFollow,
     releaseDateOf,
     selectNewReleases,
     type EpisodeCandidate,
@@ -143,8 +143,11 @@ export async function getNewReleaseGroupsForUser(
             inWatchlist: r.in_watchlist,
             airing: isAiringStatus(r.series_status),
         }))
-        .filter((s) => followReasonFor(s, config) !== null)
-        .filter((s) => !isSeriesExcludedFor(exclusions, s.seriesId))
+        .filter((s) => {
+            const muted = isSeriesExcludedFor(exclusions, s.seriesId);
+            const { effective } = effectiveFollow(s, muted, config);
+            return effective === 'following' || effective === 'auto_following';
+        })
         .filter((s) => !dismissed.has(s.seriesId));
 
     if (options.access && series.length > 0) {
