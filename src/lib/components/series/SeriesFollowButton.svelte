@@ -149,72 +149,70 @@
 </script>
 
 {#if pref}
-    <div class="flex flex-col items-start gap-1">
-        <ActionPopover
-            ariaLabel={m.series_follow_options({ state: label })}
-            haspopup="menu"
-            disabled={busy}
-            triggerClass="btn variant-ghost-surface flex items-center gap-2"
-            panelClass="min-w-48 bg-surface-800 border border-surface-600 rounded-lg shadow-xl py-1">
-            {#snippet trigger()}
-                <Icon
-                    src={look === 'muted' ? BellSlash : Bell}
-                    solid={look === 'following'}
-                    class="w-5 h-5"
-                    aria-hidden="true" />
-                <span class="hidden sm:inline">{label}</span>
-            {/snippet}
-            {#snippet content({ close })}
-                {#if pref && pref.effective !== 'following' && pref.effective !== 'auto_following'}
-                    <button
-                        type="button"
-                        role="menuitem"
-                        class={itemClass}
-                        onclick={() => {
-                            close();
-                            void choose('following');
-                        }}>
-                        <Icon src={Bell} class="w-4 h-4 shrink-0" aria-hidden="true" />
-                        <span>{m.series_follow_follow()}</span>
-                    </button>
-                {/if}
-                {#if pref && pref.effective !== 'muted'}
-                    <button
-                        type="button"
-                        role="menuitem"
-                        class={itemClass}
-                        onclick={() => {
-                            close();
-                            void choose('muted');
-                        }}>
-                        <Icon src={BellSlash} class="w-4 h-4 shrink-0" aria-hidden="true" />
-                        <span>{m.series_follow_not_interested()}</span>
-                    </button>
-                {/if}
-                {#if pref && pref.choice !== 'none'}
-                    <button
-                        type="button"
-                        role="menuitem"
-                        class={itemClass}
-                        onclick={() => {
-                            close();
-                            void choose('none');
-                        }}>
-                        <span class="w-4 shrink-0"></span>
-                        <span>{m.series_follow_clear()}</span>
-                    </button>
-                {/if}
-            {/snippet}
-        </ActionPopover>
-        {#if reasonLine}
-            <!-- Phones: the trigger is icon-only, so the line would overflow the narrow action bar.
-                 Its aria-label already carries the state; the reason shows from sm up. -->
-            <p
-                class="hidden sm:block text-xs text-surface-400"
-                data-testid="series-follow-reason"
-                title={reasonLine}>
-                {reasonLine}
-            </p>
-        {/if}
-    </div>
+    <!-- The reason line ("you've watched 4 episodes") lives inside the menu, not under the
+         button: under it, it made the button taller than its neighbours in the action bar. -->
+    <ActionPopover
+        ariaLabel={m.series_follow_options({ state: label })}
+        haspopup="menu"
+        disabled={busy}
+        triggerClass="btn variant-ghost-surface flex items-center gap-2"
+        panelClass="min-w-48 bg-surface-800 border border-surface-600 rounded-lg shadow-xl py-1">
+        {#snippet trigger()}
+            <Icon
+                src={look === 'muted' ? BellSlash : Bell}
+                solid={look === 'following'}
+                class="w-5 h-5"
+                aria-hidden="true" />
+            <span class="hidden sm:inline">{label}</span>
+        {/snippet}
+        {#snippet content({ close })}
+            {#if reasonLine}
+                <p
+                    role="none"
+                    class="px-3 pt-2 pb-1 text-xs text-surface-400"
+                    data-testid="series-follow-reason">
+                    {reasonLine}
+                </p>
+            {/if}
+            {#if pref && pref.effective !== 'following' && pref.effective !== 'auto_following'}
+                <button
+                    type="button"
+                    role="menuitem"
+                    class={itemClass}
+                    onclick={() => {
+                        close();
+                        void choose('following');
+                    }}>
+                    <Icon src={Bell} class="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{m.series_follow_follow()}</span>
+                </button>
+            {/if}
+            {#if pref && pref.effective !== 'muted'}
+                <button
+                    type="button"
+                    role="menuitem"
+                    class={itemClass}
+                    onclick={() => {
+                        close();
+                        void choose('muted');
+                    }}>
+                    <Icon src={BellSlash} class="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{m.series_follow_not_interested()}</span>
+                </button>
+            {/if}
+            {#if pref && pref.choice !== 'none'}
+                <button
+                    type="button"
+                    role="menuitem"
+                    class={itemClass}
+                    onclick={() => {
+                        close();
+                        void choose('none');
+                    }}>
+                    <span class="w-4 shrink-0"></span>
+                    <span>{m.series_follow_clear()}</span>
+                </button>
+            {/if}
+        {/snippet}
+    </ActionPopover>
 {/if}

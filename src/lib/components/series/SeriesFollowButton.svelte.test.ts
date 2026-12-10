@@ -81,6 +81,8 @@ describe('SeriesFollowButton', () => {
             pref({ effective: 'auto_following', reason: 'watched', watchedEpisodeCount: 5 }),
         );
         render(SeriesFollowButton, { seriesId: ID, title: 'Show' });
+        // The reason sits in the menu, so the button keeps the action bar's height.
+        await openMenu(/Following, options/);
         expect(await screen.findByText("Following · you've watched 5 episodes")).toBeTruthy();
     });
 
@@ -89,6 +91,7 @@ describe('SeriesFollowButton', () => {
             pref({ effective: 'auto_following', reason: 'watchlist' }),
         );
         render(SeriesFollowButton, { seriesId: ID, title: 'Show' });
+        await openMenu(/Following, options/);
         expect(await screen.findByText('Following · on your watchlist')).toBeTruthy();
     });
 

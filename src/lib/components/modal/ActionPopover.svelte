@@ -128,7 +128,11 @@
             // Clip against the viewport only. The default clippingAncestors would include the
             // modal action bar (overflow-x: auto makes it a ~60 px clipping box on phones), where
             // neither side of the trigger "fits" and flip/shift leave the panel off screen.
-            const bounds = { boundary: [], rootBoundary: 'viewport', padding: 8 } as const;
+            const bounds: { boundary: Element[]; rootBoundary: 'viewport'; padding: number } = {
+                boundary: [],
+                rootBoundary: 'viewport',
+                padding: 8,
+            };
             void computePosition(triggerEl, panelEl, {
                 placement,
                 strategy: 'fixed',
