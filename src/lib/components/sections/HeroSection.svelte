@@ -1354,10 +1354,13 @@
                                         fetchpriority={index === 0 ? 'high' : undefined}
                                         onerror={() => handleLogoError(index)} />
                                 {:else}
-                                    <h1
+                                    <!-- One page heading: only the shown slide is an h1;
+                                         the hidden, inert slides keep the same look. -->
+                                    <svelte:element
+                                        this={index === currentIndex ? 'h1' : 'p'}
                                         class="h1 text-2xl font-bold leading-[1.1] tracking-tight line-clamp-2 md:text-6xl md:leading-[1.05] lg:text-6xl">
                                         {getDisplayTitle(item)}
-                                    </h1>
+                                    </svelte:element>
                                 {/if}
                             </div>
 
@@ -1720,6 +1723,21 @@
         position: relative;
         /* Let vertical scroll/zoom pass through; horizontal is a swipe */
         touch-action: pan-y pinch-zoom;
+    }
+
+    /* Phones: no fixed minimum height. The copy is short there, and the 500px
+       floor left a big hole between the overview and Play. Slides still stretch
+       to the tallest one (grid stack), so Play does not jump when swiping. */
+    @media (max-width: 639px) {
+        .hero-carousel,
+        .hero-carousel .hero-slide {
+            min-height: 0;
+        }
+
+        .hero-carousel .hero-playback {
+            min-height: 0;
+            margin-top: 16px;
+        }
     }
 
     /* Grid-stacked slides crossfade via opacity without leaving document flow. */

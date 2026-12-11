@@ -211,6 +211,9 @@
     // Viewport-driven, set on mount and on resize (see the resize handler below).
     // Declared here because `labelsShown` reads it.
     let isMobile = $state(false);
+    // Phones: the floating menu trigger hides while the page scrolls down, so it
+    // never sits over a row header's own buttons, and comes back on scroll up.
+    let triggerScrollHidden = $state(false);
 
     /**
      * Does the rail show item names?
@@ -942,6 +945,28 @@
             // the correct viewport.
             window.addEventListener('resize', debouncedCheckMobile);
 
+            // Page scroll on phones is the document; on wider layouts it is
+            // main.main-content. Capture catches both; other scrollers (rows,
+            // lists inside panels) are ignored.
+            let lastPageScrollTop = 0;
+            const onPageScroll = (event: Event) => {
+                const target = event.target;
+                let top: number;
+                if (target === document || target === document.documentElement) {
+                    top = window.scrollY;
+                } else if (target instanceof HTMLElement && target.matches('main.main-content')) {
+                    top = target.scrollTop;
+                } else {
+                    return;
+                }
+                const delta = top - lastPageScrollTop;
+                lastPageScrollTop = top;
+                if (top < 80) triggerScrollHidden = false;
+                else if (delta > 4) triggerScrollHidden = true;
+                else if (delta < -4) triggerScrollHidden = false;
+            };
+            document.addEventListener('scroll', onPageScroll, { capture: true, passive: true });
+
             // Track navbar scroll state for dock positioning
             const updateNavbarState = () => {
                 const navbar = document.getElementById('main-navbar');
@@ -967,6 +992,7 @@
 
             return () => {
                 window.removeEventListener('resize', debouncedCheckMobile);
+                document.removeEventListener('scroll', onPageScroll, { capture: true });
                 if (observer) observer.disconnect();
             };
         }
@@ -1455,6 +1481,7 @@
     <button
         class="mobile-toggle"
         class:dragging={isDraggingTrigger}
+        class:scroll-hidden={triggerScrollHidden && !isOpen && !isDraggingTrigger}
         style={isDraggingTrigger ? liveDragStyle : triggerStyle}
         onpointerdown={onTriggerPointerDown}
         onpointermove={onTriggerPointerMove}
@@ -2732,6 +2759,19 @@
             line-height: 16px;
             text-align: center;
             font-weight: 600;
+        }
+
+        .mobile-toggle.scroll-hidden {
+            opacity: 0 !important;
+            transform: scale(0.6) !important;
+            pointer-events: none !important;
+        }
+
+        /* Keyboard users must still see the trigger they tabbed to. */
+        .mobile-toggle.scroll-hidden:focus-visible {
+            opacity: 1 !important;
+            transform: none !important;
+            pointer-events: auto !important;
         }
 
         .mobile-toggle:hover {
