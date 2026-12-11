@@ -21,7 +21,6 @@ export type PlayerAction =
     | 'volume_down'
     | 'toggle_subtitles'
     | 'exit_fullscreen'
-    | 'back'
     | 'seek_to_percent'
     | 'speed_up'
     | 'speed_down'
@@ -122,11 +121,13 @@ export function mapKeyboardAction(
         case 'Enter':
             return { action: 'skip_or_next', preventDefault: true };
 
+        // Escape never leaves the player. It used to mean "back" outside
+        // fullscreen, so an Escape pressed while the video was paused to buffer
+        // (or to get out of browser F11 fullscreen, which is not DOM fullscreen)
+        // dropped the viewer on the home page (prod 2026-12-10, Firefox).
+        // Leaving takes the Back button or the browser's own back.
         case 'Escape':
-            if (isFullscreen) {
-                return { action: 'exit_fullscreen', preventDefault: true };
-            }
-            return { action: 'back', preventDefault: false };
+            return { action: 'exit_fullscreen', preventDefault: isFullscreen };
 
         case '0':
         case '1':

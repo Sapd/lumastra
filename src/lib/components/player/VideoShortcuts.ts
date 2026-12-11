@@ -32,7 +32,6 @@ export interface KeyboardCallbacks {
     // Fullscreen & UI
     onToggleFullscreen: () => void;
     onCloseAllOverlays: () => boolean; // Returns true if closed something
-    onBack: () => void;
 
     // Speed control
     onAdjustSpeed: (delta: number) => void;
@@ -47,9 +46,6 @@ export interface KeyboardCallbacks {
     // OSD indicators
     onShowSeekPercentIndicator: (percent: number) => void;
 
-    // Watch party
-    onShowWatchPartyBackConfirm: () => void;
-
     // Auto-skip cancel
     onCancelAutoSkip: () => void;
 }
@@ -62,7 +58,6 @@ export interface KeyboardState {
     isFullscreen: boolean;
     isWatchPartyGuest: boolean;
     overlayHasActiveAutoSkip: boolean;
-    isActiveWatchPartyHost: boolean;
     activeSegment: {
         type: 'intro' | 'outro' | 'recap' | 'preview' | 'commercial';
         endMs: number;
@@ -143,27 +138,14 @@ export class VideoShortcuts {
                 break;
 
             case 'exit_fullscreen':
-                // Priority: 1) Cancel auto-skip, 2) Close overlays/menus, 3) Exit fullscreen
+                // Escape. Priority: 1) Cancel auto-skip, 2) Close overlays/menus,
+                // 3) Exit fullscreen. Otherwise nothing: it never leaves the player.
                 if (state.overlayHasActiveAutoSkip) {
                     this.callbacks.onCancelAutoSkip();
                 } else if (this.callbacks.onCloseAllOverlays()) {
                     // Closed a sidebar or menu, don't exit fullscreen
-                } else {
+                } else if (state.isFullscreen) {
                     this.callbacks.onToggleFullscreen();
-                }
-                break;
-
-            case 'back':
-                // Priority: 1) Cancel auto-skip, 2) Close overlays/menus, 3) Go back
-                if (state.overlayHasActiveAutoSkip) {
-                    this.callbacks.onCancelAutoSkip();
-                } else if (this.callbacks.onCloseAllOverlays()) {
-                    // Closed a sidebar or menu, don't go back
-                } else if (state.isActiveWatchPartyHost) {
-                    // Watch party host: show options instead of leaving directly
-                    this.callbacks.onShowWatchPartyBackConfirm();
-                } else {
-                    this.callbacks.onBack();
                 }
                 break;
 

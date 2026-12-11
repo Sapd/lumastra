@@ -17,13 +17,11 @@ function callbacks(): KeyboardCallbacks {
         onToggleSubtitles: vi.fn(),
         onToggleFullscreen: vi.fn(),
         onCloseAllOverlays: vi.fn(() => false),
-        onBack: vi.fn(),
         onAdjustSpeed: vi.fn(),
         onStepFrame: vi.fn(),
         onSkipSegment: vi.fn(),
         onGoToNextItem: vi.fn(),
         onShowSeekPercentIndicator: vi.fn(),
-        onShowWatchPartyBackConfirm: vi.fn(),
         onCancelAutoSkip: vi.fn(),
     };
 }
@@ -32,7 +30,6 @@ const guestWithIntro: KeyboardState = {
     isFullscreen: false,
     isWatchPartyGuest: true,
     overlayHasActiveAutoSkip: false,
-    isActiveWatchPartyHost: false,
     activeSegment: { type: 'intro', endMs: 90_000 },
     effectiveNextItem: null,
     showNextItemPrompt: false,
@@ -99,7 +96,7 @@ describe('VideoShortcuts respects focused controls', () => {
         Object.defineProperty(event, 'target', { value: document.createElement('button') });
         new VideoShortcuts(handlers).handleKeydown(event, state);
         expect(handlers.onCloseAllOverlays).toHaveBeenCalledOnce();
-        expect(handlers.onBack).not.toHaveBeenCalled();
+        expect(handlers.onToggleFullscreen).not.toHaveBeenCalled();
     });
 });
 
@@ -118,5 +115,30 @@ it('allows Escape to close menus while their search field is focused', () => {
     Object.defineProperty(event, 'target', { value: document.createElement('input') });
     new VideoShortcuts(handlers).handleKeydown(event, guestWithIntro);
     expect(handlers.onCloseAllOverlays).toHaveBeenCalledOnce();
-    expect(handlers.onBack).not.toHaveBeenCalled();
+    expect(handlers.onToggleFullscreen).not.toHaveBeenCalled();
+});
+
+describe('Escape never leaves the player', () => {
+    const solo: KeyboardState = {
+        ...guestWithIntro,
+        isWatchPartyGuest: false,
+        activeSegment: null,
+    };
+    const escape = () => new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+
+    it('does nothing outside fullscreen with no menu open', () => {
+        const handlers = callbacks();
+        const event = escape();
+        new VideoShortcuts(handlers).handleKeydown(event, solo);
+        expect(handlers.onCloseAllOverlays).toHaveBeenCalledOnce();
+        expect(handlers.onToggleFullscreen).not.toHaveBeenCalled();
+        expect(event.defaultPrevented).toBe(false);
+    });
+
+    it('exits fullscreen in fullscreen', () => {
+        const handlers = callbacks();
+        const event = escape();
+        new VideoShortcuts(handlers).handleKeydown(event, { ...solo, isFullscreen: true });
+        expect(handlers.onToggleFullscreen).toHaveBeenCalledOnce();
+    });
 });

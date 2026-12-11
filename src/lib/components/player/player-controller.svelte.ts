@@ -1214,16 +1214,12 @@ export class PlayerController {
             onToggleSubtitles: () => this.toggleSubtitles(),
             onToggleFullscreen: () => this.toggleFullscreen(),
             onCloseAllOverlays: () => this.closeAllOverlays(),
-            onBack: () => this.props.onback?.(),
             onAdjustSpeed: (delta) => this.adjustSpeed(delta),
             onStepFrame: (direction) => this.stepFrame(direction),
             onSkipSegment: () => this.skipSegment(),
             onGoToNextItem: (event) => this.goToNextItem(event),
             onShowSeekPercentIndicator: (percent) =>
                 this.osdIndicators.showSeekPercentIndicator(percent),
-            onShowWatchPartyBackConfirm: () => {
-                this.showWatchPartyBackConfirm = true;
-            },
             onCancelAutoSkip: () => {
                 this.cancelTrigger++;
             },
@@ -8249,7 +8245,6 @@ export class PlayerController {
             isFullscreen: playerStore.isFullscreen,
             isWatchPartyGuest: this.isWatchPartyGuest,
             overlayHasActiveAutoSkip: this.overlayHasActiveAutoSkip,
-            isActiveWatchPartyHost: this.isActiveWatchPartyHost,
             activeSegment: playerStore.activeSegment,
             effectiveNextItem: playerStore.effectiveNextItem,
             showNextItemPrompt: playerStore.showNextItemPrompt,

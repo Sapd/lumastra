@@ -2648,13 +2648,11 @@ it('the real caption shortcut restores a nonfirst edition and resolves saved pre
         onToggleSubtitles: () => target.toggleSubtitles(),
         onToggleFullscreen: noop,
         onCloseAllOverlays: () => false,
-        onBack: noop,
         onAdjustSpeed: noop,
         onStepFrame: noop,
         onSkipSegment: noop,
         onGoToNextItem: noop,
         onShowSeekPercentIndicator: noop,
-        onShowWatchPartyBackConfirm: noop,
         onCancelAutoSkip: noop,
     };
     const shortcuts = new VideoShortcuts(callbacks);
@@ -2663,7 +2661,6 @@ it('the real caption shortcut restores a nonfirst edition and resolves saved pre
             isFullscreen: false,
             isWatchPartyGuest: false,
             overlayHasActiveAutoSkip: false,
-            isActiveWatchPartyHost: false,
             activeSegment: null,
             effectiveNextItem: null,
             showNextItemPrompt: false,
