@@ -35,7 +35,12 @@ export function findPageScroller(doc: Document = document): HTMLElement {
     const main = doc.querySelector<HTMLElement>('main.main-content');
     if (main) {
         const overflowY = getComputedStyle(main).overflowY;
-        if (overflowY === 'auto' || overflowY === 'scroll') return main;
+        // `overflow-y: auto` alone is not enough: on phones <main> keeps it but
+        // grows with its content, so the WINDOW scrolls and setting
+        // main.scrollTop does nothing. It only scrolls when the viewport bounds it.
+        const viewportHeight = doc.defaultView?.innerHeight ?? Infinity;
+        const bounded = main.clientHeight <= viewportHeight + 1;
+        if ((overflowY === 'auto' || overflowY === 'scroll') && bounded) return main;
     }
     return (doc.scrollingElement as HTMLElement | null) ?? doc.documentElement;
 }
@@ -43,6 +48,36 @@ export function findPageScroller(doc: Document = document): HTMLElement {
 /** URL identity for a scroll position: path + query (the hash is in-page). */
 export function scrollKey(url: URL): string {
     return url.pathname + url.search;
+}
+
+/** Query params that only open a detail modal over the page (modal-url-sync). */
+const MODAL_PARAMS = [
+    'modal',
+    'actor',
+    'actorName',
+    'season',
+    'episode',
+    'slug',
+    'artist',
+    'album',
+];
+
+/** The same page without an open modal: the URL the page had before the modal. */
+export function pageKeyWithoutModal(url: URL): string {
+    const bare = new URL(url.href);
+    for (const p of MODAL_PARAMS) bare.searchParams.delete(p);
+    return scrollKey(bare);
+}
+
+let returnNavigationPending = false;
+
+/**
+ * Mark the next navigation as a return to an earlier page (the player's own
+ * Back button goes there with goto, not history.back). It then restores the
+ * remembered offset like browser Back does, instead of starting at the top.
+ */
+export function markReturnNavigation(): void {
+    returnNavigationPending = true;
 }
 
 export interface ScrollRestorer {
@@ -128,10 +163,17 @@ export function createScrollRestorer(
             // Cancel an older restore even when this navigation stays on the
             // same route or targets an anchor. Its timer must not keep scrolling.
             cancel();
+            const isReturn = returnNavigationPending;
+            returnNavigationPending = false;
             // Initial load, or a query-only change on the same page.
             if (!from || from.pathname === to.pathname) return;
             if (to.hash) return; // an anchor target wins
-            if (type === 'popstate') {
+            if (isReturn) {
+                // The player is left from a URL that may still carry the modal
+                // it was started from; the page was saved without it, because
+                // the modal closes before the player opens.
+                restore(offsets.get(scrollKey(to)) ?? offsets.get(pageKeyWithoutModal(to)) ?? 0);
+            } else if (type === 'popstate') {
                 restore(offsets.get(scrollKey(to)) ?? 0);
             } else {
                 cancel();

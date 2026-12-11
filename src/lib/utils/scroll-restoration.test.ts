@@ -4,7 +4,13 @@
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createScrollRestorer, RESTORE_TIMEOUT_MS, SETTLE_MS } from './scroll-restoration.js';
+import {
+    createScrollRestorer,
+    findPageScroller,
+    markReturnNavigation,
+    RESTORE_TIMEOUT_MS,
+    SETTLE_MS,
+} from './scroll-restoration.js';
 
 /** A scroller whose content height the test controls (happy-dom has no layout). */
 function fakeScroller(initialHeight: number) {
@@ -43,6 +49,38 @@ describe('createScrollRestorer', () => {
         r.save(u('/browse/filter?genre=Comedy'));
         r.afterNavigate(u('/browse/filter?genre=Comedy'), u('/browse'), 'popstate');
         expect(state.top).toBe(1500);
+    });
+
+    it("the player's Back (a marked goto) restores like browser Back", () => {
+        const { el, state } = fakeScroller(4000);
+        const r = createScrollRestorer(() => el);
+        state.top = 1100;
+        // Home saved without the modal (it closes before the player opens) ...
+        r.save(u('/'));
+        r.afterNavigate(u('/'), u('/watch/abc'), 'goto');
+        expect(state.top).toBe(0);
+
+        // ... and the player returns to the URL that still carries the modal.
+        r.save(u('/watch/abc'));
+        markReturnNavigation();
+        r.afterNavigate(u('/watch/abc'), u('/?modal=x&season=3&episode=9&slug=s'), 'goto');
+        expect(state.top).toBe(1100);
+    });
+
+    it('an unmarked goto still starts at the top, and the mark is used once', () => {
+        const { el, state } = fakeScroller(4000);
+        const r = createScrollRestorer(() => el);
+        state.top = 1100;
+        r.save(u('/'));
+        r.afterNavigate(u('/watch/abc'), u('/'), 'goto');
+        expect(state.top).toBe(0);
+
+        markReturnNavigation();
+        r.afterNavigate(u('/watch/abc'), u('/'), 'goto');
+        expect(state.top).toBe(1100);
+        r.afterNavigate(u('/'), u('/browse'), 'link');
+        r.afterNavigate(u('/browse'), u('/'), 'goto');
+        expect(state.top).toBe(0);
     });
 
     it('waits for client-loaded content to grow tall enough, then restores', () => {
@@ -149,5 +187,24 @@ describe('createScrollRestorer', () => {
         r.afterNavigate(null, u('/browse'), 'enter');
         r.afterNavigate(u('/a'), u('/docs#section'), 'link');
         expect(state.top).toBe(700);
+    });
+});
+
+describe('findPageScroller', () => {
+    function mountMain(clientHeight: number): HTMLElement {
+        document.body.innerHTML = '<main class="main-content" style="overflow-y: auto"></main>';
+        const main = document.querySelector<HTMLElement>('main')!;
+        Object.defineProperty(main, 'clientHeight', { value: clientHeight, configurable: true });
+        return main;
+    }
+
+    it('is <main> when the viewport bounds it (desktop app shell)', () => {
+        const main = mountMain(window.innerHeight);
+        expect(findPageScroller()).toBe(main);
+    });
+
+    it('is the document when <main> grows with its content (phones)', () => {
+        mountMain(window.innerHeight * 4);
+        expect(findPageScroller()).not.toBe(document.querySelector('main'));
     });
 });

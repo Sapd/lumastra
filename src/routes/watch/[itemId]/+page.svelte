@@ -22,6 +22,7 @@
         getReturnPath,
         clearReturnPath,
     } from '$lib/stores/playerNavigation';
+    import { markReturnNavigation } from '$lib/utils/scroll-restoration';
     import { deriveIsAdmin } from '$lib/utils/permissions';
     import { isEpisode, isMovie, isNonEntertainment } from '$lib/shared/media-types';
     import { getAvatarUrl } from '$lib/utils/image-utils';
@@ -815,6 +816,8 @@
 
     function handleBack() {
         if (!browser) return;
+        // Land where the viewer left the page, not at its top.
+        markReturnNavigation();
 
         // Playlist playback returns to the playlist page
         if (playlistContext) {
