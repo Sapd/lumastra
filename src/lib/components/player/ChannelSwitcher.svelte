@@ -277,7 +277,7 @@
             } else {
                 favoriteChannelIds.delete(channel.id);
             }
-            toasts.error(toggleError);
+            toasts.error(toggleError, { diagnosticKey: 'livetv_favorite_toggle_failed' });
         }
     }
 

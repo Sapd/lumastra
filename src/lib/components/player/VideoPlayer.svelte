@@ -85,7 +85,7 @@
         void panel.load().catch(() => {
             if (!panelOwnerActive) return;
             close();
-            toasts.error(m.error_default());
+            toasts.error(m.error_default(), { diagnosticKey: 'player_panel_load_failed' });
         });
     }
     $effect(() => {

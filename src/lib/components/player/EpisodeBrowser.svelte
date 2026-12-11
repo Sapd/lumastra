@@ -329,7 +329,9 @@
                       }
                     : ep,
             );
-            toasts.error(wasWatched ? 'Failed to mark as unwatched' : 'Failed to mark as watched');
+            toasts.error(wasWatched ? 'Failed to mark as unwatched' : 'Failed to mark as watched', {
+                diagnosticKey: 'player_episode_watched_toggle_failed',
+            });
         } finally {
             togglingEpisodeIds.delete(id);
         }

@@ -2690,7 +2690,9 @@ export class PlayerController {
         const audioOnly = selectAudioOnlyMethod(info, playerStore.getState().qualityMode);
         if (audioOnly !== 'not-applicable') {
             if (audioOnly === null) {
-                toasts.error(m.player_audio_only_unavailable());
+                toasts.error(m.player_audio_only_unavailable(), {
+                    diagnosticKey: 'player_audio_only_unavailable',
+                });
                 playerStore.setQualityProfile(playerStore.previousQualityProfile);
             }
             return audioOnly;
@@ -3166,7 +3168,7 @@ export class PlayerController {
         if (error) {
             console.error(`[Lumastra] playability probe failed: ${error}`);
             this.lastProbeRefusal = describeInfoRefusal(status, error);
-            toasts.error(this.lastProbeRefusal);
+            toasts.error(this.lastProbeRefusal, { diagnosticKey: 'player_probe_refused' });
             return null;
         }
         this.lastProbeRefusal = null;
@@ -3218,7 +3220,9 @@ export class PlayerController {
         try {
             const newInfo = await this.fetchPlaybackProbe(mediaDbId, fileId);
             if (!newInfo) {
-                toasts.error('Failed to load version info');
+                toasts.error('Failed to load version info', {
+                    diagnosticKey: 'player_version_info_failed',
+                });
                 this.lumastraFileId = previousFileId;
                 return;
             }
@@ -3839,6 +3843,7 @@ export class PlayerController {
                         isAdmin: false,
                         retryable: result.failure.retryable,
                     }).message,
+                    { diagnosticKey: `livetv_switch_${result.failure.code}` },
                 );
                 return;
             }
@@ -3860,7 +3865,9 @@ export class PlayerController {
             return;
         }
         if (preserveCurrentPlayback) {
-            toasts.error(m.livetv_quality_unavailable());
+            toasts.error(m.livetv_quality_unavailable(), {
+                diagnosticKey: 'livetv_quality_unavailable',
+            });
             return;
         }
         // Any other refusal used to end in a toast over a blank player.
@@ -4328,7 +4335,9 @@ export class PlayerController {
                         this.log(' Live TV quality rollback failed:', rollbackError);
                         playerStore.setLoading(false);
                         this.liveTvFailure = { type: 'source_down' };
-                        toasts.error(m.livetv_quality_restore_failed());
+                        toasts.error(m.livetv_quality_restore_failed(), {
+                            diagnosticKey: 'livetv_quality_restore_failed',
+                        });
                         return false;
                     }
                     if (!isCurrentPlayback()) return false;
@@ -4336,7 +4345,9 @@ export class PlayerController {
                 } else if (rollback) {
                     this.handleLiveTvNegotiationFailure(rollback);
                 }
-                toasts.error(m.livetv_quality_switch_failed());
+                toasts.error(m.livetv_quality_switch_failed(), {
+                    diagnosticKey: 'livetv_quality_switch_failed',
+                });
                 return false;
             }
             this.applyLiveTvStreamInfo(result.streamInfo.delivery, choice);
@@ -4362,7 +4373,9 @@ export class PlayerController {
             return true;
         } catch (error) {
             this.log(' Live TV quality switch failed:', error);
-            toasts.error(m.livetv_quality_switch_failed());
+            toasts.error(m.livetv_quality_switch_failed(), {
+                diagnosticKey: 'livetv_quality_switch_failed',
+            });
             return false;
         } finally {
             this.finishRestart();
@@ -4573,7 +4586,9 @@ export class PlayerController {
                 this.holdRestartUntilPlayable(resume, this.lumastraPlayMethod === 'direct');
                 return;
             } else {
-                toasts.error('Failed to reload stream. Please try again.');
+                toasts.error('Failed to reload stream. Please try again.', {
+                    diagnosticKey: 'player_reload_failed',
+                });
             }
             this.finishRestart();
             return;
@@ -8442,7 +8457,9 @@ export class PlayerController {
                     // Abort: do NOT open the picker with a cookie-scoped URL the
                     // receiver can't authenticate — that guarantees a 401 / black
                     // screen. Tell the user; the reset above lets them retry.
-                    toasts.error('AirPlay unavailable — try again');
+                    toasts.error('AirPlay unavailable — try again', {
+                        diagnosticKey: 'player_airplay_unavailable',
+                    });
                     // Already routed wireless: still open the picker so the user
                     // can switch receivers or disconnect from our UI.
                     if (safariVideoAirPlay.webkitCurrentPlaybackTargetIsWireless) {
@@ -8546,7 +8563,9 @@ export class PlayerController {
         const newItemId = next.internalId ?? next.itemId;
         const newInfo = await this.fetchPlaybackProbe(newItemId);
         if (!newInfo || !newInfo.activeVersion.playable) {
-            toasts.error('Failed to load next episode');
+            toasts.error('Failed to load next episode', {
+                diagnosticKey: 'player_next_episode_failed',
+            });
             return;
         }
 
@@ -8725,7 +8744,9 @@ export class PlayerController {
                 // promise, so a cached null would fail the user's retry instantly.
                 // That click then re-mints and rebuilds with the token.
                 this.streamTokenPromise = null;
-                toasts.error('AirPlay unavailable — try again');
+                toasts.error('AirPlay unavailable — try again', {
+                    diagnosticKey: 'player_airplay_unavailable',
+                });
             }
         }
 
@@ -9270,7 +9291,8 @@ export class PlayerController {
                         : undefined,
                 jellyfinMediaSourceId: playerStore.getState().currentMediaSource?.id,
                 log: this.log,
-                onError: (message) => toasts.error(message),
+                onError: (message) =>
+                    toasts.error(message, { diagnosticKey: 'player_session_report_failed' }),
                 onWarning: (message) => toasts.warning(message),
                 onSessionRestarted: () => {
                     if (generation !== this.playbackGeneration) return;
@@ -9304,7 +9326,9 @@ export class PlayerController {
                         // path — so surface a stream-limit reason as a toast, or it
                         // is lost entirely on the live path.
                         if (reason === 'stream_limit') {
-                            toasts.error(m.player_stream_limit_reached());
+                            toasts.error(m.player_stream_limit_reached(), {
+                                diagnosticKey: 'player_stream_limit_reached',
+                            });
                         }
                         this.liveTvFailure = {
                             type: 'kicked',
@@ -9324,7 +9348,7 @@ export class PlayerController {
                     // previously left the stream running — cosmetic-only limit).
                     if (this.wasKicked) return;
                     this.log('Session blocked by policy:', message);
-                    toasts.error(message);
+                    toasts.error(message, { diagnosticKey: 'player_policy_blocked' });
                     this.wasKicked = true;
                     this.playbackManager?.destroy();
                     clearVideoSource(this.videoElement ?? null);
@@ -9846,7 +9870,9 @@ export class PlayerController {
                 if (!isCurrent()) return;
             } else {
                 if (!this.props.mediaDbId) {
-                    toasts.error('Playback requires a media database ID');
+                    toasts.error('Playback requires a media database ID', {
+                        diagnosticKey: 'player_missing_media_id',
+                    });
                     return;
                 }
                 const info = await this.fetchPlaybackProbe(
