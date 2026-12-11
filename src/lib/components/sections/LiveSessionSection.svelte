@@ -1821,6 +1821,19 @@
         return publicParties.filter((p) => !shown.has(p.code.toUpperCase()));
     });
 
+    // Tell the parent whenever the widget gains or loses content, not only after
+    // the first load: when the last stream ends during polling, Home hides the
+    // section instead of showing an empty "No active streams" box.
+    let hasContent = $derived(sessionGroups.length > 0 || lobbyParties.length > 0);
+    let reportedVisible: boolean | null = null;
+    $effect(() => {
+        if (!initialLoadDone) return;
+        const visible = hasContent;
+        if (visible === reportedVisible) return;
+        reportedVisible = visible;
+        untrack(() => onvisibilityChange?.({ visible }));
+    });
+
     function joinParty(event: Event, code: string) {
         event.stopPropagation();
         goto(resolve(`/party/${encodeURIComponent(code)}`));

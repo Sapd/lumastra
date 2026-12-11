@@ -86,9 +86,9 @@
         ServerStack,
     } from 'svelte-hero-icons';
 
-    import { writable } from 'svelte/store';
+    import { get, writable } from 'svelte/store';
     import { dockVisible } from '$lib/stores/dock.store';
-    import type { WatchlistItem } from '$lib/stores/watchlist';
+    import { watchlistItems, type WatchlistItem } from '$lib/stores/watchlist';
     import type { ExternalIds } from '$lib/types/api-common';
 
     import { env } from '$env/dynamic/public';
@@ -547,6 +547,10 @@
             // us with active streams, start visible so the section paints with first
             // byte instead of flashing hidden→visible after hydration.
             'streaming-sessions': (data.initialSessions?.length ?? 0) > 0,
+            // Not SSR-seeded: hidden until the watchlist loads with entries, so an
+            // empty watchlist never shows a "No entries" box. On a client-side
+            // return to Home the store is already filled, so paint it in place.
+            watchlist: browser && get(watchlistItems).length > 0,
         };
     }
 
@@ -1356,7 +1360,10 @@
                                 onvisibilityChange={(d) =>
                                     handleWidgetVisibility('live-tv', d.visible)} />
                         {:else if widget.id === 'watchlist'}
-                            <Watchlist bind:this={watchlistComponent} />
+                            <Watchlist
+                                bind:this={watchlistComponent}
+                                onvisibilityChange={(d) =>
+                                    handleWidgetVisibility('watchlist', d.visible)} />
                         {:else if widget.id === 'upcoming-episodes'}
                             <!-- Deferred: below-the-fold, self-fetches on mount. Renders
                                  a header plus a grouped-by-day episode list that

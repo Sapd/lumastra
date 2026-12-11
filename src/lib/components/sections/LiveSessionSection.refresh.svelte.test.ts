@@ -170,3 +170,39 @@ it('retains programme reveal after a visibility refresh remeasures the title', a
         media.mockRestore();
     }
 });
+
+it('reports the widget hidden when the last stream ends during polling', async () => {
+    const session = SessionsResponseSchema.parse({
+        sessions: [
+            {
+                __id: 'ending-session',
+                id: 'movie-1',
+                mediaItemId: 'movie-1',
+                mediaType: 'movie',
+                title: 'Harbour Lights',
+                username: 'alice',
+            },
+        ],
+    }).sessions[0];
+    apiGet.mockImplementation(async (_url: string, schema: z.ZodType) => ({
+        data: schema.parse({ sessions: [], cacheTimestamp: Date.now() }),
+        error: null,
+    }));
+    const onvisibilityChange = vi.fn();
+    render(LiveSessionSection, {
+        props: {
+            data: { user: { hasWatchPermission: true }, sessions: { pollIntervalMs: 60_000 } },
+            initialSessions: [session],
+            initialSessionsCacheTimestamp: Date.now(),
+            onvisibilityChange,
+        },
+    });
+    await waitFor(() => {
+        expect(onvisibilityChange).toHaveBeenLastCalledWith({ visible: true });
+    });
+    // Same handler a poll uses; the stream has ended on the server.
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => {
+        expect(onvisibilityChange).toHaveBeenLastCalledWith({ visible: false });
+    });
+});

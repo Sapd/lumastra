@@ -15,7 +15,7 @@
 -->
 <script lang="ts">
     import { SvelteDate } from 'svelte/reactivity';
-    import { onMount } from 'svelte';
+    import { onMount, untrack } from 'svelte';
     import { browser } from '$app/environment';
     import { goto } from '$app/navigation';
     import { env } from '$env/dynamic/public';
@@ -44,6 +44,13 @@
     import { page } from '$app/stores';
     import * as aiApi from '$lib/api/ai';
     import * as m from '$lib/paraglide/messages';
+
+    interface Props {
+        /** Home hides the widget while this reports false (empty watchlist). */
+        onvisibilityChange?: (detail: { visible: boolean }) => void;
+    }
+
+    let { onvisibilityChange }: Props = $props();
 
     // Feature flags for request modal and permission
     let requestsEnabled = $derived($page.data?.features?.requests === true);
@@ -247,6 +254,21 @@
     function handleRefresh(_data: { section: PageSection }) {
         loadWatchlist();
     }
+
+    // Report once loading settles: an empty watchlist (or no database) hides the
+    // widget on Home instead of showing a "No entries" box. Errors stay visible.
+    let hasContent = $derived(
+        (currentWatchlistItems?.length ?? 0) > 0 || Boolean(currentWatchlistState?.error),
+    );
+    let settled = $derived(!currentWatchlistState?.loading);
+    let reportedVisible: boolean | null = null;
+    $effect(() => {
+        const visible = hasContent;
+        if (!settled && !visible) return;
+        if (visible === reportedVisible) return;
+        reportedVisible = visible;
+        untrack(() => onvisibilityChange?.({ visible }));
+    });
 
     // =========================================================================
     // Lifecycle
