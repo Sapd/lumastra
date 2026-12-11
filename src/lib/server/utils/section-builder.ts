@@ -370,17 +370,12 @@ function buildResumeContextLabel(item: ContinueWatchingItem): string {
 }
 
 /**
- * Build a context label for a Next Up item. Prefers a concrete episode
- * reference ("S2:E04") when available, falling back to the generic
- * "Next episode" label.
+ * Context label for a Next Up item. The card's subtitle already names the
+ * episode ("S2:E4 - Title"), so the label only says why the card is here;
+ * repeating the code made the card read "S2:E4" three times.
  */
-function buildNextUpContextLabel(item: ContinueWatchingItem): string {
-    if (item.seasonNumber !== undefined && item.episodeNumber !== undefined) {
-        const s = String(item.seasonNumber);
-        const e = String(item.episodeNumber).padStart(2, '0');
-        return m.section_next_episode_code({ season: s, episode: e });
-    }
-    return m.section_next_episode();
+function buildNextUpContextLabel(): string {
+    return m.section_next_episode_label();
 }
 
 /**
@@ -429,7 +424,7 @@ export function transformNextUp(item: ContinueWatchingItem): UniversalMediaItem 
         // freshly-aired episodes. The contextLabel below carries the intent.
         isNew: false,
         isNextUp: true,
-        contextLabel: buildNextUpContextLabel(item),
+        contextLabel: buildNextUpContextLabel(),
     };
 }
 

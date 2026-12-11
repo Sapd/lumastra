@@ -300,6 +300,13 @@
     let isPointerHovered = $state(false);
     let hasFocusWithin = $state(false);
     let isHovered = $derived(isPointerHovered || hasFocusWithin);
+    // The backdrop card's subtitle already reads "S3:E9 - Title": the S:E badge
+    // on the image would say it a second time, right above.
+    let subtitleNamesEpisode = $derived(
+        !!item.seasonNumber &&
+            !!item.episodeNumber &&
+            !!item.subtitle?.startsWith(`S${item.seasonNumber}:E${item.episodeNumber}`),
+    );
     /** Pointer dwell on a card before its Similar row is prefetched. */
     const SIMILAR_PREFETCH_DWELL_MS = 250;
     let imageError = $state(false);
@@ -2122,7 +2129,7 @@
                  onmarkWatched/onremove is wired, so mirror that check here
                  so the episode badge reappears on cards that have no menu
                  handler wired even though item.isSuspicious is set. -->
-            {#if isEpisode(item.mediaType) && item.seasonNumber && item.episodeNumber && !(item.isSuspicious && (onmarkWatched || onremove))}
+            {#if isEpisode(item.mediaType) && item.seasonNumber && item.episodeNumber && !subtitleNamesEpisode && !(item.isSuspicious && (onmarkWatched || onremove))}
                 <div class="absolute top-2 left-2">
                     <span class="badge variant-filled-primary text-xs">
                         S{item.seasonNumber}:E{item.episodeNumber}

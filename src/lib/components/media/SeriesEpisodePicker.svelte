@@ -121,6 +121,8 @@
         inline?: boolean;
         /** Current episode ID to highlight (for player context) */
         currentEpisodeId?: string | undefined;
+        /** The episode the series' Play button starts: tagged "Up next" */
+        upNextEpisodeId?: string | undefined;
         /** Show watched toggle buttons */
         showWatchedToggle?: boolean;
         /** Initial season number to select (when coming from an episode) */
@@ -145,6 +147,7 @@
         series,
         inline = false,
         currentEpisodeId = undefined,
+        upNextEpisodeId = undefined,
         showWatchedToggle = true,
         initialSeason = undefined,
         initialEpisode = undefined,
@@ -1161,6 +1164,10 @@
                 {:else}
                     {#each visibleEpisodes as episode, episodeIdx (episode.id + '-' + episodeIdx)}
                         {@const isCurrentEpisode = episode.id === currentEpisodeId}
+                        {@const isUpNext =
+                            !!upNextEpisodeId &&
+                            episode.id === upNextEpisodeId &&
+                            !isCurrentEpisode}
                         {@const isInitialEpisode =
                             initialEpisode !== undefined &&
                             episode.episodeNumber === Number(initialEpisode) &&
@@ -1377,6 +1384,15 @@
 
                                         <div
                                             class="flex items-center gap-2 mt-1 text-xs text-surface-500 min-w-0 flex-wrap">
+                                            <!-- On the meta line, not beside the title: a phone row
+                                                 has no room left there and the title truncated to "E…". -->
+                                            {#if isUpNext}
+                                                <span
+                                                    class="shrink-0 px-1.5 py-px rounded text-[10px] font-bold uppercase tracking-wide bg-white text-surface-900"
+                                                    data-testid="episode-up-next">
+                                                    {m.episode_picker_up_next()}
+                                                </span>
+                                            {/if}
                                             {#if episode.runTimeTicks}
                                                 <span class="shrink-0 whitespace-nowrap"
                                                     >{formatRuntime(episode.runTimeTicks)}</span>

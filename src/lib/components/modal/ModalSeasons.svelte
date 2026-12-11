@@ -45,6 +45,8 @@
         defaultExpanded?: boolean | undefined;
         initialSeason?: number | undefined;
         initialEpisode?: number | undefined;
+        /** The episode the series' Play button starts: tagged "Up next" */
+        upNextEpisodeId?: string | undefined;
         // Episode layout toggle
         episodeLayout?: 'single' | 'split';
         isSplitCapable?: boolean;
@@ -68,6 +70,7 @@
         defaultExpanded = undefined,
         initialSeason = undefined,
         initialEpisode = undefined,
+        upNextEpisodeId = undefined,
         episodeLayout = 'single',
         isSplitCapable = false,
         canToggleLayout = false,
@@ -260,6 +263,7 @@
                     {showWatchedToggle}
                     {initialSeason}
                     {initialEpisode}
+                    {upNextEpisodeId}
                     onselectEpisode={handleEpisodeSelect}
                     onshowEpisodeDetails={handleShowEpisodeDetails}
                     {onwatchedChange} />

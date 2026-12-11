@@ -1777,6 +1777,9 @@
                                 showWatchedToggle={true}
                                 initialSeason={effectiveInitialSeason}
                                 initialEpisode={effectiveInitialEpisode}
+                                upNextEpisodeId={isSeries
+                                    ? (nextEpisodeId ?? undefined)
+                                    : undefined}
                                 onselectEpisode={handleSplitEpisodeSelect}
                                 onshowEpisodeDetails={handleSplitShowEpisodeDetails}
                                 onwatchedChange={handleEpisodeWatchedChange} />
@@ -1902,6 +1905,9 @@
                                 defaultExpanded={isSeries ? true : undefined}
                                 initialSeason={effectiveInitialSeason}
                                 initialEpisode={effectiveInitialEpisode}
+                                upNextEpisodeId={isSeries
+                                    ? (nextEpisodeId ?? undefined)
+                                    : undefined}
                                 {episodeLayout}
                                 isSplitCapable={splitCapableWidth && !pageMode}
                                 canToggleLayout={!pageMode}
