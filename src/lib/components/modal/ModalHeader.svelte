@@ -117,6 +117,8 @@
     // best-available version. Derivation lives in a tested helper; the tone →
     // class map is kept here (full literal strings so Tailwind can detect them).
     const qualityChips = $derived(buildQualityChips(quality));
+    const seriesCountsText = $derived(formatSeriesCounts(seriesCounts, mediaType));
+    const seriesProgressText = $derived(formatSeriesProgress(seriesCounts, mediaType));
     const TONE_CLASSES: Record<QualityChipTone, string> = {
         amber: 'bg-amber-500/15 text-amber-400 border-amber-500/25',
         orange: 'bg-orange-500/15 text-orange-400 border-orange-500/25',
@@ -250,14 +252,14 @@
         </div>
     </div>
 
-    {#if formatSeriesCounts(seriesCounts, mediaType)}
-        <p class="text-sm text-surface-300" data-series-counts>
-            {formatSeriesCounts(seriesCounts, mediaType)}
-        </p>
-    {/if}
-    {#if formatSeriesProgress(seriesCounts, mediaType)}
-        <p class="text-sm text-surface-400" data-series-progress>
-            {formatSeriesProgress(seriesCounts, mediaType)}
+    <!-- One line: "3 seasons · 78 episodes · 37 watched". -->
+    {#if seriesCountsText || seriesProgressText}
+        <p class="series-summary text-sm text-surface-300">
+            {#if seriesCountsText}<span data-series-counts>{seriesCountsText}</span>{/if}
+            {#if seriesCountsText && seriesProgressText}<span>·</span>{/if}
+            {#if seriesProgressText}<span class="text-surface-400" data-series-progress
+                    >{seriesProgressText}</span
+                >{/if}
         </p>
     {/if}
 

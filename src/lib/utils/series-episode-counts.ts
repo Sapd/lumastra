@@ -32,15 +32,23 @@ export function formatSeriesCounts(
     return parts.join(' · ');
 }
 
+/**
+ * The compact watch-progress tail for the detail header, shown after
+ * formatSeriesCounts on the same line: "24 available · 12 watched". The
+ * available count only appears when it differs from the episode total (a
+ * partial library); the unwatched count is left out because it follows from
+ * the other two.
+ */
 export function formatSeriesProgress(counts: SeriesCountSummary, type: string | undefined): string {
     if (!isSeries(type) && !isSeason(type)) return '';
     const parts: string[] = [];
-    if (counts.availableEpisodeCount !== undefined)
-        parts.push(m.series_available_count({ count: counts.availableEpisodeCount }));
-    if (counts.watchedEpisodeCount !== undefined)
-        parts.push(m.series_watched_count({ count: counts.watchedEpisodeCount }));
-    if (counts.unwatchedEpisodeCount !== undefined)
-        parts.push(m.series_unwatched_count({ count: counts.unwatchedEpisodeCount }));
+    if (
+        counts.availableEpisodeCount !== undefined &&
+        counts.availableEpisodeCount !== counts.episodeCount
+    )
+        parts.push(m.series_available_short({ count: counts.availableEpisodeCount }));
+    if (counts.watchedEpisodeCount !== undefined && counts.watchedEpisodeCount > 0)
+        parts.push(m.series_watched_short({ count: counts.watchedEpisodeCount }));
     return parts.join(' · ');
 }
 

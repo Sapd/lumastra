@@ -45,9 +45,21 @@ describe('series count presentation', () => {
         };
         expect(formatSeriesCounts(counts, 'series')).toBe('1 season · 60 episodes');
         expect(formatSeriesCounts(counts, 'series', true)).toBe('60 episodes');
-        expect(formatSeriesProgress(counts, 'series')).toBe(
-            '24 available episodes · 12 watched episodes · 12 unwatched episodes',
-        );
+        expect(formatSeriesProgress(counts, 'series')).toBe('24 available · 12 watched');
+        // Full library: "available" repeats the total; nothing watched yet: no tail.
+        expect(
+            formatSeriesProgress(
+                { episodeCount: 24, availableEpisodeCount: 24, watchedEpisodeCount: 0 },
+                'series',
+            ),
+        ).toBe('');
+        expect(
+            formatSeriesProgress(
+                { episodeCount: 24, availableEpisodeCount: 24, watchedEpisodeCount: 5 },
+                'series',
+            ),
+        ).toBe('5 watched');
+        expect(m.series_watched_short({ count: 5 }, { locale: 'de' })).toBe('5 gesehen');
         expect(formatSeriesCounts({ seasonCount: 3 }, 'series', true)).toBe('3 seasons');
         expect(formatSeriesCounts({}, 'series')).toBe('');
         expect(m.series_seasons_count({ count: 1 }, { locale: 'de' })).toBe('1 Staffel');

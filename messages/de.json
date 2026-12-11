@@ -11643,6 +11643,8 @@
         }
     ],
     "series_all_watched": "Alle verfügbaren Episoden gesehen",
+    "series_watched_short": "{count} gesehen",
+    "series_available_short": "{count} verfügbar",
     "attribution_discogs_data": "Daten bereitgestellt von Discogs",
     "livetv_simple_title": "Ihr Fernsehen",
     "livetv_simple_now": "Jetzt",

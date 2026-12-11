@@ -66,7 +66,7 @@ describe('detail heading', () => {
 });
 
 describe('series episode summary', () => {
-    test('renders totals separately from playable and watched counts, then updates to zero unwatched', async () => {
+    test('renders totals, playable and watched counts on one line, then updates to all watched', async () => {
         const { container, rerender } = render(ModalHeader, {
             title: 'A series',
             mediaType: 'series',
@@ -82,8 +82,10 @@ describe('series episode summary', () => {
             '3 seasons · 60 episodes',
         );
         expect(container.querySelector('[data-series-progress]')?.textContent).toBe(
-            '24 available episodes · 12 watched episodes · 12 unwatched episodes',
+            '24 available · 12 watched',
         );
+        // Both parts share one line.
+        expect(container.querySelectorAll('.series-summary')).toHaveLength(1);
         await rerender({
             title: 'A series',
             mediaType: 'series',
@@ -95,8 +97,8 @@ describe('series episode summary', () => {
                 unwatchedEpisodeCount: 0,
             },
         });
-        expect(container.querySelector('[data-series-progress]')?.textContent).toContain(
-            '0 unwatched episodes',
+        expect(container.querySelector('[data-series-progress]')?.textContent).toBe(
+            '24 available · 24 watched',
         );
     });
     test('omits all series count rows for movies and unknown series counts', () => {

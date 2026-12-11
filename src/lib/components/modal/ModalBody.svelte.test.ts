@@ -109,3 +109,17 @@ describe('ModalBody rating badges — operator-supplied RATING_LOGO_* override (
         expect(img.src).toContain('/custom/rt-logo.svg');
     });
 });
+
+describe('ModalBody episode marker', () => {
+    afterEach(cleanup);
+
+    test('a series view leaves out the next-up S/E the Watch button already names', () => {
+        const { queryByText } = render(ModalBody, { isSeries: true, season: 3, episode: 9 });
+        expect(queryByText(/S3 E9/)).toBeNull();
+    });
+
+    test('an episode view keeps its own S/E', () => {
+        const { getByText } = render(ModalBody, { season: 3, episode: 9 });
+        expect(getByText(/S3 E9/)).toBeTruthy();
+    });
+});

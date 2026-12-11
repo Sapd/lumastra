@@ -201,7 +201,7 @@
             mdblistScore,
     );
     let hasAnyMetadata = $derived(
-        episode ||
+        (episode && !isSeries) ||
             seriesChildCount ||
             (!hidePrimaryMetadata && year) ||
             hasAnyRatings ||
@@ -218,8 +218,9 @@
 <!-- Metadata Row -->
 {#if hasAnyMetadata}
     <small class="detail-secondary-metadata mb-2 pt-2 shrink">
-        <!-- Episode info (only show if both season AND episode are defined) -->
-        {#if season !== undefined && episode !== undefined}
+        <!-- Episode info (only show if both season AND episode are defined). Not on
+             a series: there it is the next-up episode, which the Watch button names. -->
+        {#if season !== undefined && episode !== undefined && !isSeries}
             <span class="mr-4">
                 S{season} E{episode}
                 {#if absoluteEpisode}
