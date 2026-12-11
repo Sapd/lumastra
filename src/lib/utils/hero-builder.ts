@@ -11,7 +11,7 @@
 import type { PageSection, UniversalMediaItem, MediaType } from '$lib/types/server-driven-ui';
 import type { ExternalIds } from '$lib/types/api-common';
 import type { HeroFirstSlide } from '$lib/schemas/hero';
-import { imageFromIds } from '$lib/utils/image-utils';
+import { imageFromIds, getCatalogBackdropUrl, getCatalogPosterUrl } from '$lib/utils/image-utils';
 import { mediaCompositeKey, hasValidExternalId } from '$lib/utils/media-id-helpers';
 import { getExternalIdFor } from '$lib/utils/external-ids';
 import { isAudiobook, isEpisode, isSeries } from '$lib/shared/media-types';
@@ -377,6 +377,63 @@ function heroWatchingKey(item: UniversalMediaItem): string | undefined {
 }
 
 /**
+ * The SSR first slide as a hero item. HeroSection seeds slide 0 with it, and
+ * mergeSsrFirstSlide keeps it as a placeholder when the client build has no
+ * match. Both must use this mapping: the raw slide has no backdrop, runtime or
+ * episode fields, so passing it through as-is blanked the slide's art and meta
+ * the moment the client build replaced the SSR paint.
+ */
+export function heroFirstSlideToItem(slide: HeroFirstSlide): UniversalMediaItem {
+    // `internal` is required by HeroFirstSlideSchema; the slide's own title
+    // only stands in for the key if a malformed seed ever lacks it.
+    const internalId = getExternalIdFor(slide.externalIds, 'internal');
+    // For episodes internalId is the episode's own media_id (per HeroFirstSlide
+    // schema); the backdrop is series-level, so resolve it via seriesId — an
+    // episode id returns null → popcorn placeholder on the first SSR paint.
+    const backdropId = isEpisode(slide.mediaType) && slide.seriesId ? slide.seriesId : internalId;
+    // Must match the `size` transformNextUpItem requests for the same slide
+    // (also 'full'): a mismatch changes the <img> src on the client swap, and
+    // AudiobookShelf covers snap named presets to distinct disk-cache keys, so
+    // a mismatch there is a guaranteed cache miss that blanks the poster.
+    const artworkUrl = isAudiobook(slide.mediaType)
+        ? internalId && getCatalogPosterUrl(internalId, { size: 'full' })
+        : backdropId && getCatalogBackdropUrl(backdropId, { size: 'full' });
+    const episodeIdentity =
+        isEpisode(slide.mediaType) && slide.seasonNumber != null && slide.episodeNumber != null
+            ? {
+                  seriesName: slide.title,
+                  subtitle: slide.episodeTitle,
+                  seasonNumber: slide.seasonNumber,
+                  episodeNumber: slide.episodeNumber,
+              }
+            : {};
+    return {
+        id: `hero-ssr-seed-${internalId ?? slide.title}`,
+        externalIds: slide.externalIds,
+        mediaType: slide.mediaType as UniversalMediaItem['mediaType'],
+        title: slide.title,
+        ...episodeIdentity,
+        overview: slide.overview,
+        customMetadata: slide.customMetadata,
+        seriesId: slide.seriesId,
+        backdropBlurHash: slide.backdropBlurhash,
+        progress: slide.progress !== undefined ? Math.round(slide.progress * 100) : undefined,
+        durationMs:
+            slide.runtimeMinutes == null ? undefined : Math.round(slide.runtimeMinutes * 60_000),
+        seasonCount: slide.seasonCount,
+        episodeCount: slide.episodeCount,
+        availableEpisodeCount: slide.availableEpisodeCount,
+        watchedEpisodeCount: slide.watchedEpisodeCount,
+        unwatchedEpisodeCount: slide.unwatchedEpisodeCount,
+        isPlaying: slide.isPlaying,
+        image: artworkUrl || FALLBACK_IMAGE,
+        backdrop: isAudiobook(slide.mediaType) ? undefined : artworkUrl || FALLBACK_IMAGE,
+        isAvailable: true,
+        canRequest: false,
+    };
+}
+
+/**
  * Reconcile the SSR first slide with the fully-built item list.
  *
  * - When `built` already contains an item matching `ssr.externalIds.internal`,
@@ -594,9 +651,12 @@ export async function buildHeroSection(options: HeroBuilderOptions = {}): Promis
     }
 
     // Reconcile SSR first slide (de-dup) then cap to maxSlides.
-    // HeroFirstSlide and UniversalMediaItem both carry externalIds.internal;
-    // the cast via `as never` narrows to the shared constraint without `any`.
-    const merged = mergeSsrFirstSlide(options.ssrFirstSlide as never, items);
+    // The SSR slide is mapped like the seed HeroSection painted, so a
+    // placeholder keeps its art and meta.
+    const merged = mergeSsrFirstSlide(
+        options.ssrFirstSlide ? heroFirstSlideToItem(options.ssrFirstSlide) : undefined,
+        items,
+    );
     const capped = capHeroItems(merged, options.maxSlides ?? 0);
 
     return {

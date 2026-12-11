@@ -164,6 +164,37 @@ describe('buildHeroSection refresh build', () => {
         expect(result.section.items).toHaveLength(2);
     });
 
+    it('keeps an unmatched SSR episode lead as a full slide, not the raw seed', async () => {
+        // The raw HeroFirstSlide has no backdrop, runtime or episode fields:
+        // prepended as-is it blanked the slide's art and meta after hydration.
+        const episodeLead = {
+            externalIds: { internal: 'ep-9' },
+            seriesId: 'series-1',
+            title: 'Lantern Bay',
+            mediaType: 'episode',
+            seasonNumber: 3,
+            episodeNumber: 9,
+            episodeTitle: 'The Long Night',
+            runtimeMinutes: 22,
+        } as HeroFirstSlide;
+        const result = await buildHeroSection({
+            fetch: mockFetch(rows),
+            ssrFirstSlide: episodeLead,
+            maxSlides: 5,
+            refresh: true,
+        });
+        const lead = result.section.items[0];
+        expect(getExternalIdFor(lead.externalIds, 'internal')).toBe('ep-9');
+        expect(lead.backdrop).toContain('series-1');
+        expect(lead.durationMs).toBe(22 * 60_000);
+        expect(lead).toMatchObject({
+            seriesName: 'Lantern Bay',
+            subtitle: 'The Long Night',
+            seasonNumber: 3,
+            episodeNumber: 9,
+        });
+    });
+
     it('drops the lead entirely when the refresh build omits ssrFirstSlide', async () => {
         // Documents the regression this pair guards: without the SSR slide the
         // rotated lead is not merely demoted, it is absent — slot 0 becomes the

@@ -53,6 +53,17 @@ export const HeroFirstSlideSchema = z.object({
         })
         .describe('Resolved identifiers; internal is required'),
     seriesId: z.string().optional().describe('Series id for logo/backdrop resolution (episodes)'),
+    seasonNumber: z.number().int().nonnegative().optional().describe('Season of an episode slide'),
+    episodeNumber: z
+        .number()
+        .int()
+        .nonnegative()
+        .optional()
+        .describe('Episode number of an episode slide'),
+    episodeTitle: z
+        .string()
+        .optional()
+        .describe('Own title of an episode slide (title is the series)'),
     backdropBlurhash: z.string().optional().describe('Blurhash for the LQIP placeholder'),
     progress: z.number().optional().describe('Watch progress 0..1 for resume affordance'),
     runtimeMinutes: z.number().optional().describe('Total runtime in minutes, for "X min left"'),

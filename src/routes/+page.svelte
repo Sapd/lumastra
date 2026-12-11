@@ -1041,7 +1041,7 @@
         {#if enabledHeroButtons.length}
             <!-- Admin-configured hero toolbar (HERO_BUTTONS). Same wrapper/classes
                  as the default below so layout + stagger stay identical. -->
-            <section class="flex flex-wrap items-center gap-3 justify-start pb-2 ml-8">
+            <section class="flex flex-wrap items-center gap-3 justify-start pb-2">
                 {@render accountButton()}
                 {#each enabledHeroButtons as btn (btn.id)}
                     {#snippet heroIcon()}
@@ -1097,7 +1097,7 @@
                 {/if}
             </section>
         {:else}
-            <section class="flex flex-wrap items-center gap-3 justify-start pb-2 ml-8">
+            <section class="flex flex-wrap items-center gap-3 justify-start pb-2">
                 {@render accountButton()}
                 <button class="hero-btn" onclick={openSearch} aria-label={m.search()}>
                     <Icon src={MagnifyingGlass} class="hero-btn__icon" />

@@ -79,12 +79,8 @@
     import type { HeroFirstSlide } from '$lib/schemas/hero';
     import { page } from '$app/stores';
     import { convertSecondsToHoursAndMinutes } from '../../../utility';
-    import {
-        imageFromIds,
-        getCatalogPosterUrl,
-        getCatalogBackdropSrcSet,
-        getCatalogBackdropUrl,
-    } from '$lib/utils/image-utils';
+    import { imageFromIds, getCatalogBackdropSrcSet } from '$lib/utils/image-utils';
+    import { heroFirstSlideToItem } from '$lib/utils/hero-builder';
     import { createRenderableMediaKeys } from '$lib/utils/media-id-helpers';
     import { getPreferredExternalId, getExternalIdFor } from '$lib/utils/external-ids';
     import * as m from '$lib/paraglide/messages';
@@ -176,54 +172,8 @@
     // Seed the first slide at init so SSR renders one slide in the HTML.
     // Top-level script runs during SSR; $effect does NOT — so seeding here
     // is the only way to get the slide into server-rendered HTML.
-    function mapFirstSlideToItem(slide: HeroFirstSlide): UniversalMediaItem {
-        const internalId = slide.externalIds.internal;
-        // For episodes internalId is the episode's own media_id (per HeroFirstSlide
-        // schema); the backdrop is series-level, so resolve it via seriesId — an
-        // episode id returns null → popcorn placeholder on the first SSR paint.
-        const backdropId =
-            isEpisode(slide.mediaType) && slide.seriesId ? slide.seriesId : internalId;
-        // Must match the `size` hero-builder.ts's transformNextUpItem requests for
-        // the same slide (also 'full') — hero-builder.ts is what replaces this SSR
-        // seed once the client-side rebuild resolves. A mismatched size changes the
-        // <img> src on that swap, forcing a reload. For Jellyfin/TMDB-backed
-        // backdrops that's a harmless no-op (both sizes collapse to "unconstrained"
-        // server-side and hit the same warm cache), but AudiobookShelf covers snap
-        // named presets to distinct disk-cache keys (`wide`→960px, `full`→original)
-        // — a mismatch there is a guaranteed cache MISS, forcing a live fetch to the
-        // AudiobookShelf server + a Sharp resize on every hydration, which visibly
-        // blanks the poster (see HeroSection.svelte's poster-flash bug).
-        const artworkUrl = isAudiobook(slide.mediaType)
-            ? getCatalogPosterUrl(internalId, { size: 'full' })
-            : getCatalogBackdropUrl(backdropId, { size: 'full' });
-        return {
-            id: `hero-ssr-seed-${internalId}`,
-            externalIds: slide.externalIds,
-            mediaType: slide.mediaType as UniversalMediaItem['mediaType'],
-            title: slide.title,
-            overview: slide.overview,
-            customMetadata: slide.customMetadata,
-            seriesId: slide.seriesId,
-            backdropBlurHash: slide.backdropBlurhash,
-            progress: slide.progress !== undefined ? Math.round(slide.progress * 100) : undefined,
-            durationMs:
-                slide.runtimeMinutes == null ? undefined : Math.round(slide.runtimeMinutes * 60_000),
-            seasonCount: slide.seasonCount,
-            episodeCount: slide.episodeCount,
-            availableEpisodeCount: slide.availableEpisodeCount,
-            watchedEpisodeCount: slide.watchedEpisodeCount,
-            unwatchedEpisodeCount: slide.unwatchedEpisodeCount,
-
-            isPlaying: slide.isPlaying,
-            image: artworkUrl || FALLBACK_IMAGE,
-            backdrop: isAudiobook(slide.mediaType) ? undefined : artworkUrl || FALLBACK_IMAGE,
-            isAvailable: true,
-            canRequest: false,
-        };
-    }
-
     function initialItems(): UniversalMediaItem[] {
-        return firstSlide ? [mapFirstSlideToItem(firstSlide)] : [];
+        return firstSlide ? [heroFirstSlideToItem(firstSlide)] : [];
     }
 
     /**
@@ -1430,10 +1380,7 @@
                              the row's base tone is muted. -->
                             <p
                                 class="hero-meta flex flex-wrap items-center text-xs text-surface-300 sm:text-sm">
-                                {#if isEpisode(item.mediaType) && item.seasonNumber && item.episodeNumber}
-                                    <span class="hero-meta-item"
-                                        >S{item.seasonNumber} E{item.episodeNumber}</span>
-                                {/if}
+                                <!-- Season/episode is in the eyebrow (getEyebrowLine); not repeated here. -->
                                 {#if formatSeriesCounts(item, item.mediaType)}
                                     <span class="hero-meta-item"
                                         >{formatSeriesCounts(item, item.mediaType)}</span>

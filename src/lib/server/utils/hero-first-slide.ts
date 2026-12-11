@@ -110,6 +110,14 @@ function nextUpItemToHeroSlide(item: ContinueWatchingItem): HeroFirstSlide {
             tmdb: readExternalId(item.externalIds, 'tmdb'),
         },
         seriesId,
+        // Episode identity, so the slide can say which episode Play starts.
+        ...(item.seriesName && item.seasonNumber != null && item.episodeNumber != null
+            ? {
+                  seasonNumber: item.seasonNumber,
+                  episodeNumber: item.episodeNumber,
+                  episodeTitle: item.title || undefined,
+              }
+            : {}),
         backdropBlurhash: item.backdropBlurhash ?? undefined,
         progress:
             typeof item.resumeRatio === 'number'
