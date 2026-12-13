@@ -1178,7 +1178,15 @@ export class PlayerStore {
     }
 
     // Change quality profile (null = direct play/stream)
-    setQualityProfile(profile: TranscodingProfile | null): void {
+    /**
+     * Switch quality. `persist: false` keeps the choice in memory only: the
+     * stall step-down offer uses it, because quality preferences sync to every
+     * device the user owns and a slow phone link must not cap their TV.
+     */
+    setQualityProfile(
+        profile: TranscodingProfile | null,
+        options: { persist?: boolean } = {},
+    ): void {
         if (isSameQuality(this.qualityMode, this.currentQualityProfile, profile)) {
             console.log('[PlayerStore] Skipping quality change - already at same quality');
             return;
@@ -1209,7 +1217,7 @@ export class PlayerStore {
         // profile at 128kbps and clobbering whatever the user actually had
         // saved. Skip the persistence call entirely for audio-only — only
         // the in-memory mode/profile below change.
-        if (newQualityMode !== 'audio-only') {
+        if (newQualityMode !== 'audio-only' && options.persist !== false) {
             updatePreferences({
                 qualityMode: newQualityMode,
                 maxBitrateBps: profile?.maxBitrate || null,

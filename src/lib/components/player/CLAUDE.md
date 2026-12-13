@@ -46,6 +46,8 @@ Video player components and supporting logic — HLS playback, controls, session
 | `AnnotationPopup.svelte`             | Inline annotation popup component                                                     | Implementing annotation display                        |
 | `AnnotationsSidebar.svelte`          | Annotations panel sidebar                                                             | Building annotations sidebar                           |
 | `AutoplayMutedPrompt.svelte`         | Prompt shown when autoplay requires muted start                                       | Implementing autoplay UX                               |
+| `StallQualityOffer.svelte`           | Offer of a lower quality after repeated stalls in Original (session only)             | Changing the stall offer UI                            |
+| `stall-quality-advisor.ts`           | When to offer a lower quality (2 stalls in 5 min or one 10 s stall) and which rung    | Tuning the stall offer thresholds or the rung choice   |
 | `ChannelSwitcher.svelte`             | Live TV channel switching UI                                                          | Implementing channel navigation                        |
 | `EpisodeBrowser.svelte`              | In-player episode list browser                                                        | Implementing in-player episode navigation              |
 | `LiveTvOverlay.svelte`               | Live TV specific overlay (EPG info, recording)                                        | Implementing live TV HUD                               |

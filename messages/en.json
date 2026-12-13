@@ -13265,5 +13265,9 @@
     "downloads_zip_note_ios": "Open the ZIP in the Files app to unpack it.",
     "downloads_reason_zip_unavailable": "Some files of this download are missing on the server. Download the files separately instead.",
     "downloads_reason_zip_too_large": "Too many files or too large for one ZIP. Download a season at a time.",
-    "downloads_more": "+{count} more"
+    "downloads_more": "+{count} more",
+    "player_stall_quality_title": "Playback keeps pausing to load.",
+    "player_stall_quality_body": "A lower quality should play more smoothly. Your saved quality setting stays the same.",
+    "player_stall_quality_switch": "Switch to {label}",
+    "player_stall_quality_dismiss": "Keep original"
 }

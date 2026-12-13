@@ -33,6 +33,7 @@
     import AnnotationsSidebar from './AnnotationsSidebar.svelte';
     import AnnotationPopup from './AnnotationPopup.svelte';
     import AutoplayMutedPrompt from './AutoplayMutedPrompt.svelte';
+    import StallQualityOffer from './StallQualityOffer.svelte';
     import TabConflictModal from './TabConflictModal.svelte';
 
     import { watchTogether } from '$lib/stores/watchTogether.svelte';
@@ -358,6 +359,12 @@
         showTutorial={c.showAutoplayTutorial}
         onunmute={() => c.handleAutoplayUnmute()}
         ondismiss={() => c.handleAutoplayDismiss()} />
+
+    <!-- Lower-quality offer after repeated stalls in Original quality -->
+    <StallQualityOffer
+        profile={c.stallQualityOffer}
+        onaccept={() => c.acceptStallQualityOffer()}
+        ondismiss={() => c.dismissStallQualityOffer()} />
 
     <!-- Tab conflict modal — same-browser probe found another tab playing
          the same media. The user picks Continue (server supersedes the

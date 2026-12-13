@@ -49,6 +49,7 @@ import type {
     TranscodingProfile,
     NextEpisodeInfo,
 } from '$lib/types/playback';
+import { DEFAULT_TRANSCODING_PROFILES } from '$lib/types/playback';
 import {
     selectPlayerProbe,
     probeTrackRecommendation,
@@ -90,6 +91,12 @@ import { PlaySessionReporter } from './play-session-reporter';
 import { buildReauthUrl, claimReauthReload, probeBrowserSession } from './session-reauth';
 import { SameBrowserChannel } from './same-browser-channel';
 import { ReconnectController, type ReconnectCause } from './reconnect-controller';
+import {
+    StallOfferTracker,
+    isStallOfferEligible,
+    pickStepDownProfile,
+    type StallOfferContext,
+} from './stall-quality-advisor';
 import { RestartQueue, type RestartResume } from './restart-queue';
 import { languagesMatch } from '$lib/shared/language-codes';
 import { StreamBitrateMeter, decodedResolution } from './stream-bitrate';
@@ -433,6 +440,15 @@ export class PlayerController {
     skipAnimation = $state<SkipAnimationState | null>(null);
     cancelTrigger: number = $state(0);
     showAutoplayMutedPrompt: boolean = $state(false);
+    /** Lower profile offered after repeated stalls in Original quality, or null. */
+    stallQualityOffer: TranscodingProfile | null = $state(null);
+    /** Source (item + version) the visible offer was computed for. */
+    private stallQualityOfferKey: string | undefined = undefined;
+    private readonly stallOffer = new StallOfferTracker((profile) => {
+        this.log(' Repeated stalls in Original quality, offering', profile.label);
+        this.stallQualityOfferKey = this.stallOfferSourceKey();
+        this.stallQualityOffer = profile;
+    });
     /** The player muted itself (autoplay fallback); not saved as the user's mute. */
     mutedByAutoplayFallback = false;
     showAutoplayTutorial: boolean = $state(false);
@@ -1527,6 +1543,86 @@ export class PlayerController {
 
     clearStallTimer(): void {
         this.watchTogetherCtrl.clearStallTimer();
+        this.stallOffer.stallEnded();
+    }
+
+    /**
+     * Count one genuine stall towards the lower-quality offer (see
+     * stall-quality-advisor.ts for the rules). Both engines report here; the
+     * tracker counts one stall once.
+     */
+    private noteStallForQualityOffer(): void {
+        this.stallOffer.stallStarted(() => this.stallOfferContext());
+    }
+
+    private stallOfferSourceKey(): string {
+        const itemId = this.props.mediaDbId ?? this.props.playbackInfo.itemId;
+        return `${itemId}:${playerStore.currentMediaSource?.id ?? ''}`;
+    }
+
+    private stallOfferContext(): StallOfferContext {
+        const media = playerStore.currentMediaSource;
+        const height = playerStore.videoInfo?.height ?? 0;
+        const methods = this.playbackProbe?.activeVersion.availableMethods;
+        return {
+            eligible: isStallOfferEligible({
+                // The quality-restart effect acts only once the player is
+                // initialized; before that the offer would restart nothing.
+                initialized: this.isInitialized,
+                qualityMode: playerStore.qualityMode,
+                isLive: playerStore.isLive,
+                inWatchParty: watchTogether.isInWatchParty,
+                seeking: playerStore.isSeeking,
+                videoHeight: height,
+                canTranscode: methods ? methods.includes('full_transcode') : true,
+                otherPromptOpen: this.showAutoplayMutedPrompt,
+                online: typeof navigator === 'undefined' || navigator.onLine !== false,
+                hidden: typeof document !== 'undefined' && document.hidden,
+            }),
+            sourceKey: this.stallOfferSourceKey(),
+            // The probe puts the bitrate on the media source; its video stream
+            // entry carries no bitrate (see buildLumastraSource).
+            pick: () =>
+                pickStepDownProfile(
+                    DEFAULT_TRANSCODING_PROFILES,
+                    media?.bitrate || media?.videoStreams[0]?.bitrate,
+                    height,
+                ),
+        };
+    }
+
+    /**
+     * Whether a visible offer still applies: same source, still Original VOD,
+     * not in a watch party. Seeking or a hidden tab do not withdraw it.
+     */
+    private stallQualityOfferStillValid(): boolean {
+        return (
+            this.isInitialized &&
+            playerStore.qualityMode === 'original' &&
+            !playerStore.isLive &&
+            !watchTogether.isInWatchParty &&
+            this.stallQualityOfferKey === this.stallOfferSourceKey()
+        );
+    }
+
+    private withdrawStallQualityOffer(): void {
+        this.stallQualityOffer = null;
+        this.stallQualityOfferKey = undefined;
+    }
+
+    /** The viewer took the offer: switch for this session only, never persisted. */
+    acceptStallQualityOffer(): void {
+        const profile = this.stallQualityOffer;
+        const valid = this.stallQualityOfferStillValid();
+        this.withdrawStallQualityOffer();
+        if (!profile || !valid) return;
+        this.stallOffer.reset();
+        playerStore.setQualityProfile(profile, { persist: false });
+    }
+
+    dismissStallQualityOffer(): void {
+        this.withdrawStallQualityOffer();
+        this.stallOffer.dismiss();
     }
 
     clearSeekBufferingTimer(): void {
@@ -3739,6 +3835,7 @@ export class PlayerController {
                 },
                 onRebufferStart: (position) => {
                     this.abrRebuffers += 1;
+                    this.noteStallForQualityOffer();
                     const telemetry = this.ensureTelemetry();
                     if (telemetry) {
                         telemetry.recordRebufferStart(position);
@@ -3750,6 +3847,7 @@ export class PlayerController {
                     });
                 },
                 onRebufferEnd: (position, _durationMs) => {
+                    this.stallOffer.stallEnded();
                     const telemetry = this.ensureTelemetry();
                     if (telemetry) {
                         telemetry.recordRebufferEnd(position);
@@ -7012,6 +7110,19 @@ export class PlayerController {
             }
         }
 
+        // Lower-quality offer for engines hls.js does not drive (native HLS,
+        // direct-play files). hls.js stalls are counted in onRebufferStart.
+        if (
+            this.videoElement &&
+            !this.playbackManager?.getHls() &&
+            this.telemetryCtrl.hasNativePlaybackStarted &&
+            !watchTogether.isInWatchParty &&
+            !playerStore.isSeeking &&
+            Date.now() - this.telemetryCtrl.lastNativeSeekTime >= SEEK.GRACE_PERIOD_MS
+        ) {
+            this.noteStallForQualityOffer();
+        }
+
         this.watchTogetherCtrl.onWaiting();
 
         this.reconnect?.notifyWaiting();
@@ -7041,6 +7152,7 @@ export class PlayerController {
     }
 
     onPlaying(): void {
+        this.stallOffer.stallEnded();
         if (this.reconnect?.getState() === 'terminal') return;
         if (this.awaitingTapPause) {
             // Started by any route (tap, OS controls, party): the user wants playback.
@@ -10065,6 +10177,8 @@ export class PlayerController {
 
     destroy(): void {
         this.navigationRequestRevision += 1;
+        this.stallOffer.reset();
+        this.withdrawStallQualityOffer();
         const heartbeat = this.liveTvHeartbeat;
         this.liveTvHeartbeat = null;
         this.liveTvSessionId = null;
@@ -10254,6 +10368,13 @@ export class PlayerController {
             }
         });
 
+        // Withdraw a visible stall offer that no longer applies: another item
+        // or version, a manual quality change, Live TV or a watch party.
+        $effect(() => {
+            if (!this.stallQualityOffer) return;
+            if (!this.stallQualityOfferStillValid()) this.withdrawStallQualityOffer();
+        });
+
         // Quality profile change -> restart stream
         // NOTE: Read reactive state BEFORE conditionals to ensure Svelte 5 tracks the dependency.
         // Short-circuit evaluation (&&) would skip the reactive read if isInitialized is false,
@@ -10265,6 +10386,9 @@ export class PlayerController {
             if (browser && this.isInitialized && qualityRestartKey !== this.lastQualityRestartKey) {
                 this.log(' Quality profile changed, restarting stream...');
                 this.lastQualityRestartKey = qualityRestartKey;
+                // A new quality starts the stall history from zero.
+                this.withdrawStallQualityOffer();
+                this.stallOffer.reset();
                 this.restartStreamWithNewQuality();
             }
         });

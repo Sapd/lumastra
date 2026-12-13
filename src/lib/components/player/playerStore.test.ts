@@ -675,6 +675,18 @@ describe('setQualityProfile: audio-only is never persisted to the synced prefere
         expect(prefs.maxBitrateBps).toBe(4_000_000);
     });
 
+    it('persist:false switches the session but leaves the synced preference alone', () => {
+        playerStore.setQualityProfile(ORIGINAL_PROFILE);
+
+        playerStore.setQualityProfile(FIXED_4M_PROFILE, { persist: false });
+
+        expect(playerStore.qualityMode).toBe('fixed');
+        expect(playerStore.currentQualityProfile?.maxBitrate).toBe(4_000_000);
+        const prefs = getPreferences();
+        expect(prefs.qualityMode).toBe('original');
+        expect(prefs.maxBitrateBps).toBeNull();
+    });
+
     it('a user with original saved still has original after an audio-only session', () => {
         playerStore.setQualityProfile(ORIGINAL_PROFILE);
         playerStore.setQualityProfile(AUDIO_ONLY_PROFILE);

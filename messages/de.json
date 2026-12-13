@@ -13265,5 +13265,9 @@
     "downloads_zip_note_ios": "Öffne die ZIP-Datei in der Dateien-App, um sie zu entpacken.",
     "downloads_reason_zip_unavailable": "Einige Dateien dieses Downloads fehlen auf dem Server. Lade die Dateien stattdessen einzeln.",
     "downloads_reason_zip_too_large": "Zu viele oder zu große Dateien für eine ZIP-Datei. Lade eine Staffel nach der anderen.",
-    "downloads_more": "+{count} weitere"
+    "downloads_more": "+{count} weitere",
+    "player_stall_quality_title": "Die Wiedergabe stockt immer wieder.",
+    "player_stall_quality_body": "Eine niedrigere Qualität sollte flüssiger laufen. Deine gespeicherte Qualitätseinstellung bleibt unverändert.",
+    "player_stall_quality_switch": "Zu {label} wechseln",
+    "player_stall_quality_dismiss": "Original behalten"
 }
