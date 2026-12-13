@@ -1530,7 +1530,7 @@
 
     <!-- Close button -->
     <button
-        class="btn variant-ghost-surface center w-9 h-9 !p-0 rounded-full"
+        class="btn variant-ghost-surface center w-10 h-10 !p-0 rounded-full"
         onclick={handleClose}
         aria-label={m.close()}
         title={m.close()}>
@@ -1628,6 +1628,16 @@
         scrollbar-width: none;
         justify-content: flex-start;
         gap: 0.5rem;
+    }
+
+    /* One height for every button in the row. Text buttons were 40px, icon-only ones
+       (follow bell, "...", share) 36px, and the row aligns to the bottom, so their tops
+       stepped. Popover panels are portaled to <body>, so this never reaches menu items. */
+    .actions-scroller :global(:is(.btn, .btn-icon)) {
+        min-height: 2.5rem;
+    }
+    .actions-scroller :global(.btn-icon) {
+        min-width: 2.5rem;
     }
 
     .actions-scroller::-webkit-scrollbar {

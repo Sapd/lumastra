@@ -118,10 +118,19 @@
             opacity: 1;
         }
     }
+    /* Episode rows: the same 1.5rem box as the watched toggle beside it, so both icons sit on
+       one line (the row aligns to the top; a taller box pushed this icon below the eye). */
+    .download-reveal {
+        position: relative;
+        min-width: 1.5rem;
+        min-height: 1.5rem;
+    }
+    /* Touch: a bigger hit area without a bigger box. */
     @media (hover: none) {
-        .download-reveal {
-            min-width: 2.5rem;
-            min-height: 2.5rem;
+        .download-reveal::after {
+            content: '';
+            position: absolute;
+            inset: -0.5rem;
         }
     }
 </style>
