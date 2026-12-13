@@ -371,6 +371,17 @@ export class PlaybackSupersededError extends Error {
     }
 }
 
+/**
+ * The stall offer's reactive state, in its own object rather than a `$state`
+ * class field: tests build the controller with
+ * `Object.create(PlayerController.prototype)`, which skips class fields, and
+ * reading an uninitialized `$state` field throws. A missing object reads as
+ * "no offer" instead.
+ */
+class StallOfferUi {
+    offer: TranscodingProfile | null = $state(null);
+}
+
 export class PlayerController {
     // ---- Props (declared first so $derived fields can reference it) ----
     props!: VideoPlayerProps;
@@ -441,13 +452,16 @@ export class PlayerController {
     cancelTrigger: number = $state(0);
     showAutoplayMutedPrompt: boolean = $state(false);
     /** Lower profile offered after repeated stalls in Original quality, or null. */
-    stallQualityOffer: TranscodingProfile | null = $state(null);
+    private readonly stallOfferUi = new StallOfferUi();
+    get stallQualityOffer(): TranscodingProfile | null {
+        return this.stallOfferUi?.offer ?? null;
+    }
     /** Source (item + version) the visible offer was computed for. */
     private stallQualityOfferKey: string | undefined = undefined;
     private readonly stallOffer = new StallOfferTracker((profile) => {
         this.log(' Repeated stalls in Original quality, offering', profile.label);
         this.stallQualityOfferKey = this.stallOfferSourceKey();
-        this.stallQualityOffer = profile;
+        this.stallOfferUi.offer = profile;
     });
     /** The player muted itself (autoplay fallback); not saved as the user's mute. */
     mutedByAutoplayFallback = false;
@@ -1543,7 +1557,7 @@ export class PlayerController {
 
     clearStallTimer(): void {
         this.watchTogetherCtrl.clearStallTimer();
-        this.stallOffer.stallEnded();
+        this.stallOffer?.stallEnded();
     }
 
     /**
@@ -1552,7 +1566,7 @@ export class PlayerController {
      * tracker counts one stall once.
      */
     private noteStallForQualityOffer(): void {
-        this.stallOffer.stallStarted(() => this.stallOfferContext());
+        this.stallOffer?.stallStarted(() => this.stallOfferContext());
     }
 
     private stallOfferSourceKey(): string {
@@ -1606,7 +1620,7 @@ export class PlayerController {
     }
 
     private withdrawStallQualityOffer(): void {
-        this.stallQualityOffer = null;
+        if (this.stallOfferUi) this.stallOfferUi.offer = null;
         this.stallQualityOfferKey = undefined;
     }
 
@@ -1616,13 +1630,13 @@ export class PlayerController {
         const valid = this.stallQualityOfferStillValid();
         this.withdrawStallQualityOffer();
         if (!profile || !valid) return;
-        this.stallOffer.reset();
+        this.stallOffer?.reset();
         playerStore.setQualityProfile(profile, { persist: false });
     }
 
     dismissStallQualityOffer(): void {
         this.withdrawStallQualityOffer();
-        this.stallOffer.dismiss();
+        this.stallOffer?.dismiss();
     }
 
     clearSeekBufferingTimer(): void {
@@ -3847,7 +3861,7 @@ export class PlayerController {
                     });
                 },
                 onRebufferEnd: (position, _durationMs) => {
-                    this.stallOffer.stallEnded();
+                    this.stallOffer?.stallEnded();
                     const telemetry = this.ensureTelemetry();
                     if (telemetry) {
                         telemetry.recordRebufferEnd(position);
@@ -7152,7 +7166,7 @@ export class PlayerController {
     }
 
     onPlaying(): void {
-        this.stallOffer.stallEnded();
+        this.stallOffer?.stallEnded();
         if (this.reconnect?.getState() === 'terminal') return;
         if (this.awaitingTapPause) {
             // Started by any route (tap, OS controls, party): the user wants playback.
@@ -10177,7 +10191,7 @@ export class PlayerController {
 
     destroy(): void {
         this.navigationRequestRevision += 1;
-        this.stallOffer.reset();
+        this.stallOffer?.reset();
         this.withdrawStallQualityOffer();
         const heartbeat = this.liveTvHeartbeat;
         this.liveTvHeartbeat = null;
@@ -10388,7 +10402,7 @@ export class PlayerController {
                 this.lastQualityRestartKey = qualityRestartKey;
                 // A new quality starts the stall history from zero.
                 this.withdrawStallQualityOffer();
-                this.stallOffer.reset();
+                this.stallOffer?.reset();
                 this.restartStreamWithNewQuality();
             }
         });
