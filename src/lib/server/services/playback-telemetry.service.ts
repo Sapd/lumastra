@@ -637,6 +637,23 @@ class PlaybackTelemetryService {
                 continue;
             }
 
+            // An empty delivery window carries no measurement: value is then
+            // bytes over a 1 ms floor (bytes*8000), not a link rate. Its p50
+            // would become the session's effective bandwidth. Same rule as the
+            // web aggregator (no segments / non-positive transferMs -> no window).
+            if (event.type === 'delivery_window') {
+                const segments = Number(event.metadata?.segments);
+                const transferMs = Number(event.metadata?.transferMs);
+                if (!(segments > 0) || !(transferMs > 0)) {
+                    logger.debug('Dropping empty client delivery_window', {
+                        playSessionId: report.playSessionId,
+                        segments: event.metadata?.segments,
+                        transferMs: event.metadata?.transferMs,
+                    });
+                    continue;
+                }
+            }
+
             // Validate timestamp - must be within last 24 hours and not in the future
             let recordedAt: Date;
             if (

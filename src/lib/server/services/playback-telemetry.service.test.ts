@@ -124,6 +124,58 @@ describe('playbackTelemetryService.record — non-uuid play_session_id guard', (
 });
 
 /**
+ * Empty `delivery_window` events are dropped at ingest.
+ *
+ * Lumastra-iOS 1.0.1 (2612110950) sent windows with segments=0 / transferMs=0
+ * whose value was bytes*8000 (bytes over a 1 ms floor). The p50 of those became
+ * the session's effective bandwidth and corrupted health scoring.
+ */
+describe('playbackTelemetryService.recordClientReport — empty delivery_window guard', () => {
+    const VALID_UUID = 'aef86349-3899-4977-8f6c-e0abe73f1a14';
+    const pending = () =>
+        (playbackTelemetryService as unknown as { pendingEvents: unknown[] }).pendingEvents;
+    const report = (events: unknown[]) =>
+        ({
+            playSessionId: VALID_UUID,
+            clientType: 'ios',
+            events,
+        }) as unknown as Parameters<typeof playbackTelemetryService.recordClientReport>[0];
+
+    beforeEach(() => {
+        sqlCalls.length = 0;
+        nextCounts = [];
+        (playbackTelemetryService as unknown as { sql: unknown }).sql = null;
+        pending().length = 0;
+    });
+
+    it.each([
+        ['segments=0', { bytes: '964', segments: '0', transferMs: '0', mediaSec: '0.000' }],
+        ['transferMs=0', { bytes: '964', segments: '3', transferMs: '0', mediaSec: '6.000' }],
+        ['segments missing', { bytes: '964', transferMs: '120' }],
+        ['transferMs negative', { bytes: '964', segments: '2', transferMs: '-5' }],
+    ])('drops a window with %s', async (_name, metadata) => {
+        await playbackTelemetryService.recordClientReport(
+            report([{ type: 'delivery_window', value: 7_712_000, metadata }]),
+        );
+        expect(pending().length).toBe(0);
+    });
+
+    it('keeps a real window and non-delivery_window events', async () => {
+        await playbackTelemetryService.recordClientReport(
+            report([
+                {
+                    type: 'delivery_window',
+                    value: 20_000_000,
+                    metadata: { bytes: '10000000', segments: '5', transferMs: '4000' },
+                },
+                { type: 'buffer_health', value: 12, metadata: { segments: '0' } },
+            ]),
+        );
+        expect(pending().length).toBe(2);
+    });
+});
+
+/**
  * The delivery-interruptions penalty, asserted at the seam that owns it.
  *
  * `classifyDeliveryInterruption` is pure and already has its own tests, but it
