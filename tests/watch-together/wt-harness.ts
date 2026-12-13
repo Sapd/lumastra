@@ -37,6 +37,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from 'os';
 import { join } from 'path';
 import type postgres from 'postgres';
+import { WebSocket, WebSocketServer } from 'ws';
 import { outDir, webUrl, wtUsersFor } from './wt-env';
 import { connect, seedMovie, seedShow, type SeededMovie, type SeededShow } from './wt-seed';
 
@@ -831,12 +832,17 @@ export class Recorder {
  * attached with `noDefaults: true` skips that emulation. In `--headless=new` such a
  * browser has a real tab strip: activating another tab makes ours genuinely hidden,
  * and Page.setWebLifecycleState('frozen') then really stops its timers.
+ *
+ * Playwright 1.66 enables focus emulation in that context too (upstream #44101, "keep
+ * focus emulation with noDefaults"), so Playwright reaches Chromium through
+ * {@link focusEmulationRelay}, which drops that one command. Nothing else changes.
  */
 export class CdpBrowser {
     private constructor(
         readonly browser: Browser,
         private readonly proc: ChildProcess,
         private readonly profileDir: string,
+        private readonly relay: WebSocketServer,
     ) {}
 
     static async launch(extraArgs: string[] = []): Promise<CdpBrowser> {
@@ -876,8 +882,9 @@ export class CdpBrowser {
                 reject(new Error(`Chromium exited (${code}): ${buf.slice(0, 400)}`));
             });
         });
-        const browser = await chromium.connectOverCDP(ws, { noDefaults: true });
-        return new CdpBrowser(browser, proc, profileDir);
+        const relay = await focusEmulationRelay(ws);
+        const browser = await chromium.connectOverCDP(relayUrl(relay, ws), { noDefaults: true });
+        return new CdpBrowser(browser, proc, profileDir, relay);
     }
 
     get context(): BrowserContext {
@@ -899,11 +906,55 @@ export class CdpBrowser {
 
     async close(): Promise<void> {
         await this.browser.close().catch(() => {});
+        for (const client of this.relay.clients) client.terminate();
+        this.relay.close();
         this.proc.kill('SIGTERM');
         await sleep(300);
         if (this.proc.exitCode === null) this.proc.kill('SIGKILL');
         rmSync(this.profileDir, { recursive: true, force: true });
     }
+}
+
+/**
+ * A local WebSocket relay between Playwright and Chromium's DevTools endpoint that answers
+ * `Emulation.setFocusEmulationEnabled` itself (an empty success) instead of passing it on.
+ * Focus emulation pins `document.visibilityState` to 'visible', and since Playwright 1.66
+ * it is sent for every page, `noDefaults` or not. Measured on Chromium 160 (1.66's build):
+ * without the relay an activated other tab leaves ours 'visible'; through it, 'hidden'.
+ */
+async function focusEmulationRelay(upstreamUrl: string): Promise<WebSocketServer> {
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+    server.on('connection', (client) => {
+        const upstream = new WebSocket(upstreamUrl, {
+            perMessageDeflate: false,
+            maxPayload: 256 * 1024 * 1024,
+        });
+        const pending: string[] = [];
+        upstream.on('open', () => {
+            for (const text of pending.splice(0)) upstream.send(text);
+        });
+        upstream.on('message', (data) => client.send(data.toString()));
+        client.on('message', (data) => {
+            const text = data.toString();
+            const msg = JSON.parse(text) as { id?: number; sessionId?: string; method?: string };
+            if (msg.method === 'Emulation.setFocusEmulationEnabled') {
+                client.send(JSON.stringify({ id: msg.id, sessionId: msg.sessionId, result: {} }));
+                return;
+            }
+            if (upstream.readyState === WebSocket.OPEN) upstream.send(text);
+            else pending.push(text);
+        });
+        client.on('close', () => upstream.close());
+        upstream.on('close', () => client.close());
+        upstream.on('error', () => client.close());
+    });
+    return server;
+}
+
+function relayUrl(server: WebSocketServer, upstreamUrl: string): string {
+    const { port } = server.address() as { port: number };
+    return `ws://127.0.0.1:${port}${new URL(upstreamUrl).pathname}`;
 }
 
 // ---------------------------------------------------------------------------
