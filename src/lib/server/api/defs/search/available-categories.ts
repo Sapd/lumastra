@@ -238,7 +238,8 @@ export const def = defineEndpoint({
             // so an unrestricted caller and a denyAll caller can never collide the
             // way they did under scopedCacheKey's empty-suffix-for-unrestricted rule.
             // No locale dimension: this payload is booleans only, no localized text.
-            const cacheKey = `v2:available:${hasLiveTvPermission ? 'livetv' : 'no-livetv'}|${boundaryCacheKey(access)}`;
+            // v3: `anfragen` now follows Seerr's own configuration (see featureDerivedCategories).
+            const cacheKey = `v3:available:${hasLiveTvPermission ? 'livetv' : 'no-livetv'}|${boundaryCacheKey(access)}`;
 
             try {
                 const cached = await cache.get<AvailableCategories>(cacheKey);
