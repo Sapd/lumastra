@@ -21,6 +21,7 @@ import { json } from '@sveltejs/kit';
 import type { Sql } from 'postgres';
 import { defineEndpoint } from '$lib/server/api/define.js';
 import { features } from '$lib/server/config.js';
+import { jellyseerrClient } from '$lib/server/jellyseerr.js';
 import { Logger } from '$lib/server/utils/logger.js';
 import { cacheManager, CACHE_NAMESPACES } from '$lib/server/cache/index.js';
 import { LibraryType } from '$lib/server/plugins/kavita/types.js';
@@ -71,7 +72,10 @@ function featureDerivedCategories(hasLiveTvPermission: boolean): AvailableCatego
         manga: false,
         comic: false,
         audiobook: features.audiobooks,
-        anfragen: features.requests,
+        // Same gate as the Requests rows in /api/search (Seerr reachable), not the
+        // request-modal flag: otherwise the rows show while their "View all" filter
+        // is refused, and the overlay can never show more than three of them.
+        anfragen: jellyseerrClient.isConfigured(),
         tvchannel: features.liveTV && hasLiveTvPermission,
         music: false,
     };
