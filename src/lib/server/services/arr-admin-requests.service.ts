@@ -216,11 +216,111 @@ export async function listPendingRequests(): Promise<PendingRequestsOutcome> {
     };
 }
 
-export function decideRequest(
+export async function decideRequest(
     requestId: number,
     decision: 'approve' | 'decline',
 ): Promise<RequestDecisionResult> {
-    return decision === 'approve'
-        ? jellyseerrClient.approveRequest(requestId)
-        : jellyseerrClient.declineRequest(requestId);
+    const result =
+        decision === 'approve'
+            ? await jellyseerrClient.approveRequest(requestId)
+            : await jellyseerrClient.declineRequest(requestId);
+    // The request is no longer pending (or Seerr says it already was not): the nav
+    // badge must not keep counting it for up to a minute.
+    if (result.success || result.reason === 'not_pending') invalidatePendingRequestCount();
+    return result;
+}
+
+// ---------------------------------------------------------------------------
+// Pending count (admin nav badge)
+// ---------------------------------------------------------------------------
+
+/** The count is reused this long, so a busy admin UI never hammers Seerr. */
+const COUNT_TTL_MS = 60_000;
+/** A failed read is retried sooner. */
+const COUNT_FAILURE_TTL_MS = 15_000;
+/** A Seerr that never answers must not hold every caller forever. */
+const COUNT_TIMEOUT_MS = 8_000;
+
+export interface PendingRequestCount {
+    count: number;
+    /** Seerr listed more than we read: the real number is at least `count`. */
+    truncated: boolean;
+}
+
+interface CountCacheEntry {
+    at: number;
+    ttl: number;
+    value: PendingRequestCount | null;
+}
+
+let countCache: CountCacheEntry | null = null;
+let countInflight: Promise<PendingRequestCount | null> | null = null;
+/** Bumped on invalidation so a read that started before it cannot repopulate the cache. */
+let countGeneration = 0;
+
+/** Forget the cached count (after a decision, and in tests). */
+export function invalidatePendingRequestCount(): void {
+    countCache = null;
+    countInflight = null;
+    countGeneration += 1;
+}
+
+/** Test hook. */
+export const resetPendingCountCache = invalidatePendingRequestCount;
+
+async function readPendingCount(): Promise<PendingRequestCount | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), COUNT_TIMEOUT_MS);
+    });
+    try {
+        return await Promise.race([
+            jellyseerrClient
+                .getPendingRequestsForReview()
+                .then((listed): PendingRequestCount | null =>
+                    listed === null
+                        ? null
+                        : {
+                              // The rows the Requests page lists: same mapping, without title lookups.
+                              count: listed.requests.filter((req) => toItem(req, null) !== null)
+                                  .length,
+                              truncated: listed.truncated,
+                          },
+                )
+                .catch((): null => null),
+            timeout,
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/**
+ * Number of pending requests the Requests page would list, or null when Seerr is
+ * not configured, unreachable or too slow. Cached for about a minute (failures
+ * 15 s); concurrent callers share one Seerr call.
+ */
+export function getPendingRequestCount(): Promise<PendingRequestCount | null> {
+    if (countCache && Date.now() - countCache.at < countCache.ttl) {
+        return Promise.resolve(countCache.value);
+    }
+    if (countInflight) return countInflight;
+
+    const generation = countGeneration;
+    const inflight = readPendingCount()
+        .then((value) => {
+            if (generation === countGeneration) {
+                countCache = {
+                    at: Date.now(),
+                    ttl: value === null ? COUNT_FAILURE_TTL_MS : COUNT_TTL_MS,
+                    value,
+                };
+            }
+            return value;
+        })
+        .finally(() => {
+            if (countInflight === inflight) countInflight = null;
+        });
+    countInflight = inflight;
+    return inflight;
 }

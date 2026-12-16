@@ -11,7 +11,14 @@ const client = vi.hoisted(() => ({
 }));
 vi.mock('$lib/server/jellyseerr.js', () => ({ jellyseerrClient: client }));
 
-const { listPendingRequests, decideRequest, toItem, resetArrRequestDetailsCache } =
+const {
+    listPendingRequests,
+    decideRequest,
+    toItem,
+    resetArrRequestDetailsCache,
+    getPendingRequestCount,
+    invalidatePendingRequestCount,
+} =
     await import('./arr-admin-requests.service.js');
 
 function request(over: Record<string, unknown> = {}) {
@@ -215,5 +222,81 @@ describe('decideRequest', () => {
         expect(client.declineRequest).not.toHaveBeenCalled();
         await decideRequest(6, 'decline');
         expect(client.declineRequest).toHaveBeenCalledWith(6);
+    });
+});
+
+describe('pending count', () => {
+    const rows = (n: number) => Array.from({ length: n }, (_, i) => request({ id: i + 1 }));
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-16T12:00:00Z'));
+        invalidatePendingRequestCount();
+    });
+
+    it('counts exactly the rows the page lists (unusable rows are not counted)', async () => {
+        listed([...rows(2), request({ id: 0 }), request({ id: 9, type: 'music', media: {} })], true);
+        expect(await getPendingRequestCount()).toEqual({ count: 2, truncated: true });
+    });
+
+    it('is null when Seerr cannot be asked', async () => {
+        client.getPendingRequestsForReview.mockResolvedValue(null);
+        expect(await getPendingRequestCount()).toBeNull();
+    });
+
+    it('shares one Seerr call between concurrent and repeated reads, then expires after a minute', async () => {
+        listed(rows(3));
+        const [a, b] = await Promise.all([getPendingRequestCount(), getPendingRequestCount()]);
+        expect(a).toEqual({ count: 3, truncated: false });
+        expect(b).toEqual(a);
+        await getPendingRequestCount();
+        expect(client.getPendingRequestsForReview).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(59_000);
+        await getPendingRequestCount();
+        expect(client.getPendingRequestsForReview).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(2_000);
+        await getPendingRequestCount();
+        expect(client.getPendingRequestsForReview).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries a failed read sooner than a good one', async () => {
+        client.getPendingRequestsForReview.mockRejectedValue(new Error('down'));
+        expect(await getPendingRequestCount()).toBeNull();
+        vi.advanceTimersByTime(10_000);
+        await getPendingRequestCount();
+        expect(client.getPendingRequestsForReview).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(6_000);
+        listed(rows(1));
+        expect(await getPendingRequestCount()).toEqual({ count: 1, truncated: false });
+        expect(client.getPendingRequestsForReview).toHaveBeenCalledTimes(2);
+    });
+
+    it('gives up on a Seerr that never answers and does not stay stuck', async () => {
+        client.getPendingRequestsForReview.mockReturnValue(new Promise(() => undefined));
+        const first = getPendingRequestCount();
+        await vi.advanceTimersByTimeAsync(9_000);
+        expect(await first).toBeNull();
+        // The failure TTL passes and a later read asks again.
+        await vi.advanceTimersByTimeAsync(16_000);
+        listed(rows(2));
+        expect(await getPendingRequestCount()).toEqual({ count: 2, truncated: false });
+    });
+
+    it('forgets the cached count after a successful decision', async () => {
+        listed(rows(3));
+        await getPendingRequestCount();
+        client.approveRequest.mockResolvedValue({ success: true });
+        await decideRequest(1, 'approve');
+        listed(rows(2));
+        expect(await getPendingRequestCount()).toEqual({ count: 2, truncated: false });
+    });
+
+    it('keeps the cache after a decision that failed', async () => {
+        listed(rows(3));
+        await getPendingRequestCount();
+        client.declineRequest.mockResolvedValue({ success: false, reason: 'failed' });
+        await decideRequest(1, 'decline');
+        listed(rows(1));
+        expect(await getPendingRequestCount()).toEqual({ count: 3, truncated: false });
     });
 });

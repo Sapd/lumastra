@@ -22,6 +22,7 @@
     import type { AdminNavSection } from '$lib/config/admin-nav.js';
     import { adminNavPrefs } from '$lib/stores/admin-nav-prefs.store.svelte.js';
     import { sectionDot, sectionAttentionCount, pageAttentionDots } from './nav-status.js';
+    import AdminNavCount from './AdminNavCount.svelte';
     import AdminNavFlyout from './AdminNavFlyout.svelte';
     import { adminNavHover } from '$lib/stores/admin-nav-hover.svelte.js';
     import ModuleBadge from './ModuleBadge.svelte';
@@ -496,6 +497,7 @@
                                                 {#if p.privateModule}
                                                     <ModuleBadge compact />
                                                 {/if}
+                                                <AdminNavCount path={p.path} />
                                                 {#if pageDot?.show}
                                                     <span
                                                         class="page-dot {pageDot.colorClass}"

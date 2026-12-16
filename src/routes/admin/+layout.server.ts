@@ -21,6 +21,7 @@ import {
 } from '$lib/shared/uploadable-library-types.js';
 import { privateModuleSwitchedOn } from '$lib/server/private-modules-env.js';
 import { localsIsAdmin } from '$lib/server/auth/locals-admin.js';
+import { getAdminNavRequestCount } from '$lib/server/services/arr-admin-request-notices.service.js';
 
 const logger = Logger.for('AdminLegacyNav');
 
@@ -171,7 +172,14 @@ export const load: LayoutServerLoad = async ({ locals, parent, depends }) => {
     const showcaseEnabled = config.FEATURE_PUBLIC_SHOWCASE && privateModuleSwitchedOn('showcase');
     // Training assignments are part of the private 'assessment' module.
     const assessmentModuleOn = privateModuleSwitchedOn('assessment');
+    // Pending-request count for the "Requests" nav entry, STREAMED: the promise is
+    // not awaited, so a slow Seerr never holds up the admin shell. It never rejects
+    // and resolves to null for a moderator, with the flag off, or when Seerr is
+    // unavailable (the badge then stays hidden).
+    const arrPendingRequests = getAdminNavRequestCount(localsIsAdmin(locals)).catch(() => null);
+
     return {
+        arrPendingRequests,
         user: locals.user ? { ...locals.user, isAdmin: localsIsAdmin(locals) } : locals.user,
         // Use DB-authoritative isAdmin so manually promoted users see admin tabs
         isAdmin: localsIsAdmin(locals),

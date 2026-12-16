@@ -33,6 +33,7 @@ import {
 import { isRecord } from '$lib/utils/data-extraction.js';
 import { isReleaseStyleTitle } from '$lib/server/utils/episode-release-title.js';
 import { contentFreeAlert, type PushLocale } from './push-payload.js';
+import { arrRequestNoticeTitle } from '../arr-request-notice-text.js';
 
 export interface PushRichContent {
     title: string;
@@ -119,7 +120,25 @@ function requestAvailableContent(
  * a fabricated second line — `PushRichContent.body` is non-optional, and a
  * title-only announcement is a legitimate thing to send.
  */
-function adminBroadcastContent(payload: Record<string, unknown>): PushRichContent | null {
+function adminBroadcastContent(
+    payload: Record<string, unknown>,
+    locale: PushLocale,
+): PushRichContent | null {
+    // The admin "new request" notice stores its parts, not just finished text, so
+    // each reader sees it in their own locale. `title` stays as the baked fallback
+    // (and what the live SSE frame carries).
+    if (positiveInteger(payload.arrRequestId) !== null && typeof payload.arrRequester === 'string') {
+        return {
+            title: arrRequestNoticeTitle(
+                {
+                    requester: payload.arrRequester,
+                    title: typeof payload.arrTitle === 'string' ? payload.arrTitle : '',
+                },
+                locale,
+            ),
+            body: '',
+        };
+    }
     const title = nonEmptyString(payload.title);
     if (!title) return null;
     return { title, body: nonEmptyString(payload.body) ?? '' };
@@ -156,7 +175,7 @@ export function composePushContent(
             : kind === KIND_REQUEST_AVAILABLE
               ? requestAvailableContent(data, locale)
               : kind === KIND_ADMIN_BROADCAST
-                ? adminBroadcastContent(data)
+                ? adminBroadcastContent(data, locale)
                 : null;
 
     return rich ?? contentFreeAlert(kind, locale);

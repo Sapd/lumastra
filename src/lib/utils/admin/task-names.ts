@@ -80,6 +80,7 @@ const TASK_NAMES: Partial<Record<string, TaskNameMessage>> = {
     'play-session-cleanup': m.admin_task_name_play_session_cleanup,
     'plugin-update-check': m.admin_task_name_plugin_update_check,
     'lumastra-update-check': m.admin_task_name_lumastra_update_check,
+    'arr-request-notices': m.admin_task_name_arr_request_notices,
     'stage-sweep': m.admin_task_name_stage_sweep,
     'task-history-retention': m.admin_task_name_task_history_retention,
     'telemetry-cleanup': m.admin_task_name_telemetry_cleanup,

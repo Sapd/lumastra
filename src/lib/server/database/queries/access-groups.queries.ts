@@ -452,6 +452,17 @@ export async function countOtherEffectiveAdmins(
 }
 
 /**
+ * User ids of every active effective admin, by Formula A (see
+ * `readEffectiveAdminIds`). Moderators are not admins and are not listed.
+ */
+export async function listEffectiveAdminIds(
+    sql: postgres.Sql,
+    adminGroupNames: readonly string[],
+): Promise<string[]> {
+    return [...(await readEffectiveAdminIds(sql, adminGroupNames))];
+}
+
+/**
  * Count ALL active effective admins (no exclusion), by Formula A. Used by the
  * access-API guards, which make the change inside a transaction and then check
  * that at least one effective admin remains before committing.

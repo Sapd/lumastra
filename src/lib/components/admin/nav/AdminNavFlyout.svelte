@@ -12,6 +12,7 @@
     import { resolve } from '$lib/paths';
     import type { AdminNavSection } from '$lib/config/admin-nav.js';
     import type { NavStatusDot } from './nav-status.js';
+    import AdminNavCount from './AdminNavCount.svelte';
     import { sectionPageGroups } from '../admin-nav.utils.js';
     import ModuleBadge from './ModuleBadge.svelte';
     import { adminNavHover } from '$lib/stores/admin-nav-hover.svelte.js';
@@ -104,6 +105,7 @@
                                 {#if p.privateModule}
                                     <ModuleBadge compact />
                                 {/if}
+                                <AdminNavCount path={p.path} />
                                 {#if dot?.show}
                                     <span class="page-dot {dot.colorClass}" aria-hidden="true"
                                     ></span>

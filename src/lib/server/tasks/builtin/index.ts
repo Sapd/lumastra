@@ -159,6 +159,7 @@ async function initializeBuiltins(): Promise<void> {
         ['telemetry-cleanup', () => import('./native/telemetry-cleanup.js')],
         ['plugin-update-check', () => import('./native/plugin-update-check.js')],
         ['lumastra-update-check', () => import('./native/lumastra-update-check.js')],
+        ['arr-request-notices', () => import('./native/arr-request-notices.js')],
         ['music-transcode-cache-reaper', () => import('./native/music-transcode-cache-reaper.js')],
         ['valkey-memory-monitor', () => import('./native/valkey-memory-monitor.js')],
         // Wave 2E native migrations

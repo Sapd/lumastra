@@ -73,6 +73,38 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+describe('AdminSidebar — pending request count', () => {
+    async function openRequests(data: Record<string, unknown>): Promise<HTMLElement> {
+        pageStore.set({ url: new URL('http://localhost/admin/requests'), data: { navPins: [], ...data } });
+        adminNavPrefs.initFromStorage('alice');
+        adminNavPrefs.applyBreakpoint(false);
+        render(AdminSidebar, { sections });
+        await tick();
+        return nav().querySelector<HTMLElement>('a.page-link[href="/admin/requests"]')!;
+    }
+
+    it('shows the count on the Requests row only', async () => {
+        const row = await openRequests({ arrPendingRequests: { count: 7, truncated: false } });
+        expect(within(row).getByTestId('admin-nav-requests-count').textContent).toBe('7');
+        expect(nav().querySelectorAll('[data-testid="admin-nav-requests-count"]')).toHaveLength(1);
+    });
+
+    it('shows the streamed count once its promise resolves', async () => {
+        const row = await openRequests({
+            arrPendingRequests: Promise.resolve({ count: 2, truncated: false }),
+        });
+        await tick();
+        await Promise.resolve();
+        await tick();
+        expect(within(row).getByTestId('admin-nav-requests-count').textContent).toBe('2');
+    });
+
+    it('shows nothing without a count (moderator, flag off)', async () => {
+        const row = await openRequests({ arrPendingRequests: null });
+        expect(within(row).queryByTestId('admin-nav-requests-count')).toBeNull();
+    });
+});
+
 describe('AdminSidebar — sub-pages in the full sidebar', () => {
     it('lists the active section pages and marks exactly the current page', async () => {
         await setup('/admin/tasks/runs');

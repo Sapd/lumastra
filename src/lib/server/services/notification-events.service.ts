@@ -357,6 +357,13 @@ export async function publishUserEvent(opts: {
      * next broadcast — which does want a push — would have to undo it.
      */
     skipPush?: boolean;
+    /**
+     * Skip the user's own outbound webhook (step 5) for THIS call. For notices
+     * that carry other people's names (the admin "new request" notice) and are
+     * meant for the in-app inbox only. Operator forwarding (step 5b) is already
+     * limited to `FORWARDABLE_KINDS`, which excludes `admin.broadcast`.
+     */
+    skipWebhook?: boolean;
     /** Only this device's stream gets the frame; see {@link UserEventPayload.targetDeviceSessionId}. */
     targetDeviceSessionId?: string;
     /**
@@ -506,7 +513,7 @@ export async function publishUserEvent(opts: {
     //
     // Last, and never awaited by anything the caller depends on: the durable row
     // and the live frame are the product, this is a fan-out on top of them.
-    if (persisted === 'inserted') {
+    if (persisted === 'inserted' && !opts.skipWebhook) {
         await enqueueUserNotificationWebhook({
             userId: opts.userId,
             kind: opts.kind,

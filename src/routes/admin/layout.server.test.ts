@@ -71,6 +71,11 @@ vi.mock('$lib/server/database/queries/admin-ui-prefs.queries.js', () => ({
     getAdminUiPrefs: async () => null,
 }));
 
+const mockNavRequestCount = vi.fn();
+vi.mock('$lib/server/services/arr-admin-request-notices.service.js', () => ({
+    getAdminNavRequestCount: (...a: unknown[]) => mockNavRequestCount(...a),
+}));
+
 const { load } = await import('./+layout.server.js');
 
 type LoadResult = {
@@ -97,6 +102,7 @@ beforeEach(() => {
     mockGetNavPins.mockResolvedValue([]);
     mockUpdateNavPinHref.mockResolvedValue(undefined);
     mockLoadProviderSearchIndex.mockResolvedValue([]);
+    mockNavRequestCount.mockResolvedValue(null);
 });
 
 describe('/admin layout load: admin *arr tools flag', () => {
@@ -108,6 +114,37 @@ describe('/admin layout load: admin *arr tools flag', () => {
         flags.arrTools = on;
         const { features } = await runLoad();
         expect(features.arrAdminTools).toBe(on);
+    });
+});
+
+describe('/admin layout load: pending request count for the nav', () => {
+    type Streamed = { arrPendingRequests: Promise<unknown> };
+
+    it('streams the count, asking as a full admin', async () => {
+        mockNavRequestCount.mockResolvedValue({ count: 3, truncated: false });
+        const data = (await runLoad(true)) as unknown as Streamed;
+        await expect(data.arrPendingRequests).resolves.toEqual({ count: 3, truncated: false });
+        expect(mockNavRequestCount).toHaveBeenCalledWith(true);
+    });
+
+    it('does not wait for a count that never settles', async () => {
+        mockNavRequestCount.mockReturnValue(new Promise(() => undefined));
+        const outcome = await Promise.race([
+            runLoad(true).then(() => 'loaded'),
+            new Promise((r) => setTimeout(() => r('blocked'), 500)),
+        ]);
+        expect(outcome).toBe('loaded');
+    });
+
+    it('a non-admin is redirected before any count is asked', async () => {
+        await expect(runLoad(false)).rejects.toSatisfy(isRedirect);
+        expect(mockNavRequestCount).not.toHaveBeenCalled();
+    });
+
+    it('a failing count read resolves to null instead of failing the shell', async () => {
+        mockNavRequestCount.mockRejectedValue(new Error('seerr down'));
+        const data = (await runLoad(true)) as unknown as Streamed;
+        await expect(data.arrPendingRequests).resolves.toBeNull();
     });
 });
 

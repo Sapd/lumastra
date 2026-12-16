@@ -13,6 +13,7 @@
     import * as m from '$lib/paraglide/messages.js';
     import type { AdminNavSection } from '$lib/config/admin-nav.js';
     import { sectionDot } from './nav-status.js';
+    import AdminNavCount from './AdminNavCount.svelte';
     import ModuleBadge from './ModuleBadge.svelte';
     import { resolveActiveNavPath, isPinActive, type AdminNavPin } from '../admin-nav.utils.js';
 
@@ -110,6 +111,7 @@
                                     {#if p.privateModule}
                                         <ModuleBadge compact />
                                     {/if}
+                                    <AdminNavCount path={p.path} />
                                 </a>
                             </li>
                         {/each}

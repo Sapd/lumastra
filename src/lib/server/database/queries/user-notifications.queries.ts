@@ -197,6 +197,32 @@ export async function hasCoalescedNotificationToday(
     return rows.length > 0;
 }
 
+/** How far back {@link hasRecentNotificationWithCoalesceKey} looks. */
+export const COALESCE_PROBE_WINDOW_DAYS = 7;
+
+/**
+ * Whether this user holds a row of `kind` with this coalesce key created within
+ * the last {@link COALESCE_PROBE_WINDOW_DAYS} days. Unlike
+ * {@link hasCoalescedNotificationToday} it is not a per-day probe, but it is
+ * bounded: an id reused after a source reinstall is not suppressed for the
+ * whole 30-day row lifetime.
+ */
+export async function hasRecentNotificationWithCoalesceKey(
+    sql: postgres.Sql,
+    probe: CoalescedNotificationProbe,
+): Promise<boolean> {
+    const rows = await sql<{ one: number }[]>`
+        SELECT 1 AS one
+        FROM user_notifications
+        WHERE user_id = ${probe.userId}::uuid
+          AND kind = ${probe.kind}
+          AND coalesce_key = ${probe.coalesceKey}
+          AND created_at > now() - make_interval(days => ${COALESCE_PROBE_WINDOW_DAYS})
+        LIMIT 1
+    `;
+    return rows.length > 0;
+}
+
 // ---------------------------------------------------------------------------
 // List / paginate
 // ---------------------------------------------------------------------------
