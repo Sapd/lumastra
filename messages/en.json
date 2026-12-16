@@ -13255,6 +13255,8 @@
     "admin_requests_language_original": "Original language",
     "admin_requests_language_any": "Any language",
     "admin_requests_option_preselected": "Preselected for {language}",
+    "admin_requests_language_dual": "{language} + original audio (DL)",
+    "admin_requests_option_preselected_dual": "Preselected: dual-language profile (DL)",
     "admin_requests_option_no_profile_for": "No quality profile targets {language}.",
     "admin_drift_refresh": "Refresh",
     "admin_drift_retry": "Try again",

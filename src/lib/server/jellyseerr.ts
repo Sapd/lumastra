@@ -187,7 +187,53 @@ export interface JellyseerrUser {
     displayName: string;
     jellyfinUserId?: string;
     jellyfinUsername?: string;
+    /** Seerr permission bits (ADMIN 2, MANAGE_REQUESTS 16, AUTO_APPROVE 128, …). */
+    permissions?: number;
 }
+
+/**
+ * Seerr permission bits that run Seerr itself (ADMIN 2, MANAGE_REQUESTS 16). A name-only
+ * match never acts as such an account for a non-admin Lumastra caller. Auto-approve alone
+ * is a normal per-user setting (a family member) and stays allowed.
+ */
+const PRIVILEGED_SEERR_PERMISSIONS = 2 | 16;
+
+/** How a Lumastra user is matched to the Seerr account Lumastra acts as. */
+export interface ActingMatchOptions {
+    /** The Lumastra caller is an admin: a name-only match to a privileged account is allowed. */
+    callerIsAdmin: boolean;
+}
+
+/**
+ * The Seerr account for a Lumastra username, or null.
+ *  - The Jellyfin link (`jellyfinUsername`, not editable by the user) first: one match wins,
+ *    several are ambiguous (null).
+ *  - Else Seerr's username or display name, which its users can edit.
+ *    For reads: the first match, as before.
+ *    For acting as the user (`acting`): only a single match, and never a Seerr admin or
+ *    request manager unless the Lumastra caller is an admin, so a look-alike name cannot
+ *    borrow the owner's account.
+ */
+export function matchSeerrUser(
+    users: readonly JellyseerrUser[],
+    username: string,
+    acting?: ActingMatchOptions,
+): JellyseerrUser | null {
+    const target = username.toLowerCase();
+    const strong = users.filter((u) => u.jellyfinUsername?.toLowerCase() === target);
+    if (strong.length === 1) return strong[0];
+    if (strong.length > 1) return acting ? null : strong[0];
+    const weak = users.filter(
+        (u) => u.username?.toLowerCase() === target || u.displayName?.toLowerCase() === target,
+    );
+    if (!acting) return weak[0] ?? null;
+    if (weak.length !== 1) return null;
+    const privileged = ((weak[0].permissions ?? 0) & PRIVILEGED_SEERR_PERMISSIONS) !== 0;
+    return privileged && !acting.callerIsAdmin ? null : weak[0];
+}
+
+/** Seerr reads at most this many user pages (100 each). */
+const USER_PAGES_MAX = 50;
 
 export interface JellyseerrQuota {
     movie: {
@@ -282,6 +328,8 @@ export interface CreateRequestResult {
     success: boolean;
     requestId?: number;
     nothingToRequest?: boolean;
+    /** Seerr refused (403): this user may not request this. */
+    forbidden?: boolean;
     error?: string;
 }
 
@@ -460,11 +508,17 @@ class JellyseerrClient {
 
         const promise = (async () => {
             try {
-                const response = await this.makeRequest<{
-                    pageInfo: JellyseerrPageInfo;
-                    results: JellyseerrUser[];
-                }>(`/user?take=100`);
-                const users = response.results || [];
+                // Every page: a user past the first 100 must still be found.
+                const users: JellyseerrUser[] = [];
+                for (let page = 0; page < USER_PAGES_MAX; page++) {
+                    const response = await this.makeRequest<{
+                        pageInfo: JellyseerrPageInfo;
+                        results: JellyseerrUser[];
+                    }>(`/user?take=100&skip=${page * 100}`);
+                    const results = response.results || [];
+                    users.push(...results);
+                    if (results.length < 100) break;
+                }
                 this.usersCache = { key, at: Date.now(), users };
                 return users;
             } catch (error) {
@@ -544,6 +598,7 @@ class JellyseerrClient {
      */
     async resolveUserLink(
         username: string,
+        acting?: ActingMatchOptions,
     ): Promise<
         | { state: 'linked'; user: JellyseerrUser }
         | { state: 'not_linked' }
@@ -552,15 +607,7 @@ class JellyseerrClient {
         if (!this.isConfigured()) return { state: 'unavailable' };
         try {
             const users = await this.getUsers();
-            const target = username.toLowerCase();
-            let user = users.find((u) => u.jellyfinUsername?.toLowerCase() === target);
-            if (!user) {
-                user = users.find(
-                    (u) =>
-                        u.username?.toLowerCase() === target ||
-                        u.displayName?.toLowerCase() === target,
-                );
-            }
+            const user = matchSeerrUser(users, username, acting);
             if (user) return { state: 'linked', user };
             return { state: 'not_linked' };
         } catch (error) {
@@ -667,22 +714,32 @@ class JellyseerrClient {
         try {
             // Seerr leaves `limit` and `days` out for a user without a quota of its own.
             // A missing limit means 0 (unlimited), as Seerr treats it.
-            type RawQuota = { days?: number; limit?: number; used?: number; restricted?: boolean };
-            const response = await this.makeRequest<{ movie?: RawQuota; tv?: RawQuota }>(
+            // Anything that is not a non-negative number counts as missing.
+            type RawQuota = {
+                days?: unknown;
+                limit?: unknown;
+                used?: unknown;
+                restricted?: unknown;
+            };
+            const response = await this.makeRequest<{ movie?: RawQuota; tv?: RawQuota } | null>(
                 `/user/${userId}/quota`,
             );
+            const count = (value: unknown): number =>
+                typeof value === 'number' && Number.isFinite(value) && value > 0
+                    ? Math.floor(value)
+                    : 0;
             const normalise = (raw: RawQuota | undefined): JellyseerrQuota['movie'] => {
-                const limit = raw?.limit ?? 0;
-                const used = raw?.used ?? 0;
+                const limit = count(raw?.limit);
+                const used = count(raw?.used);
                 return {
-                    days: raw?.days ?? 0,
+                    days: count(raw?.days),
                     limit,
                     used,
-                    restricted: raw?.restricted ?? false,
+                    restricted: raw?.restricted === true,
                     remaining: limit === 0 ? Infinity : Math.max(0, limit - used),
                 };
             };
-            return { movie: normalise(response.movie), tv: normalise(response.tv) };
+            return { movie: normalise(response?.movie), tv: normalise(response?.tv) };
         } catch (error) {
             this.handleError(`getUserQuota ${userId}`, error);
             return null;
@@ -700,6 +757,11 @@ class JellyseerrClient {
     ): Promise<CreateRequestResult> {
         if (!this.isConfigured()) {
             return { success: false, error: 'Jellyseerr not configured' };
+        }
+        // Seerr reads a non-numeric X-API-User as user 1 (its admin): never send one.
+        if (!Number.isSafeInteger(userId) || userId <= 0) {
+            logger.warn('Refusing a request for an invalid Seerr user id', { mediaType, tmdbId });
+            return { success: false, error: 'User not found in Jellyseerr' };
         }
 
         try {
@@ -746,11 +808,29 @@ class JellyseerrClient {
                     : { success: false, error: 'Failed to create request' };
             }
 
+            const requestedBy = (response as { requestedBy?: { id?: unknown } }).requestedBy?.id;
+            if (typeof requestedBy === 'number' && requestedBy !== userId) {
+                logger.error('Seerr filed the request under another user than asked', {
+                    requestId: response.id,
+                    expected: userId,
+                    actual: requestedBy,
+                });
+            }
             return {
                 success: true,
                 requestId: response.id,
             };
         } catch (error) {
+            // The user's own Seerr rights apply: 403 means this user may not request this
+            // (no request permission for the kind or 4K, or the Seerr quota is used up).
+            if (error instanceof SeerrHttpError && error.status === 403) {
+                logger.info('Seerr refused the request for this user', {
+                    mediaType,
+                    tmdbId,
+                    userId,
+                });
+                return { success: false, forbidden: true, error: 'Not permitted by Seerr' };
+            }
             // Seerr answers 409 (DuplicateMediaRequestError) for a movie, or a
             // whole show, that already has an open request.
             if (error instanceof SeerrHttpError && error.status === 409) {
@@ -1114,6 +1194,29 @@ class JellyseerrClient {
     }
 
     /**
+     * The title's original language as TMDB gives it through Seerr (`en`, `ja`), null when
+     * TMDB names none, undefined when Seerr could not be read.
+     */
+    async getOriginalLanguage(
+        type: 'movie' | 'tv',
+        tmdbId: number,
+    ): Promise<string | null | undefined> {
+        if (!this.isConfigured()) return undefined;
+        try {
+            const details = await this.makeRequest<{ originalLanguage?: unknown } | null>(
+                `/${type}/${tmdbId}`,
+            );
+            const raw = details?.originalLanguage;
+            const code = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+            if (!/^[a-z]{2}$/.test(code) || code === 'xx') return null; // xx: TMDB's "no language"
+            return code === 'cn' ? 'zh' : code; // cn: TMDB's Cantonese
+        } catch (error) {
+            this.handleError('getOriginalLanguage', error);
+            return undefined;
+        }
+    }
+
+    /**
      * Get season request status for a TV show
      * Returns info about which seasons are requested/available
      *
@@ -1284,25 +1387,34 @@ class JellyseerrClient {
      * Create a request by username.
      * Convenience method that combines user lookup and request creation.
      */
+    /**
+     * Create a request as the Seerr account of `username`, matched with the strict acting
+     * rules (`matchSeerrUser`). `seerrUserId`: the account the caller already resolved
+     * with those rules, so the quota check and the request use the same account.
+     */
     async createRequestForUser(
         tmdbId: number,
         mediaType: 'movie' | 'tv',
         username: string,
         seasons?: number[],
+        opts: { seerrUserId?: number; callerIsAdmin?: boolean } = {},
     ): Promise<CreateRequestResult> {
         if (!this.isConfigured()) {
             return { success: false, error: 'Jellyseerr not configured' };
         }
 
         try {
-            const user = await this.getUserByUsername(username);
-            if (!user) {
-                return {
-                    success: false,
-                    error: 'User not found in Jellyseerr',
-                };
+            let userId = opts.seerrUserId;
+            if (userId === undefined) {
+                const link = await this.resolveUserLink(username, {
+                    callerIsAdmin: opts.callerIsAdmin === true,
+                });
+                if (link.state !== 'linked') {
+                    return { success: false, error: 'User not found in Jellyseerr' };
+                }
+                userId = link.user.id;
             }
-            return this.createRequest(tmdbId, mediaType, user.id, seasons);
+            return this.createRequest(tmdbId, mediaType, userId, seasons);
         } catch (error) {
             // Generic, user-safe error — detail is logged via handleError.
             this.handleError('createRequestForUser', error);

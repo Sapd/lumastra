@@ -122,10 +122,44 @@ describe('jellyseerr.ts JellyseerrClient — redirect policy (C29)', () => {
         });
     });
 
+    it('reads a missing, empty or malformed quota as unlimited zeros', async () => {
+        for (const body of [null, {}, { tv: { limit: 'x', used: -3, days: 'y' } }]) {
+            stubA = await startServer((_req, res) => {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(body));
+            });
+            const client = await loadClient(stubA.url);
+            const zero = { limit: 0, days: 0, used: 0, remaining: Infinity, restricted: false };
+            expect(await client.getUserQuota(2), JSON.stringify(body)).toEqual({
+                movie: zero,
+                tv: zero,
+            });
+            await closeServer(stubA.server);
+        }
+        stubA = await startServer((_req, res) => res.end('{}'));
+    });
+
+    it('reads every page of Seerr users, not only the first 100', async () => {
+        const page = (from: number, n: number) =>
+            Array.from({ length: n }, (_, i) => ({ id: from + i, username: `u${from + i}` }));
+        stubA = await startServer((req, res) => {
+            const skip = Number(new URL(req.url ?? '', 'http://x').searchParams.get('skip'));
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(
+                JSON.stringify({ pageInfo: {}, results: skip === 0 ? page(1, 100) : page(101, 5) }),
+            );
+        });
+        const client = await loadClient(stubA.url);
+        const users = await client.getUsers();
+        expect(users).toHaveLength(105);
+        expect((await client.resolveUserLink('u104')).state).toBe('linked');
+        expect(stubA.requestCount()).toBe(2);
+    });
+
     it('follows a same-origin redirect', async () => {
         stubA = await startServer((req, res) => {
-            if (req.url === '/api/v1/user?take=100') {
-                res.writeHead(302, { Location: '/api/v1/user?take=100&moved=1' });
+            if (req.url === '/api/v1/user?take=100&skip=0') {
+                res.writeHead(302, { Location: '/api/v1/user?take=100&skip=0&moved=1' });
                 res.end();
                 return;
             }
@@ -281,6 +315,35 @@ describe('jellyseerr.ts JellyseerrClient — nothing left to request', () => {
         expect((init?.headers as Record<string, string>)['X-API-User']).toBe('7');
         // A body userId would make Seerr judge auto-approval by the admin's rights.
         expect(JSON.parse(String(init?.body))).toEqual({ mediaType: 'movie', mediaId: 603 });
+    });
+
+    it('never sends a non-numeric or non-positive Seerr user id (Seerr would read it as its admin)', async () => {
+        const client = await clientAnswering(201, { id: 9, status: 1 });
+        for (const id of [Number.NaN, 0, -1, 1.5]) {
+            expect(await client.createRequest(603, 'movie', id)).toEqual({
+                success: false,
+                error: 'User not found in Jellyseerr',
+            });
+        }
+        const { fetchWithTimeout } = await import('$lib/server/utils/fetch-utils.js');
+        expect(vi.mocked(fetchWithTimeout)).not.toHaveBeenCalled();
+    });
+
+    it("reports Seerr's 403 as forbidden for this user, not as already requested", async () => {
+        const client = await clientAnswering(403, { message: 'You do not have permission' });
+        expect(await client.createRequest(603, 'movie', 7)).toEqual({
+            success: false,
+            forbidden: true,
+            error: 'Not permitted by Seerr',
+        });
+    });
+
+    it('sends X-API-User only on the request it creates, not on admin calls', async () => {
+        const client = await clientAnswering(200, { movie: {}, tv: {} });
+        await client.getUserQuota(7);
+        const { fetchWithTimeout } = await import('$lib/server/utils/fetch-utils.js');
+        const init = vi.mocked(fetchWithTimeout).mock.calls[0]?.[1];
+        expect(init?.headers).not.toHaveProperty('X-API-User');
     });
 
     it("reports Seerr's 202 'No seasons available to request' as nothing to request, not a created request", async () => {
@@ -567,8 +630,16 @@ describe('jellyseerr.ts JellyseerrClient — retry, options update and service l
                 ? { status: 200, body: { id: 8, status: 1 } }
                 : { status: 200, body: { id: 8, status: 2 } },
         );
-        const update = { mediaType: 'tv' as const, seasons: [1, 2], serverId: 2, profileId: 5, rootFolder: '/tv' };
-        await expect(client.approveRequestWithOptions(8, update)).resolves.toEqual({ success: true });
+        const update = {
+            mediaType: 'tv' as const,
+            seasons: [1, 2],
+            serverId: 2,
+            profileId: 5,
+            rootFolder: '/tv',
+        };
+        await expect(client.approveRequestWithOptions(8, update)).resolves.toEqual({
+            success: true,
+        });
         expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual([
             'PUT /api/v1/request/8',
             'POST /api/v1/request/8/approve',
@@ -614,7 +685,10 @@ describe('jellyseerr.ts JellyseerrClient — retry, options update and service l
     it('approves when the saved seasons equal the chosen ones', async () => {
         const client = await clientWith((req) =>
             req.method === 'PUT'
-                ? { status: 200, body: { id: 8, seasons: [{ seasonNumber: 2 }, { seasonNumber: 1 }] } }
+                ? {
+                      status: 200,
+                      body: { id: 8, seasons: [{ seasonNumber: 2 }, { seasonNumber: 1 }] },
+                  }
                 : { status: 200, body: { id: 8, status: 2 } },
         );
         await expect(
@@ -628,7 +702,10 @@ describe('jellyseerr.ts JellyseerrClient — retry, options update and service l
         [401, 'unauthorized'],
         [409, 'not_pending'],
     ] as const)('maps a Seerr %i on the PUT to %s and never approves', async (status, reason) => {
-        const client = await clientWith(() => ({ status, body: { message: 'Series Quota exceeded.' } }));
+        const client = await clientWith(() => ({
+            status,
+            body: { message: 'Series Quota exceeded.' },
+        }));
         await expect(
             client.approveRequestWithOptions(8, { mediaType: 'tv', seasons: [1] }),
         ).resolves.toEqual({ success: false, reason });
@@ -636,7 +713,10 @@ describe('jellyseerr.ts JellyseerrClient — retry, options update and service l
     });
 
     it('maps a Seerr 400 on the PUT to an invalid seasons choice', async () => {
-        const client = await clientWith(() => ({ status: 400, body: { message: 'Missing seasons' } }));
+        const client = await clientWith(() => ({
+            status: 400,
+            body: { message: 'Missing seasons' },
+        }));
         await expect(
             client.approveRequestWithOptions(8, { mediaType: 'tv', seasons: [1] }),
         ).resolves.toEqual({ success: false, reason: 'invalid_option', field: 'seasons' });
@@ -653,7 +733,9 @@ describe('jellyseerr.ts JellyseerrClient — retry, options update and service l
         vi.resetModules();
 
         const there = await clientWith((req) =>
-            req.method === 'PUT' ? { status: 404, body: {} } : { status: 200, body: { id: 8, status: 1 } },
+            req.method === 'PUT'
+                ? { status: 404, body: {} }
+                : { status: 200, body: { id: 8, status: 1 } },
         );
         await expect(
             there.approveRequestWithOptions(8, { mediaType: 'movie', serverId: 1, profileId: 2 }),
@@ -722,7 +804,11 @@ describe('jellyseerr.ts JellyseerrClient — retry, options update and service l
                 ? { status: 200, body: [{ id: 1, name: 'A', is4k: false, isDefault: true }] }
                 : {
                       status: 200,
-                      body: { server: { id: 1, name: 'A' }, profiles: [{ id: 3, name: 'HD' }], rootFolders: [{ path: '/tv' }] },
+                      body: {
+                          server: { id: 1, name: 'A' },
+                          profiles: [{ id: 3, name: 'HD' }],
+                          rootFolders: [{ path: '/tv' }],
+                      },
                   },
         );
         await expect(client.getServiceServers('sonarr')).resolves.toHaveLength(1);
@@ -730,6 +816,48 @@ describe('jellyseerr.ts JellyseerrClient — retry, options update and service l
             profiles: [{ id: 3, name: 'HD' }],
             rootFolders: [{ path: '/tv' }],
         });
-        expect(seen.map((r) => r.url)).toEqual(['/api/v1/service/sonarr', '/api/v1/service/sonarr/1']);
+        expect(seen.map((r) => r.url)).toEqual([
+            '/api/v1/service/sonarr',
+            '/api/v1/service/sonarr/1',
+        ]);
+    });
+});
+
+describe('matchSeerrUser', () => {
+    const load = async () => (await import('./jellyseerr.js')).matchSeerrUser;
+    const u = (id: number, over: Record<string, unknown> = {}) =>
+        ({ id, email: `${id}@x`, displayName: `user${id}`, ...over }) as never;
+
+    it('takes a single Jellyfin link first, for reads and for acting', async () => {
+        const match = await load();
+        const users = [u(1, { displayName: 'anna' }), u(2, { jellyfinUsername: 'Anna' })];
+        expect(match(users, 'anna')?.id).toBe(2);
+        expect(match(users, 'anna', { callerIsAdmin: false })?.id).toBe(2);
+    });
+
+    it('refuses an ambiguous match when acting', async () => {
+        const match = await load();
+        const twoLinks = [u(1, { jellyfinUsername: 'anna' }), u(2, { jellyfinUsername: 'ANNA' })];
+        expect(match(twoLinks, 'anna', { callerIsAdmin: false })).toBeNull();
+        const twoNames = [u(1, { username: 'anna' }), u(2, { displayName: 'Anna' })];
+        expect(match(twoNames, 'anna', { callerIsAdmin: true })).toBeNull();
+        expect(match(twoNames, 'anna')?.id).toBe(1);
+    });
+
+    it('never acts as a Seerr admin or request manager matched only by an editable name, unless the caller is an admin', async () => {
+        const match = await load();
+        for (const permissions of [2, 16, 2 | 32, 16 | 128]) {
+            const users = [u(1, { displayName: 'boss', permissions })];
+            expect(match(users, 'boss', { callerIsAdmin: false }), String(permissions)).toBeNull();
+            expect(match(users, 'boss', { callerIsAdmin: true })?.id).toBe(1);
+            expect(match(users, 'boss')?.id).toBe(1);
+        }
+        // A plain or auto-approve user (a family member) still matches by name.
+        for (const permissions of [32, 32 | 128, 32 | 256 | 512]) {
+            expect(
+                match([u(1, { username: 'kid', permissions })], 'kid', { callerIsAdmin: false })
+                    ?.id,
+            ).toBe(1);
+        }
     });
 });

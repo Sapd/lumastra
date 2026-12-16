@@ -14,7 +14,7 @@
         ArrRequestOptions,
     } from '$lib/schemas/admin-arr-requests';
     import * as m from '$lib/paraglide/messages.js';
-    import { languageLabel } from './language-labels';
+    import { languageLabel, profileLabel } from './language-labels';
 
     interface Props {
         item: ArrPendingRequest;
@@ -53,6 +53,9 @@
         const own = data.current.serverId;
         return own !== null && !data.servers.some((s) => s.id === own);
     });
+    const suggestedIsDual = $derived(
+        server?.profiles.find((p) => p.id === server?.suggestedProfileId)?.dualLanguage === true,
+    );
     const seasonsMissing = $derived(item.mediaType === 'tv' && seasons.size === 0);
 
     /** Switch to the profile that targets the wished language, when the server names one. */
@@ -206,13 +209,17 @@
                         onchange={(e) => (profileId = Number(e.currentTarget.value))}>
                         {#each server?.profiles ?? [] as p (p.id)}
                             <option value={p.id} selected={p.id === profileId}>
-                                {p.language ? `${p.name} · ${languageLabel(p.language)}` : p.name}
+                                {profileLabel(p)}
                             </option>
                         {/each}
                     </select>
-                    {#if preselected && profileId === server?.suggestedProfileId && data.wishLanguage}
+                    {#if preselected && profileId === server?.suggestedProfileId && (data.wishLanguage || suggestedIsDual)}
                         <span class="block text-xs text-surface-400" data-testid="profile-preselected">
-                            {m.admin_requests_option_preselected({ language: languageLabel(data.wishLanguage) })}
+                            {#if suggestedIsDual}
+                                {m.admin_requests_option_preselected_dual()}
+                            {:else if data.wishLanguage}
+                                {m.admin_requests_option_preselected({ language: languageLabel(data.wishLanguage) })}
+                            {/if}
                         </span>
                     {:else if server?.noProfileForWish && data.wishLanguage && !data.serversIncomplete}
                         <span class="block text-xs text-surface-400" data-testid="profile-no-match">

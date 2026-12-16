@@ -133,6 +133,8 @@ export const ArrRequestOptionsSchema = z.object({
                         .string()
                         .optional()
                         .describe('`any`, `original` or an ISO 639-1 code; absent when unknown'),
+                    /** The profile favours dual-language releases (its language plus the original audio). */
+                    dualLanguage: z.boolean().optional().describe('True: the profile favours dual-language releases'),
                 }),
             ),
             rootFolders: z.array(z.string()),

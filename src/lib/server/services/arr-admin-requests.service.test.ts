@@ -14,6 +14,7 @@ const client = vi.hoisted(() => ({
     getServiceServers: vi.fn(),
     getServiceDetails: vi.fn(),
     getRequestSeasons: vi.fn(),
+    getOriginalLanguage: vi.fn(),
     approveRequestWithOptions: vi.fn(),
 }));
 vi.mock('$lib/server/jellyseerr.js', () => ({

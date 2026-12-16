@@ -67,6 +67,8 @@ const detailsCache = new Map<string, CacheEntry>();
 /** Test hook: forget every cached title. */
 export function resetArrRequestDetailsCache(): void {
     detailsCache.clear();
+    originalLanguages.clear();
+    originalInflight.clear();
 }
 
 export type PendingRequestsOutcome =
@@ -143,8 +145,7 @@ export function toItem(req: JellyseerrRequest, details: Details | null): ArrPend
 
     const embedded = embeddedInfo(req);
     const tmdbId = positiveInt(req.media?.tmdbId);
-    const title =
-        nonEmpty(details?.title) ?? nonEmpty(details?.name) ?? embedded.title ?? null;
+    const title = nonEmpty(details?.title) ?? nonEmpty(details?.name) ?? embedded.title ?? null;
     const date = nonEmpty(details?.releaseDate) ?? nonEmpty(details?.firstAirDate) ?? embedded.date;
     const hasPoster = Boolean(nonEmpty(details?.posterPath)) || embedded.hasPoster;
     const seasons = Array.isArray(req.seasons)
@@ -256,7 +257,12 @@ function languageOf(
                 allowOriginal: false,
                 max: MAX_WANTED_SUBTITLES,
             }),
-            source: wish.adminSet === true ? 'admin' : wish.requestId === requestId ? 'requester' : 'other',
+            source:
+                wish.adminSet === true
+                    ? 'admin'
+                    : wish.requestId === requestId
+                      ? 'requester'
+                      : 'other',
         };
     }
     const defaults = getWantedLanguages();
@@ -486,13 +492,54 @@ async function readWishLanguage(type: MediaKind, tmdbId: number | null): Promise
     try {
         const key = { mediaType: type, tmdbId };
         const wish = (await getLanguageWishes(sql, [key])).get(wishMapKey(key));
-        return normalizeWantedLanguages(wish?.audio ?? [], { allowOriginal: true, max: 1 })[0] ?? null;
+        return (
+            normalizeWantedLanguages(wish?.audio ?? [], { allowOriginal: true, max: 1 })[0] ?? null
+        );
     } catch (error) {
         logger.warn('Language wish could not be read', {
             error: error instanceof Error ? error.name : String(error),
         });
         return null;
     }
+}
+
+const ORIGINAL_LANGUAGE_TTL_MS = 10 * 60_000;
+/** A failed read is retried soon, so a Seerr hiccup does not stick to a title. */
+const ORIGINAL_LANGUAGE_FAILED_TTL_MS = 60_000;
+const ORIGINAL_LANGUAGE_MAX = 500;
+const originalLanguages = new Map<string, { at: number; ttl: number; value: string | null }>();
+const originalInflight = new Map<string, Promise<string | null>>();
+
+/** The title's original language through Seerr, cached; null when unknown or unreadable. */
+function readOriginalLanguage(type: MediaKind, tmdbId: number): Promise<string | null> {
+    const key = `${type}:${tmdbId}`;
+    const hit = originalLanguages.get(key);
+    if (hit && Date.now() - hit.at < hit.ttl) return Promise.resolve(hit.value);
+    const running = originalInflight.get(key);
+    if (running) return running;
+    const promise = jellyseerrClient
+        .getOriginalLanguage(type, tmdbId)
+        .catch(() => undefined)
+        .then((value) => {
+            originalLanguages.delete(key);
+            if (originalLanguages.size >= ORIGINAL_LANGUAGE_MAX) {
+                // Oldest first: a Map keeps insertion order.
+                const oldest = originalLanguages.keys().next().value;
+                if (oldest !== undefined) originalLanguages.delete(oldest);
+            }
+            originalLanguages.set(key, {
+                at: Date.now(),
+                ttl:
+                    value === undefined
+                        ? ORIGINAL_LANGUAGE_FAILED_TTL_MS
+                        : ORIGINAL_LANGUAGE_TTL_MS,
+                value: value ?? null,
+            });
+            return value ?? null;
+        })
+        .finally(() => originalInflight.delete(key));
+    originalInflight.set(key, promise);
+    return promise;
 }
 
 interface ServerNote {
@@ -516,6 +563,13 @@ async function annotateServers(args: {
 }): Promise<{ wishLanguage: string | null; byServer: Map<number, ServerNote> } | null> {
     try {
         const wishLanguage = await readWishLanguage(args.type, args.tmdbId);
+        // Read once, and only when a dual-language profile could cover the wish through it.
+        let original: Promise<string | null> | null = null;
+        const originalLanguage = () =>
+            (original ??=
+                args.tmdbId === null
+                    ? Promise.resolve(null)
+                    : readOriginalLanguage(args.type, args.tmdbId));
         const defaultServer = args.servers.find((d) => d.server.isDefault === true) ?? null;
         const owner = args.currentServerId ?? defaultServer?.server.id ?? null;
         const byServer = new Map<number, ServerNote>();
@@ -533,15 +587,25 @@ async function annotateServers(args: {
                 const defaultProfileId = isId(d.server.activeProfileId)
                     ? d.server.activeProfileId
                     : null;
+                const annotated = languages
+                    ? profiles.map((p) => ({ id: p.id, ...languages.get(p.id)! }))
+                    : [];
+                // Only a choice between DL profiles can turn on it.
+                const needsOriginal =
+                    wishLanguage !== null &&
+                    wishLanguage !== 'original' &&
+                    wishLanguage !== 'any' &&
+                    annotated.filter((p) => p.dualLanguage).length > 1;
                 const hint =
                     languages && args.suggest
                         ? suggestProfile(
-                              profiles.map((p) => ({ id: p.id, ...languages.get(p.id)! })),
+                              annotated,
                               wishLanguage,
                               d.server.id === owner
                                   ? (args.currentProfileId ?? defaultProfileId)
                                   : defaultProfileId,
                               defaultProfileId,
+                              needsOriginal ? await originalLanguage() : null,
                           )
                         : { suggestedProfileId: null, noMatch: false };
                 byServer.set(d.server.id, {
@@ -626,7 +690,8 @@ export async function loadRequestOptions(
             .filter((s) => currentSeasons.includes(s.seasonNumber) || !s.isPending)
             .map((s) => ({ seasonNumber: s.seasonNumber, name: nonEmpty(s.name) }));
         for (const n of currentSeasons) {
-            if (!seasons.some((s) => s.seasonNumber === n)) seasons.push({ seasonNumber: n, name: null });
+            if (!seasons.some((s) => s.seasonNumber === n))
+                seasons.push({ seasonNumber: n, name: null });
         }
         seasons.sort((a, b) => a.seasonNumber - b.seasonNumber);
     }
@@ -653,23 +718,27 @@ export async function loadRequestOptions(
                 const profiles = d.profiles
                     .filter((p) => isId(p?.id))
                     .map((p) => {
-                        const language = note?.languages?.get(p.id)?.language ?? null;
+                        const known = note?.languages?.get(p.id);
+                        const language = known?.language ?? null;
                         return {
                             id: p.id,
                             name: nonEmpty(p.name) ?? `#${p.id}`,
                             ...(language !== null ? { language } : {}),
+                            ...(known?.dualLanguage ? { dualLanguage: true } : {}),
                         };
                     });
                 return {
                     id: d.server.id,
-                name: nonEmpty(d.server.name) ?? `#${d.server.id}`,
-                isDefault: d.server.isDefault === true,
-                defaultProfileId: isId(d.server.activeProfileId) ? d.server.activeProfileId : null,
-                defaultRootFolder: nonEmpty(d.server.activeDirectory),
-                profiles,
-                rootFolders: d.rootFolders
-                    .map((f) => nonEmpty(f?.path))
-                    .filter((path): path is string => path !== null),
+                    name: nonEmpty(d.server.name) ?? `#${d.server.id}`,
+                    isDefault: d.server.isDefault === true,
+                    defaultProfileId: isId(d.server.activeProfileId)
+                        ? d.server.activeProfileId
+                        : null,
+                    defaultRootFolder: nonEmpty(d.server.activeDirectory),
+                    profiles,
+                    rootFolders: d.rootFolders
+                        .map((f) => nonEmpty(f?.path))
+                        .filter((path): path is string => path !== null),
                     ...(note?.suggestedProfileId != null
                         ? { suggestedProfileId: note.suggestedProfileId }
                         : {}),

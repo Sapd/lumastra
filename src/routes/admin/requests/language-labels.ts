@@ -13,6 +13,22 @@ export function languageLabel(code: string): string {
     return localizedLanguageName(code, getLocale()) || code.toUpperCase();
 }
 
+/** A profile in the approve options: its name, and the language it targets when known. */
+export function profileLabel(p: {
+    name: string;
+    language?: string;
+    dualLanguage?: boolean;
+}): string {
+    if (!p.language || (p.dualLanguage && p.language === 'any')) {
+        // "HD German DL" already says it.
+        return p.dualLanguage && !/(?<![a-z0-9])(?:dl|dual|multi)(?![a-z0-9])/i.test(p.name)
+            ? `${p.name} · DL`
+            : p.name;
+    }
+    const language = languageLabel(p.language);
+    return `${p.name} · ${p.dualLanguage && p.language !== 'original' ? m.admin_requests_language_dual({ language }) : language}`;
+}
+
 /** The language line of a request row: its wish and who set it, or the server default. */
 export function wishLine(
     language: ArrPendingRequest['language'],

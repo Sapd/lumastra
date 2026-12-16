@@ -79,7 +79,13 @@ const failedFilm = { ...film, id: 14, title: 'Broken Film', status: 'failed' };
 beforeEach(() => {
     vi.clearAllMocks();
     api.getPendingArrRequests.mockResolvedValue({
-        data: { items: [show, film], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
+        data: {
+            items: [show, film],
+            truncatedPending: false,
+            truncatedFailed: false,
+            failedUnavailable: false,
+            titlesIncomplete: false,
+        },
         error: null,
         status: 200,
     });
@@ -153,12 +159,20 @@ describe('Admin requests page', () => {
 
     it('says so when nothing is waiting', async () => {
         api.getPendingArrRequests.mockResolvedValue({
-            data: { items: [], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
+            data: {
+                items: [],
+                truncatedPending: false,
+                truncatedFailed: false,
+                failedUnavailable: false,
+                titlesIncomplete: false,
+            },
             error: null,
             status: 200,
         });
         render(Page);
-        expect(await screen.findByText(/No requests are waiting|Keine Anfrage wartet/)).toBeTruthy();
+        expect(
+            await screen.findByText(/No requests are waiting|Keine Anfrage wartet/),
+        ).toBeTruthy();
     });
 
     it('shows a persistent error, not stale rows, when a refresh fails', async () => {
@@ -192,7 +206,13 @@ describe('Admin requests page', () => {
         await fireEvent.click(screen.getAllByRole('button', { name: /Approve|Freigeben/ })[0]);
         await waitFor(() => expect(screen.queryByText(/Example Show/)).toBeNull());
         resolveRefresh({
-            data: { items: [show, film], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
+            data: {
+                items: [show, film],
+                truncatedPending: false,
+                truncatedFailed: false,
+                failedUnavailable: false,
+                titlesIncomplete: false,
+            },
             error: null,
             status: 200,
         });
@@ -209,7 +229,13 @@ describe('Admin requests page', () => {
                 }),
             )
             .mockResolvedValueOnce({
-                data: { items: [film], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
+                data: {
+                    items: [film],
+                    truncatedPending: false,
+                    truncatedFailed: false,
+                    failedUnavailable: false,
+                    titlesIncomplete: false,
+                },
                 error: null,
                 status: 200,
             });
@@ -217,7 +243,13 @@ describe('Admin requests page', () => {
         await fireEvent.click(await screen.findByRole('button', { name: /Refresh|Aktualisieren/ }));
         await screen.findByText(/Example Film/);
         resolveOld({
-            data: { items: [show], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
+            data: {
+                items: [show],
+                truncatedPending: false,
+                truncatedFailed: false,
+                failedUnavailable: false,
+                titlesIncomplete: false,
+            },
             error: null,
             status: 200,
         });
@@ -227,7 +259,13 @@ describe('Admin requests page', () => {
 
     it('notes a truncated list and unloaded titles', async () => {
         api.getPendingArrRequests.mockResolvedValue({
-            data: { items: [{ ...film, title: null }], truncatedPending: true, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: true },
+            data: {
+                items: [{ ...film, title: null }],
+                truncatedPending: true,
+                truncatedFailed: false,
+                failedUnavailable: false,
+                titlesIncomplete: true,
+            },
             error: null,
             status: 200,
         });
@@ -255,7 +293,13 @@ describe('Admin requests page', () => {
     it('shows markup in a title as text, in the row and in the toast', async () => {
         const evil = { ...film, title: '<img src=x onerror=alert(1)>' };
         api.getPendingArrRequests.mockResolvedValue({
-            data: { items: [evil], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
+            data: {
+                items: [evil],
+                truncatedPending: false,
+                truncatedFailed: false,
+                failedUnavailable: false,
+                titlesIncomplete: false,
+            },
             error: null,
             status: 200,
         });
@@ -277,13 +321,21 @@ describe('Admin requests page: failed requests and approve options', () => {
 
     it('shows Try again only on failed requests, in their own section', async () => {
         api.getPendingArrRequests.mockResolvedValue({
-            data: { items: [show, failedFilm], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
+            data: {
+                items: [show, failedFilm],
+                truncatedPending: false,
+                truncatedFailed: false,
+                failedUnavailable: false,
+                titlesIncomplete: false,
+            },
             error: null,
             status: 200,
         });
         render(Page);
         await screen.findByText(/Broken Film/);
-        expect(screen.getAllByRole('button', { name: /Try again|Erneut versuchen/ })).toHaveLength(1);
+        expect(screen.getAllByRole('button', { name: /Try again|Erneut versuchen/ })).toHaveLength(
+            1,
+        );
         expect(screen.getAllByRole('button', { name: /^(Approve|Freigeben)$/ })).toHaveLength(1);
         expect(screen.getAllByRole('button', { name: /^(Decline|Ablehnen)$/ })).toHaveLength(1);
     });
@@ -296,12 +348,20 @@ describe('Admin requests page: failed requests and approve options', () => {
 
     it('retries a failed request and drops its row', async () => {
         api.getPendingArrRequests.mockResolvedValue({
-            data: { items: [failedFilm], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
+            data: {
+                items: [failedFilm],
+                truncatedPending: false,
+                truncatedFailed: false,
+                failedUnavailable: false,
+                titlesIncomplete: false,
+            },
             error: null,
             status: 200,
         });
         render(Page);
-        await fireEvent.click(await screen.findByRole('button', { name: /Try again|Erneut versuchen/ }));
+        await fireEvent.click(
+            await screen.findByRole('button', { name: /Try again|Erneut versuchen/ }),
+        );
         await waitFor(() => expect(screen.queryByText(/Broken Film/)).toBeNull());
         expect(api.decideArrRequest).toHaveBeenCalledWith(14, 'retry');
     });
@@ -402,7 +462,11 @@ describe('Admin requests page: failed requests and approve options', () => {
         });
         render(Page);
         await screen.findByText(/Example Show/);
-        expect(screen.getByText(/couldn't be added aren't available|nicht hinzugefügt werden konnten, sind gerade nicht/)).toBeTruthy();
+        expect(
+            screen.getByText(
+                /couldn't be added aren't available|nicht hinzugefügt werden konnten, sind gerade nicht/,
+            ),
+        ).toBeTruthy();
     });
 
     it('notes truncation per section and shows the pending heading only with pending rows', async () => {
@@ -475,7 +539,12 @@ describe('Admin requests page: language wish (CAP-13)', () => {
         api.getPendingArrRequests.mockResolvedValue({
             data: {
                 items: [
-                    withLanguage({ custom: true, audio: ['de', 'original'], subtitles: ['en'], source: 'requester' }),
+                    withLanguage({
+                        custom: true,
+                        audio: ['de', 'original'],
+                        subtitles: ['en'],
+                        source: 'requester',
+                    }),
                     { ...film, language: { custom: false, audio: [], subtitles: [] } },
                 ],
                 truncatedPending: false,
@@ -489,7 +558,9 @@ describe('Admin requests page: language wish (CAP-13)', () => {
         render(Page);
         await screen.findByText(/Example Show/);
         const lines = screen.getAllByTestId('request-language').map((n) => n.textContent?.trim());
-        expect(lines[0]).toMatch(/(German|Deutsch).*(Original language|Originalsprache).*(English|Englisch).*(requested by alice|gewünscht von alice)/);
+        expect(lines[0]).toMatch(
+            /(German|Deutsch).*(Original language|Originalsprache).*(English|Englisch).*(requested by alice|gewünscht von alice)/,
+        );
         expect(lines[1]).toMatch(/default|Standard/);
     });
 
@@ -504,7 +575,9 @@ describe('Admin requests page: language wish (CAP-13)', () => {
         render(Page);
         await screen.findByText(/Example Show/);
         await fireEvent.click(optionsButton());
-        const select = (await screen.findByLabelText(/Quality profile|Qualitätsprofil/)) as HTMLSelectElement;
+        const select = (await screen.findByLabelText(
+            /Quality profile|Qualitätsprofil/,
+        )) as HTMLSelectElement;
         await waitFor(() => expect(select.value).toBe('11'));
         const texts = [...select.options].map((o) => o.textContent?.replace(/\s+/g, ' ').trim());
         expect(texts[0]).toMatch(/HD · (English|Englisch)/);
@@ -515,18 +588,101 @@ describe('Admin requests page: language wish (CAP-13)', () => {
         );
     });
 
+    it('labels a DL profile and says it was preselected as dual language', async () => {
+        api.getArrRequestOptions.mockResolvedValue({
+            data: {
+                ...annotated({
+                    profiles: [
+                        { id: 10, name: 'HD', language: 'en' },
+                        { id: 11, name: 'HD German DL', language: 'de', dualLanguage: true },
+                    ],
+                }),
+                wishLanguage: 'en',
+            },
+            error: null,
+            status: 200,
+        });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        const select = (await screen.findByLabelText(
+            /Quality profile|Qualitätsprofil/,
+        )) as HTMLSelectElement;
+        await waitFor(() => expect(select.value).toBe('11'));
+        expect(select.options[1].textContent?.replace(/\s+/g, ' ').trim()).toMatch(
+            /HD German DL · (German|Deutsch) \+ (original audio|Originalton) \(DL\)/,
+        );
+        expect(screen.getByTestId('profile-preselected').textContent).toMatch(
+            /Preselected: dual-language profile \(DL\)|Vorausgewählt: Profil mit zwei Sprachen \(DL\)/,
+        );
+    });
+
+    it('says a DL profile was preselected when the title has no wish', async () => {
+        api.getArrRequestOptions.mockResolvedValue({
+            data: {
+                ...annotated({
+                    profiles: [
+                        { id: 10, name: 'HD', language: 'en' },
+                        { id: 11, name: 'HD German DL', language: 'de', dualLanguage: true },
+                    ],
+                }),
+                wishLanguage: undefined,
+            },
+            error: null,
+            status: 200,
+        });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        const select = (await screen.findByLabelText(
+            /Quality profile|Qualitätsprofil/,
+        )) as HTMLSelectElement;
+        await waitFor(() => expect(select.value).toBe('11'));
+        expect(screen.getByTestId('profile-preselected').textContent).toMatch(
+            /Preselected: dual-language profile \(DL\)|Vorausgewählt: Profil mit zwei Sprachen \(DL\)/,
+        );
+    });
+
+    it('labels a DL profile without a known language as plain DL', async () => {
+        api.getArrRequestOptions.mockResolvedValue({
+            data: annotated({
+                profiles: [
+                    { id: 10, name: 'HD', language: 'en' },
+                    { id: 11, name: 'Anime Dual Audio', language: 'any', dualLanguage: true },
+                ],
+            }),
+            error: null,
+            status: 200,
+        });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        const select = (await screen.findByLabelText(
+            /Quality profile|Qualitätsprofil/,
+        )) as HTMLSelectElement;
+        // The name already says DL: no " · DL" on top.
+        expect(select.options[1].textContent?.replace(/\s+/g, ' ').trim()).toBe('Anime Dual Audio');
+    });
+
     it('sends the preselected profile as a change when approving', async () => {
         api.getArrRequestOptions.mockResolvedValue({ data: annotated(), error: null, status: 200 });
         render(Page);
         await screen.findByText(/Example Show/);
         await fireEvent.click(optionsButton());
-        const select = (await screen.findByLabelText(/Quality profile|Qualitätsprofil/)) as HTMLSelectElement;
+        const select = (await screen.findByLabelText(
+            /Quality profile|Qualitätsprofil/,
+        )) as HTMLSelectElement;
         await waitFor(() => expect(select.value).toBe('11'));
         await fireEvent.click(
-            screen.getByRole('button', { name: /Approve with these options|Mit diesen Optionen freigeben/ }),
+            screen.getByRole('button', {
+                name: /Approve with these options|Mit diesen Optionen freigeben/,
+            }),
         );
         await waitFor(() => expect(api.decideArrRequest).toHaveBeenCalled());
-        expect(api.decideArrRequest).toHaveBeenCalledWith(12, 'approve', { serverId: 1, profileId: 11 });
+        expect(api.decideArrRequest).toHaveBeenCalledWith(12, 'approve', {
+            serverId: 1,
+            profileId: 11,
+        });
     });
 
     it('drops the note once the admin picks another profile', async () => {
@@ -550,7 +706,9 @@ describe('Admin requests page: language wish (CAP-13)', () => {
         render(Page);
         await screen.findByText(/Example Show/);
         await fireEvent.click(optionsButton());
-        const select = (await screen.findByLabelText(/Quality profile|Qualitätsprofil/)) as HTMLSelectElement;
+        const select = (await screen.findByLabelText(
+            /Quality profile|Qualitätsprofil/,
+        )) as HTMLSelectElement;
         await screen.findByTestId('profile-no-match');
         expect(select.value).toBe('10');
         expect(screen.queryByTestId('profile-preselected')).toBeNull();
@@ -560,7 +718,9 @@ describe('Admin requests page: language wish (CAP-13)', () => {
         render(Page);
         await screen.findByText(/Example Show/);
         await fireEvent.click(optionsButton());
-        const select = (await screen.findByLabelText(/Quality profile|Qualitätsprofil/)) as HTMLSelectElement;
+        const select = (await screen.findByLabelText(
+            /Quality profile|Qualitätsprofil/,
+        )) as HTMLSelectElement;
         expect([...select.options].map((o) => o.textContent?.trim())).toEqual(['HD', 'Ultra']);
         expect(screen.queryByTestId('profile-preselected')).toBeNull();
     });
@@ -570,8 +730,16 @@ describe('Admin requests page: language wish (CAP-13)', () => {
             data: {
                 items: [
                     withLanguage({ custom: true, audio: ['de'], subtitles: [], source: 'admin' }),
-                    { ...film, language: { custom: true, audio: [], subtitles: ['en'], source: 'other' } },
-                    { ...film, id: 15, title: 'Third', language: { custom: false, audio: [], subtitles: [] } },
+                    {
+                        ...film,
+                        language: { custom: true, audio: [], subtitles: ['en'], source: 'other' },
+                    },
+                    {
+                        ...film,
+                        id: 15,
+                        title: 'Third',
+                        language: { custom: false, audio: [], subtitles: [] },
+                    },
                 ],
                 truncatedPending: false,
                 truncatedFailed: false,
@@ -583,7 +751,9 @@ describe('Admin requests page: language wish (CAP-13)', () => {
         });
         render(Page);
         await screen.findByText(/Example Show/);
-        const lines = screen.getAllByTestId('request-language').map((n) => n.textContent?.trim() ?? '');
+        const lines = screen
+            .getAllByTestId('request-language')
+            .map((n) => n.textContent?.trim() ?? '');
         expect(lines[0]).toMatch(/(set by an admin|von einem Admin gesetzt)/);
         expect(lines[1]).toMatch(/(set with another request|mit einer anderen Anfrage gesetzt)/);
         expect(lines[1]).not.toMatch(/Language: |Sprache: /);
@@ -610,7 +780,9 @@ describe('Admin requests page: language wish (CAP-13)', () => {
         render(Page);
         await screen.findByText(/Example Show/);
         await fireEvent.click(optionsButton());
-        const profile = (await screen.findByLabelText(/Quality profile|Qualitätsprofil/)) as HTMLSelectElement;
+        const profile = (await screen.findByLabelText(
+            /Quality profile|Qualitätsprofil/,
+        )) as HTMLSelectElement;
         await waitFor(() => expect(profile.value).toBe('11'));
         const user = userEvent.setup();
         await user.selectOptions(screen.getByLabelText(/^(Server)$/), 'Second');
@@ -630,11 +802,15 @@ describe('Admin requests page: language wish (CAP-13)', () => {
         render(Page);
         await screen.findByText(/Example Show/);
         await fireEvent.click(optionsButton());
-        const select = (await screen.findByLabelText(/Quality profile|Qualitätsprofil/)) as HTMLSelectElement;
+        const select = (await screen.findByLabelText(
+            /Quality profile|Qualitätsprofil/,
+        )) as HTMLSelectElement;
         await waitFor(() => expect(select.value).toBe('10'));
         expect(screen.queryByTestId('profile-preselected')).toBeNull();
         await fireEvent.click(
-            screen.getByRole('button', { name: /Approve with these options|Mit diesen Optionen freigeben/ }),
+            screen.getByRole('button', {
+                name: /Approve with these options|Mit diesen Optionen freigeben/,
+            }),
         );
         await waitFor(() => expect(api.decideArrRequest).toHaveBeenCalled());
         expect(api.decideArrRequest).toHaveBeenCalledWith(12, 'approve', {});

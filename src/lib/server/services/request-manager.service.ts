@@ -187,20 +187,23 @@ class RequestManager {
             return { kind: 'unresolvable', reason, error: resolution.error };
         }
 
-        // Pre-check quota. `not_linked` deliberately falls through unchecked —
-        // preserved from the inline original; the create then fails with
-        // "User not found in Jellyseerr".
-        const link = await jellyseerrClient.resolveUserLink(effectiveUsername);
+        // The Seerr account the request is filed as, matched with the strict acting rules
+        // (Seerr then applies its permissions and quota). Resolved once, so the quota
+        // pre-check and the request use the same account. `not_linked` falls through:
+        // the create then fails with "User not found in Jellyseerr".
+        const callerIsAdmin = user?.ownerIsAdmin === true;
+        const link = await jellyseerrClient.resolveUserLink(effectiveUsername, { callerIsAdmin });
         if (link.state === 'unavailable') return { kind: 'dependency_unavailable' };
         if (link.state === 'linked') {
             const quota = await jellyseerrClient.getUserQuota(link.user.id);
             if (quota) {
                 const bucket = mediaType === 'movie' ? quota.movie : quota.tv;
                 const isExhausted =
-                    bucket.limit > 0 &&
-                    bucket.remaining !== undefined &&
-                    bucket.remaining !== null &&
-                    bucket.remaining <= 0;
+                    bucket.restricted === true ||
+                    (bucket.limit > 0 &&
+                        bucket.remaining !== undefined &&
+                        bucket.remaining !== null &&
+                        bucket.remaining <= 0);
                 if (isExhausted) {
                     return {
                         kind: 'quota_exceeded',
@@ -218,9 +221,11 @@ class RequestManager {
             mediaType,
             effectiveUsername,
             seasons,
+            link.state === 'linked' ? { seerrUserId: link.user.id } : { callerIsAdmin },
         );
         if (!result.success) {
             if (result.nothingToRequest) return { kind: 'already_requested' };
+            if (result.forbidden) return { kind: 'not_permitted' };
             return { kind: 'create_failed', error: result.error ?? 'Failed to create request' };
         }
 

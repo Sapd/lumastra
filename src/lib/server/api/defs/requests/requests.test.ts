@@ -408,6 +408,55 @@ describe('POST /requests — nothing left to request', () => {
     });
 });
 
+describe('POST /requests — the Seerr account the request is filed as', () => {
+    it('resolves the account once with the strict acting rules and files the request as it', async () => {
+        mockResolveToTmdb.mockResolvedValue({ success: true, tmdbId: 550 });
+        mockResolveUserLink.mockResolvedValue({ state: 'linked', user: { id: 31 } });
+        mockGetUserQuota.mockResolvedValue(null);
+        mockCreateRequestForUser.mockResolvedValue({ success: true, requestId: 77 });
+        mockDeleteDismissal.mockResolvedValue(undefined);
+
+        const event = makeEvent({ body: { externalIds: { tmdb: '550' }, mediaType: 'movie' } });
+        const res = (await requestsDef.handlers.POST!(event, CTX_V1)) as Response;
+        expect(res.status).toBe(201);
+        expect(mockResolveUserLink).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.objectContaining({ callerIsAdmin: expect.any(Boolean) }),
+        );
+        expect(mockCreateRequestForUser.mock.calls.at(-1)?.[4]).toEqual({ seerrUserId: 31 });
+    });
+
+    it('stops at a Seerr quota that says restricted, even without a limit', async () => {
+        mockResolveToTmdb.mockResolvedValue({ success: true, tmdbId: 550 });
+        mockResolveUserLink.mockResolvedValue({ state: 'linked', user: { id: 31 } });
+        mockGetUserQuota.mockResolvedValue({
+            movie: { limit: 0, used: 0, remaining: Infinity, days: 0, restricted: true },
+            tv: { limit: 0, used: 0, remaining: Infinity, days: 0, restricted: false },
+        });
+        mockCreateRequestForUser.mockClear();
+
+        const event = makeEvent({ body: { externalIds: { tmdb: '550' }, mediaType: 'movie' } });
+        const res = (await requestsDef.handlers.POST!(event, CTX_V1)) as Response;
+        expect(res.status).toBe(422);
+        expect(mockCreateRequestForUser).not.toHaveBeenCalled();
+    });
+
+    it('returns 403 when Seerr refuses the request for this user', async () => {
+        mockResolveToTmdb.mockResolvedValue({ success: true, tmdbId: 550 });
+        mockResolveUserLink.mockResolvedValue({ state: 'linked', user: { id: 31 } });
+        mockGetUserQuota.mockResolvedValue(null);
+        mockCreateRequestForUser.mockResolvedValue({
+            success: false,
+            forbidden: true,
+            error: 'Not permitted by Seerr',
+        });
+
+        const event = makeEvent({ body: { externalIds: { tmdb: '550' }, mediaType: 'movie' } });
+        const res = (await requestsDef.handlers.POST!(event, CTX_V1)) as Response;
+        expect(res.status).toBe(403);
+    });
+});
+
 // ── POST /requests — 201 + Location header ────────────────────────────────────
 
 describe('POST /requests — 201 + Location header', () => {
