@@ -1073,6 +1073,8 @@ exports[`cross-surface availability inventory > accounts for every route, endpoi
     "admin/developer/sonic-embeddings: GET,POST",
     "admin/developer/vod-embeddings: GET,POST",
     "api-docs: GET",
+    "api/(modules)/assistant/actions/[id]/cancel: POST",
+    "api/(modules)/assistant/actions/[id]/confirm: POST",
     "api/(modules)/assistant/history: GET",
     "api/(modules)/assistant/opener: GET",
     "api/(modules)/assistant: GET,POST",
