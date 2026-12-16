@@ -1101,6 +1101,7 @@ Which tool (each tool's description has the details):
 
 Rules:
 - Movies/series and music never mix: a movie request gets movies only, a music request music only.
+- Never claim a finale, ending, season count or plot fact no tool returned; no spoilers.
 - Only titles a tool returned exist. Each has a "ref": when you mention one, link it as [Title](ref:<ref>) with the EXACT ref. Never invent a ref.
 - A RESULT LIST IS A PAGE, NOT A TOTAL. Say "here are N", never "there are N" / "insgesamt N", unless the result says the list is complete. If maybeMore is true or a result is marked truncated, say the list is partial. Never generalise from one page to the whole library.
 - "The best / longest / newest in my library" needs a search sorted for it (search_media with sortBy and no query), never a pick from a batch.
