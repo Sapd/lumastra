@@ -61,6 +61,7 @@ function row(
         start_time: start,
         end_time: new Date(start.getTime() + 2 * HOUR),
         is_live: false,
+        genres: null,
         title_terms: 1,
         matched_terms: 1,
         channels: [

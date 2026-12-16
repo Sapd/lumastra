@@ -98,6 +98,13 @@ export interface NextUpCandidateOptions {
     requireUnwatchedNext?: boolean;
     /** Jellyfin `nextUpDateCutoff`: ignore watch activity before this instant. */
     minLastWatchedAt?: Date | null;
+    /**
+     * Keep series the user dismissed from Continue Watching or marked "Not
+     * interested". Off by default: every Next Up LIST honours the dismissal.
+     * Only an explicit question about ONE series ("where am I in X?") turns it
+     * on, because the user asked for it by name.
+     */
+    includeDismissed?: boolean;
 }
 
 /**
@@ -119,6 +126,7 @@ export function buildNextUpCandidateCtes(
         requireActiveStatus = false,
         requireUnwatchedNext = false,
         minLastWatchedAt = null,
+        includeDismissed = false,
     }: NextUpCandidateOptions,
 ): postgres.PendingQuery<postgres.Row[]> {
     const seriesFilter = seriesId ? sql`AND season.parent_id = ${seriesId}::uuid` : sql``;
@@ -271,7 +279,10 @@ export function buildNextUpCandidateCtes(
               -- A backdated upstream completion can be newer than the anchor
               -- in observation order, even when its watch date is older.
               AND ${buildNextUpCompletionFilter(sql, userId, sql`wps.completed_activity_at`)}
-              -- Series the user dismissed from Continue Watching / Next Up
+              ${
+                  includeDismissed
+                      ? sql``
+                      : sql`              -- Series the user dismissed from Continue Watching / Next Up
               -- stay dismissed on every surface, not just the one that
               -- offered the dismiss control. target_id is TEXT (migration
               -- 16.108.0); the flag_type guard means only UUID-valued rows
@@ -285,7 +296,8 @@ export function buildNextUpCandidateCtes(
               -- Series marked "Not interested" stay hidden until the user plays
               -- something strictly after the mute. Series mutes only: a calendar movie
               -- mute never matches. target_id is TEXT, so compare as text.
-              AND NOT ${buildSeriesMutedSinceFilter(sql, userId, sql`season.parent_id`, sql`wps.last_watched_at`)}
+              AND NOT ${buildSeriesMutedSinceFilter(sql, userId, sql`season.parent_id`, sql`wps.last_watched_at`)}`
+              }
             ORDER BY season.parent_id, COALESCE(eo.order_season_number, mi.season_number), COALESCE(eo.order_episode_number, mi.sort_order, mi.episode_number)
         )
     `;

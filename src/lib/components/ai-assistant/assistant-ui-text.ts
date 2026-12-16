@@ -145,3 +145,18 @@ export function isSafeAssistantHref(action: 'play' | 'navigate', href: string): 
     if (action === 'navigate') return NAVIGABLE.has(href);
     return /^\/watch\/[A-Za-z0-9%._:-]{1,200}$/.test(href);
 }
+
+/**
+ * The id the player should open for a card, when its Play link names ANOTHER
+ * item than the card's own id: an episode card carries the series' ids, and its
+ * `/watch/<episode id>` link is the player for the episode. Null: no (safe)
+ * link, or it names the card's own item, so the caller plays the card's key.
+ */
+export function playTargetOverride(
+    actionUrl: string | undefined,
+    cardId: string | undefined,
+): string | null {
+    if (!actionUrl || !isSafeAssistantHref('play', actionUrl)) return null;
+    const target = decodeURIComponent(actionUrl.slice('/watch/'.length));
+    return target !== cardId ? target : null;
+}

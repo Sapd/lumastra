@@ -343,6 +343,51 @@ describe('series-progress queries (integration)', () => {
         await sql`DELETE FROM library_groups WHERE id = ${groupId}::uuid`;
     });
 
+    it('still finds the next episode of a series the user dismissed from Continue Watching', async () => {
+        const s = await seedSeries('Dismissed Harbour', [
+            { season: 1, episode: 1 },
+            { season: 1, episode: 2 },
+            { season: 1, episode: 3 },
+        ]);
+        await watched(s.ids.get('1-1')!, 100);
+        await sql`INSERT INTO user_media_flags (target_type, target_id, user_id, flag_type)
+                  VALUES ('series', ${s.seriesId}, ${userId}, 'dismissed_cw')`;
+
+        const progress = await resolve(s.seriesId);
+        expect(progress?.next?.id).toBe(s.ids.get('1-2'));
+        expect(progress?.episodesLeft).toBe(2);
+        // The LIST of series in progress still honours the dismissal.
+        expect(
+            await listSeriesInProgress(sql, {
+                userId,
+                access: unrestrictedAccess(),
+                maxAgeDays: 0,
+                limit: 10,
+            }),
+        ).toEqual([]);
+    });
+
+    it('does not name a last watched episode the caller can no longer see', async () => {
+        const s = await seedSeries('Partly Hidden Harbour', [
+            { season: 1, episode: 1 },
+            { season: 1, episode: 2 },
+            { season: 1, episode: 3 },
+        ]);
+        await watched(s.ids.get('1-1')!, 300);
+        await watched(s.ids.get('1-2')!, 10);
+        const groupId = crypto.randomUUID();
+        await placeInGroup([s.ids.get('1-2')!], groupId);
+        const denied = restrictedAccess({
+            deniedGroupIds: [groupId],
+            maxAgeRating: null,
+            allowUnrated: true,
+        });
+
+        expect((await resolve(s.seriesId))?.lastWatched?.id).toBe(s.ids.get('1-2'));
+        expect((await resolve(s.seriesId, denied))?.lastWatched?.id).toBe(s.ids.get('1-1'));
+        await sql`DELETE FROM library_groups WHERE id = ${groupId}::uuid`;
+    });
+
     it('applies the age limit to the series', async () => {
         const adult = await seedSeries(
             'Late Harbour',

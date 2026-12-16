@@ -179,6 +179,28 @@ describe('guide search for the assistant', () => {
         expect(await getEarliestGuideStarts(sql, [])).toEqual([]);
     });
 
+    it('ignores airings older than 7 days (last season) and hidden channels in the earliest lookup', async () => {
+        const ch = await channel('Sport Eins');
+        const hidden = await channel('Kanal Versteckt', false);
+        await program(ch, 'Alpha FC - Beta SC', -400 * 24 * HOUR, HOUR);
+        await program(ch, 'Alpha FC - Beta SC', -8 * 24 * HOUR, HOUR);
+        await program(hidden, 'Alpha FC - Beta SC', -2 * 24 * HOUR, HOUR);
+        await program(ch, 'Alpha FC - Beta SC', 5 * 24 * HOUR);
+        await program(ch, 'Gamma - Delta', -3 * 24 * HOUR, HOUR);
+        const rows = await getEarliestGuideStarts(sql, ['Alpha FC - Beta SC', 'Gamma - Delta']);
+        const byTitle = new Map(rows.map((r) => [r.title, r.first_start.getTime()]));
+        expect(byTitle.get('Alpha FC - Beta SC')).toBe(t0 + 5 * 24 * HOUR);
+        expect(byTitle.get('Gamma - Delta')).toBe(t0 - 3 * 24 * HOUR);
+    });
+
+    it('returns the genres of a programme', async () => {
+        const ch = await channel('Sport Eins');
+        await program(ch, 'Alpha - Beta', 2 * HOUR);
+        await sql`UPDATE livetv_programs SET genres = ARRAY['Sport', 'Fußball']`;
+        const rows = await search('Alpha');
+        expect(rows[0].genres).toBe('Sport Fußball');
+    });
+
     it('stays cheap on a guide of 81,000 programmes (the size of prod)', async () => {
         const ch = await channel('Sport Eins');
         await sql`

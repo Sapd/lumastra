@@ -147,6 +147,9 @@ export function progressForModel(progress: SeriesProgress, hasCard: boolean): st
             ? 'The user has seen every available episode and none is announced.'
             : '',
         !progress.started ? 'The user has not watched any episode of this series yet.' : '',
+        progress.started && !next && progress.episodesLeft > 0
+            ? 'Episodes are left, but none can be offered as the next one to play: say so, name none.'
+            : '',
     ]
         .filter(Boolean)
         .join(' ');

@@ -215,6 +215,38 @@ describe('buildHistoryChips', () => {
         });
     });
 
+    it('counts the server local day: at 00:30 Berlin an episode of "tomorrow UTC" airs today', async () => {
+        const saved = process.env.TZ;
+        process.env.TZ = 'Europe/Berlin';
+        try {
+            // 23:30 UTC on the 16th = 00:30 on the 17th in Berlin.
+            const late = new Date('2026-12-16T23:30:00Z');
+            airingSoon.mockResolvedValue([{ seriesId: SERIES_ID, date: '2026-12-17' }]);
+            resolveProgress.mockResolvedValue(
+                progress({
+                    next: null,
+                    finished: true,
+                    nextAiring: {
+                        date: '2026-12-17',
+                        seasonNumber: 6,
+                        episodeNumber: 1,
+                        title: null,
+                        episodeId: null,
+                        available: false,
+                    },
+                }),
+            );
+            const [chip] = await buildHistoryChips({ ...args, now: late });
+            expect(chip).toMatchObject({
+                text: 'The Long Harbour: new episode today',
+                answer: 'The Long Harbour: S6E1 airs today.',
+            });
+        } finally {
+            if (saved === undefined) delete process.env.TZ;
+            else process.env.TZ = saved;
+        }
+    });
+
     it('leaves out a series the user hid from the calendar', async () => {
         airingSoon.mockResolvedValue([{ seriesId: SERIES_ID, date: '2026-12-18' }]);
         excluded.mockResolvedValue({ ...none, itemIds: new Set([SERIES_ID]) });

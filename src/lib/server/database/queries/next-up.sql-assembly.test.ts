@@ -146,6 +146,7 @@ describe('buildNextUpCandidateCtes', () => {
         { name: 'defaults', opts: {} },
         { name: 'series-scoped', opts: { seriesId: SERIES } },
         { name: 'active-status only', opts: { requireActiveStatus: true } },
+        { name: 'dismissed series kept', opts: { includeDismissed: true } },
         {
             name: 'series-scoped + active status',
             opts: { seriesId: SERIES, requireActiveStatus: true },
@@ -179,6 +180,16 @@ describe('buildNextUpCandidateCtes', () => {
     it('honours a Continue Watching dismissal', () => {
         const rendered = renderSql(buildNextUpCandidateCtes(sql, { userId: USER, maxAgeDays: 60 }));
         expect(rendered).toContain("flag_type = 'dismissed_cw'");
+    });
+
+    it('skips the dismissal and mute filters only when asked (an explicit question about one series)', () => {
+        const kept = renderSql(
+            buildNextUpCandidateCtes(sql, { userId: USER, maxAgeDays: 60, includeDismissed: true }),
+        );
+        const open = renderSql(buildNextUpCandidateCtes(sql, { userId: USER, maxAgeDays: 60 }));
+        expect(kept).not.toContain("flag_type = 'dismissed_cw'");
+        expect(open).toContain("flag_type = 'dismissed_cw'");
+        expect(kept.length).toBeLessThan(open.length);
     });
 
     it('scopes to one series only when asked', () => {

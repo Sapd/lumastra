@@ -254,8 +254,9 @@ const MAX_TOOL_CALLS_PER_INVOCATION = 16;
 const MAX_WRITE_CALLS_PER_INVOCATION = 3;
 
 /**
- * Tool calls that failed (unknown tool, bad arguments, a tool that threw) before
- * the loop stops offering tools. A weaker model retries the same failing call
+ * Tool calls that failed IN A ROW (unknown tool, bad arguments, a tool that
+ * threw) before the loop stops offering tools. A round with one successful
+ * call resets the count. A weaker model retries the same failing call
  * until the token budget is gone and then has no answer (25-43k tokens for
  * "Sorry, I could not generate a response"). After this many the loop goes
  * straight to the final answer with what it has.
@@ -439,11 +440,13 @@ export async function runAssistantToolLoop(
     /**
      * Cards ordered by what the answer actually recommends: titles the model
      * cited via `(ref:...)` links come FIRST, in mention order (the ref format
-     * `primary_ext_id:media_type` equals {@link mediaKey}); the remaining
+     * is {@link mediaRef}, not the raw {@link mediaKey}: a series is `:series`); the remaining
      * card-worthy rows follow newest-tool-result-first. Without this, a
      * follow-up turn whose tools re-return earlier items buries the fresh
      * suggestions at the end of the rail.
      */
+    // The ref the model links is in the PUBLIC type vocabulary ("series", not "tv").
+    const refKey = (row: AssistantMovieRow): string => mediaRef(row) ?? mediaKey(row);
     const orderCardsByMention = (finalText: string): AssistantMovieRow[] => {
         const mentionRank = new Map<string, number>();
         for (const match of finalText.matchAll(/\(ref:([^)\s]+)\)/g)) {
@@ -452,10 +455,10 @@ export async function runAssistantToolLoop(
         const mentioned: AssistantMovieRow[] = [];
         const rest: AssistantMovieRow[] = [];
         for (const row of mediaByKey.values()) {
-            (mentionRank.has(mediaKey(row)) ? mentioned : rest).push(row);
+            (mentionRank.has(refKey(row)) ? mentioned : rest).push(row);
         }
         mentioned.sort(
-            (a, b) => (mentionRank.get(mediaKey(a)) ?? 0) - (mentionRank.get(mediaKey(b)) ?? 0),
+            (a, b) => (mentionRank.get(refKey(a)) ?? 0) - (mentionRank.get(refKey(b)) ?? 0),
         );
         rest.reverse();
         // Cards the answer links are always kept. Of the others, only the first
@@ -668,11 +671,14 @@ export async function runAssistantToolLoop(
                 return resolveToolCall(tc);
             }),
         );
+        // Failures count in a row: a round with a successful call starts over.
+        const roundSucceeded = outcomes.some((o) => o.executed && !o.failed);
+        if (roundSucceeded) failedCalls = 0;
         for (const outcome of outcomes) {
             // Once the failure cap is reached, the failing results themselves
             // tell the model to stop: that is the text it reads next.
             let content = outcome.content;
-            if (outcome.failed) {
+            if (outcome.failed && !roundSucceeded) {
                 failedCalls++;
                 if (failedCalls >= MAX_FAILED_TOOL_CALLS) content += FAILED_CAP_NOTE;
             }

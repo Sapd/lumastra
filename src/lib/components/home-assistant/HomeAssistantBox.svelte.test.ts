@@ -256,6 +256,7 @@ describe('asking', () => {
             history: [],
             ui: true,
             origin: 'chip',
+            surface: 'home',
         });
         const waiting = await screen.findByTestId('home-assistant-waiting');
         expect(waiting.textContent).toContain('Thinking…');

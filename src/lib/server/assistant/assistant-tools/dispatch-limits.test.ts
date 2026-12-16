@@ -251,6 +251,32 @@ describe('the failed-call cap', () => {
         expect(createChat).toHaveBeenCalledTimes(2);
     });
 
+    it('counts failures in a row: a successful round resets the count', async () => {
+        let n = 0;
+        const flaky: AssistantTool = {
+            name: 'flaky',
+            description: 'x',
+            argsSchema: z.object({}),
+            execute: async () => {
+                n++;
+                if (n % 2 === 1) throw new Error('down');
+                return { summaryForModel: '{"ok":true}' };
+            },
+        };
+        // fail, ok, fail, ok, fail: five rounds, never two in a row.
+        const { createChat, promise } = runFailing(
+            [
+                ...Array.from({ length: 5 }, () => result(calls('flaky', 1))),
+                result([], 'Finished.'),
+            ],
+            [flaky],
+        );
+        const loop = await promise;
+        expect(loop.finalText).toBe('Finished.');
+        expect(loop.toolCallCount).toBe(5);
+        expect(createChat).toHaveBeenCalledTimes(6);
+    });
+
     it('does not count successful calls or cap refusals as failures', async () => {
         const execute = vi.fn();
         const { createChat, promise } = runFailing(
@@ -264,12 +290,16 @@ describe('the failed-call cap', () => {
 });
 
 describe('the card cap', () => {
-    const rows = Array.from({ length: 10 }, (_, i) => ({
-        media_id: `uuid-${i}`,
-        primary_ext_id: String(100 + i),
-        title: `Title ${i}`,
-        media_type: 'movie',
-    }));
+    const rows = [
+        ...Array.from({ length: 10 }, (_, i) => ({
+            media_id: `uuid-${i}`,
+            primary_ext_id: String(100 + i),
+            title: `Title ${i}`,
+            media_type: 'movie',
+        })),
+        // Stored as "tv", linked as "series".
+        { media_id: 'uuid-tv', primary_ext_id: '123', title: 'Linked Series', media_type: 'tv' },
+    ];
     const searchTool: AssistantTool = {
         name: 'search_media',
         description: 'x',
@@ -309,5 +339,12 @@ describe('the card cap', () => {
         expect(loop.mediaForCards).toHaveLength(7);
         expect(loop.mediaForCards.map((r) => r.title)).toContain('Title 9');
         expect(loop.mediaForCards[6].title).toBe('Title 9');
+    });
+
+    it('keeps a linked series (stored as tv, linked as :series) under the cap', async () => {
+        const loop = await runSearch('Start with [Linked Series](ref:123:series).');
+        expect(loop.mediaForCards.map((r) => r.title)).toContain('Linked Series');
+        expect(loop.mediaForCards[0].title).toBe('Linked Series');
+        expect(loop.mediaForCards).toHaveLength(6);
     });
 });

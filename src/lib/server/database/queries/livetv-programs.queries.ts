@@ -317,6 +317,8 @@ export interface GuideSearchRow {
     title_terms: number;
     /** Query terms found in the title or the description. */
     matched_terms: number;
+    /** Genres of the programme, space-joined; null when the feed gave none. */
+    genres: string | null;
     /** The channels the lineup shows this broadcast on, in lineup order. */
     channels: GuideSearchChannel[];
 }
@@ -385,6 +387,7 @@ export async function searchGuideProgrammes(
 				lp.description,
 				lp.start_time,
 				lp.end_time,
+				array_to_string(lp.genres, ' ') AS genres,
 				dc.id AS channel_id,
 				COALESCE(dc.admin_display_name, dmi.title) AS channel_name,
 				dmi.custom_poster_url AS logo_url,
@@ -424,6 +427,7 @@ export async function searchGuideProgrammes(
 			(array_remove(array_agg(description), NULL))[1] AS description,
 			start_time,
 			end_time,
+			MAX(genres) AS genres,
 			(NOW() >= start_time AND NOW() < end_time) AS is_live,
 			MAX(title_terms)::int AS title_terms,
 			MAX(matched_terms)::int AS matched_terms,
@@ -443,12 +447,17 @@ export async function searchGuideProgrammes(
 	`;
 }
 
+/** How far back an earlier airing still makes a match a repeat. */
+const EARLIEST_LOOKBACK_DAYS = 7;
+
 /**
- * The earliest start of each of these exact titles anywhere in the guide, past
- * airings that are still stored included. The assistant uses it to tell a
- * replay from the first airing of a match. One pass over the table with an
- * equality filter on `title`: no index is needed at the size of a guide, and
- * the caller passes only the few titles of one answer.
+ * The earliest start of each of these exact titles over the last 7 days and
+ * everything ahead, on the channels the lineup shows (the rule of
+ * {@link searchGuideProgrammes}). The assistant uses it to tell a replay from
+ * the first airing of a match; older seasons of a recurring fixture ("Bayern -
+ * Dortmund" last year) and hidden channels must not mark next week's match as
+ * a repeat. The `start_time` bound keeps it to a slice of the table, and the
+ * caller passes only the few titles of one answer.
  */
 export async function getEarliestGuideStarts(
     sql: postgres.Sql,
@@ -458,7 +467,15 @@ export async function getEarliestGuideStarts(
     return sql<Array<{ title: string; first_start: Date }>>`
 		SELECT lp.title, MIN(lp.start_time) AS first_start
 		FROM livetv_programs lp
+		JOIN livetv_channels lc ON lc.id = lp.channel_id
+		CROSS JOIN LATERAL (SELECT ${lineupChannelOf(sql)} AS id) shown
 		WHERE lp.title = ANY(${titles as string[]}::text[])
+		  AND lp.start_time >= NOW() - make_interval(days => ${EARLIEST_LOOKBACK_DAYS})
+		  AND shown.id IS NOT NULL
+		  AND NOT EXISTS (
+		      SELECT 1 FROM livetv_sources ds
+		      WHERE ds.id = lc.source_id AND ds.deleting_since IS NOT NULL
+		  )
 		GROUP BY lp.title
 	`;
 }

@@ -34,6 +34,7 @@ import {
     type SearchAccessContext,
 } from '$lib/server/utils/search-access-context.js';
 import { Logger } from '$lib/server/utils/logger';
+import { localDayAsUtcMidnight } from '$lib/server/utils/local-day.js';
 import {
     listRecentlyWatchedSeriesAiringSoon,
     listSeriesInProgress,
@@ -94,7 +95,7 @@ function chipTitle(raw: unknown): string | null {
 
 /** "today", "tomorrow", a weekday name, or a short date, for a `YYYY-MM-DD` day. */
 function whenText(date: string, now: Date, locale: ChipLocale): string {
-    const today = new Date(`${now.toISOString().split('T')[0]}T00:00:00.000Z`).getTime();
+    const today = localDayAsUtcMidnight(now).getTime();
     const day = new Date(`${date}T00:00:00.000Z`).getTime();
     const diff = Math.round((day - today) / MS_PER_DAY);
     if (diff <= 0) return m.home_assistant_when_today({}, { locale });

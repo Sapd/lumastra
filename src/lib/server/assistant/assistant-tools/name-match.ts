@@ -36,7 +36,9 @@ export function normalizeName(text: string): string {
 
 /** The name without a trailing release year ("Dune 2021", "Dune (2021)"). */
 function withoutYear(query: string): string {
-    return query.replace(/[\s(]*(?:19|20)\d{2}\)?\s*$/, '');
+    // A query that IS a year ("1917", "2012") is the title: strip only what trails a name.
+    const stripped = query.replace(/[\s(]*(?:19|20)\d{2}\)?\s*$/, '');
+    return normalizeName(stripped) === '' ? query : stripped;
 }
 
 const MAX_NAME_WORDS = 6;

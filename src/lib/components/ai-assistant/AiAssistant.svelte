@@ -47,7 +47,11 @@
     // Sub-components
     import AssistantMessage from './AssistantMessage.svelte';
     import AssistantUiBlocks from './AssistantUiBlocks.svelte';
-    import { isSafeAssistantHref, toolStatusLabel } from './assistant-ui-text.js';
+    import {
+        isSafeAssistantHref,
+        playTargetOverride,
+        toolStatusLabel,
+    } from './assistant-ui-text.js';
     import type { AssistantUiBlock } from '$lib/schemas/assistant-ui.js';
     import AssistantRecommendationCard from './AssistantRecommendationCard.svelte';
     import AssistantWelcome from './AssistantWelcome.svelte';
@@ -706,6 +710,13 @@
         const movie = detail.movie;
         const playableId = movie.externalIds?.internal;
         if (browser && playableId) {
+            // An episode card plays THAT episode: its link is the player for the
+            // episode id, while the card's own ids are those of the series.
+            const episodeId = playTargetOverride(movie.actionUrl, playableId);
+            if (episodeId) {
+                void navigateToWatch(episodeId);
+                return;
+            }
             const key = buildMediaKey(movie.externalIds, movie.mediaType) ?? playableId;
             void navigateToWatch(key);
         }

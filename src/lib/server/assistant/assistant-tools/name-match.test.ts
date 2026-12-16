@@ -46,6 +46,14 @@ describe('titleMatchesName', () => {
         expect(titleMatchesName('Dune (2021)', { title: 'Dune' })).toBe(true);
     });
 
+    it('keeps a query that is only a year: a title called "1917" is found', () => {
+        for (const year of ['1917', '1984', '2012', '2046']) {
+            expect(titleMatchesName(year, { title: year })).toBe(true);
+        }
+        expect(titleMatchesName('(1917)', { title: '1917' })).toBe(true);
+        expect(titleMatchesName('1984', { title: 'Nineteen Eighty-Four' })).toBe(false);
+    });
+
     it('is false for an empty name', () => {
         expect(titleMatchesName('  ', { title: 'Dune' })).toBe(false);
     });
@@ -81,6 +89,12 @@ describe('nameMatchFields', () => {
         expect(String(fields.nameNote)).not.toContain('create_request');
         expect(String(fields.nameNote)).toContain('cannot make requests');
         expect(nameMatchFields('Dexter: Resurrection', rows, {}).nameNote).toEqual(fields.nameNote);
+    });
+
+    it('adds nothing when the found title is a bare year or carries one', () => {
+        expect(nameMatchFields('1917', [{ title: '1917' }], {})).toEqual({});
+        expect(nameMatchFields('1984', [{ title: '1984' }], {})).toEqual({});
+        expect(nameMatchFields('Dune (2021)', [{ title: 'Dune' }], {})).toEqual({});
     });
 
     it('is false when nothing came back at all', () => {

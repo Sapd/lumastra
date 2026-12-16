@@ -50,7 +50,7 @@ export function buildSeriesProgressTool(caps: {
     return {
         name: ASSISTANT_TOOL_NAMES.SERIES_PROGRESS,
         description:
-            'Where the user is in ONE series: last watched, next episode (Play card), episodes left, new episodes. For "where am I / continue / next episode / new episodes of X".',
+            'Where the user is in ONE series: last watched, next episode (Play card), episodes left, new episodes.',
         argsSchema: seriesProgressArgsSchema,
 
         async execute(

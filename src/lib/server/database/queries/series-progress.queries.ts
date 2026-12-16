@@ -26,6 +26,7 @@
 
 import type postgres from 'postgres';
 import type { UserId } from '$lib/shared/user-id';
+import { localDayAsUtcMidnight } from '$lib/server/utils/local-day.js';
 import { EPISODE_ORDER_MULTIPLIER } from '$lib/server/utils/jellyfin-units.js';
 import { buildNextUpCandidateCtes } from './builders/next-up-candidates.builder.js';
 import { deniesEverything, type MediaAccessBoundary } from './builders/media-access-boundary.js';
@@ -111,6 +112,7 @@ interface EpisodeRow {
     premiere_date: Date | string | null;
 }
 
+/** A stored calendar date (the release calendar reduces to the UTC day). */
 function utcDay(date: Date): string {
     return date.toISOString().split('T')[0];
 }
@@ -162,6 +164,7 @@ async function findLastWatched(
     sql: postgres.Sql,
     userId: UserId,
     seriesId: string,
+    access: MediaAccessBoundary,
 ): Promise<{ episode: ProgressEpisode; watchedAt: string | null; order: number } | null> {
     const [row] = await sql<(EpisodeRow & { watched_at: Date | string | null; ord: number })[]>`
         SELECT
@@ -183,6 +186,8 @@ async function findLastWatched(
           AND season.parent_id = ${seriesId}::uuid
           AND COALESCE(eo.order_season_number, ep.season_number) > 0
           AND (seo.media_id IS NULL OR eo.episode_media_id IS NOT NULL)
+          ${buildSearchableEpisodeFilter(sql, access.library)}
+          ${buildEpisodeAgeFilter(sql, access.age)}
         ORDER BY st.last_watched_at DESC NULLS LAST, ord DESC
         LIMIT 1
     `;
@@ -208,6 +213,9 @@ async function findNextEpisode(
             maxAgeDays: 0,
             seriesId,
             requireActiveStatus: true,
+            // "Where am I in X?" names the series: a dismissal from Continue
+            // Watching or "Not interested" does not hide it from its own answer.
+            includeDismissed: true,
         })}
         SELECT
             ep.id,
@@ -287,6 +295,7 @@ async function upcomingCalendarEpisodes(
     end: Date,
     onlySeriesIds: ReadonlySet<string> | null,
 ): Promise<CalendarRow[]> {
+    // `start` is midnight UTC of the server's local day: its UTC day IS today.
     const today = utcDay(start);
     const rows = (await getCalendarItemsFromDb(sql, start, end, access, includeMonitored)).filter(
         (r) =>
@@ -336,11 +345,11 @@ export async function resolveSeriesProgress(
     if (!series) return null;
 
     const now = args.now ?? new Date();
-    const start = new Date(`${utcDay(now)}T00:00:00.000Z`);
+    const start = localDayAsUtcMidnight(now);
     const end = new Date(start.getTime() + CALENDAR_HORIZON_DAYS * MS_PER_DAY);
 
     const [last, next, calendar] = await Promise.all([
-        findLastWatched(sql, userId, seriesId),
+        findLastWatched(sql, userId, seriesId, access),
         findNextEpisode(sql, userId, seriesId, access),
         args.calendar === false
             ? Promise.resolve([])
@@ -427,7 +436,7 @@ export async function listRecentlyWatchedSeriesAiringSoon(
 ): Promise<Array<{ seriesId: string; date: string }>> {
     if (deniesEverything(args.access)) return [];
     const now = args.now ?? new Date();
-    const start = new Date(`${utcDay(now)}T00:00:00.000Z`);
+    const start = localDayAsUtcMidnight(now);
     const end = new Date(start.getTime() + args.withinDays * MS_PER_DAY);
     const rows = await upcomingCalendarEpisodes(
         sql,

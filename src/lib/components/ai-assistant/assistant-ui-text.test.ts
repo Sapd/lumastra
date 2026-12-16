@@ -12,6 +12,7 @@ import {
     changeText,
     chipLabel,
     isSafeAssistantHref,
+    playTargetOverride,
     pendingActionText,
     titleList,
     toolStatusLabel,
@@ -154,5 +155,25 @@ describe('assistantHistoryToSend', () => {
 
     it('sends nothing for an empty conversation', () => {
         expect(assistantHistoryToSend([], 10, now)).toEqual([]);
+    });
+});
+
+describe('playTargetOverride', () => {
+    const SERIES = '11111111-1111-4111-8111-111111111111';
+    const EPISODE = '22222222-2222-4222-8222-222222222222';
+
+    it('plays the episode an episode card links, not its series', () => {
+        expect(playTargetOverride(`/watch/${EPISODE}`, SERIES)).toBe(EPISODE);
+    });
+
+    it('leaves a card whose link names its own item, or has none, to the card key', () => {
+        expect(playTargetOverride(`/watch/${SERIES}`, SERIES)).toBeNull();
+        expect(playTargetOverride(undefined, SERIES)).toBeNull();
+        expect(playTargetOverride('', SERIES)).toBeNull();
+    });
+
+    it('ignores a link that is not a player link', () => {
+        expect(playTargetOverride('https://evil.example/watch/1', SERIES)).toBeNull();
+        expect(playTargetOverride('/admin', SERIES)).toBeNull();
     });
 });

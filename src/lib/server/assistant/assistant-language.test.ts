@@ -50,6 +50,38 @@ describe('toAnswerLanguage', () => {
     });
 });
 
+describe('titles do not decide the language', () => {
+    const HIMYM = 'Wo war ich bei How I Met Your Mother?';
+    const LOTR = 'Wo war ich bei The Lord of the Rings: The Return of the King';
+
+    it('detects German around an English title', () => {
+        expect(detectMessageLanguage(HIMYM)).toBe('de');
+        expect(detectMessageLanguage(LOTR)).toBe('de');
+    });
+
+    it.each(['en', 'de'])('answers German for both examples with UI locale %s', (locale) => {
+        expect(resolveAnswerLanguage(locale, HIMYM)).toBe('de');
+        expect(resolveAnswerLanguage(locale, LOTR)).toBe('de');
+    });
+
+    it('still detects English around a title, and German around a title', () => {
+        expect(resolveAnswerLanguage('de', "What's next for me in Dexter: Resurrection?")).toBe(
+            'en',
+        );
+        expect(resolveAnswerLanguage('en', 'Ich mochte Apothecary Diaries, was noch?')).toBe('de');
+    });
+
+    it('ignores quoted text', () => {
+        expect(detectMessageLanguage('Wo war ich bei "the and of with from"?')).toBe('de');
+        expect(detectMessageLanguage('Show me "Zeig mir die Filme" please')).toBe('en');
+    });
+
+    it('keeps the configured locale on a tie or no signal', () => {
+        expect(resolveAnswerLanguage('de', 'How I Met Your Mother')).toBe('de');
+        expect(resolveAnswerLanguage('en', 'Die Hard und the rest')).toBe('en');
+    });
+});
+
 describe('resolveAnswerLanguage', () => {
     it('answers in the configured language when the message gives no clear signal', () => {
         expect(resolveAnswerLanguage('en', 'Stromberg')).toBe('en');

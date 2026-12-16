@@ -187,6 +187,14 @@ describe('series_progress', () => {
         expect(result.ui).toBeUndefined();
     });
 
+    it('says so when episodes are left but none can be offered as the next one', async () => {
+        resolveSeriesProgress.mockResolvedValue(progress({ next: null, episodesLeft: 3 }));
+        const result = await tool.execute({ series: 'long harbour' }, assistantTestCtx());
+        const body = JSON.parse(result.summaryForModel);
+        expect(body.next).toBeUndefined();
+        expect(body.note).toContain('none can be offered as the next one');
+    });
+
     it('sends no card to a client that cannot render one', async () => {
         const textOnly = buildSeriesProgressTool({ ui: false, calendar: true });
         const result = await textOnly.execute({ series: 'long harbour' }, assistantTestCtx());

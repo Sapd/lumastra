@@ -52,14 +52,58 @@ function words(text: string): string[] {
     return text.toLowerCase().match(/[\p{L}']+/gu) ?? [];
 }
 
+/** Lower-case words that sit inside a title ("Lord of the Rings", "Herr der Ringe"). */
+const TITLE_CONNECTORS = new Set('of the a an and to for at der die das de la le'.split(' '));
+
+/** Text inside quotes: a title the user typed in them says nothing about the language. */
+const QUOTED = /"[^"]*"|“[^”]*”|„[^“”]*[“”]|«[^»]*»|»[^«]*«/gu;
+
+const isCapitalised = (token: string): boolean => /^[^\p{L}\p{N}]*\p{Lu}/u.test(token);
+const bareWord = (token: string): string => token.toLowerCase().replace(/[^\p{L}']+/gu, '');
+
+/**
+ * The message without what looks like a title: quoted text, and runs of two or
+ * more capitalised words (lower-case connectors like "of the" may sit between
+ * them) that do not start the sentence. English titles in a German question,
+ * and the other way round, would otherwise outvote its function words.
+ */
+function withoutTitles(text: string): string {
+    const tokens = text.replace(QUOTED, ' ').split(/\s+/).filter(Boolean);
+    const dropped = new Array<boolean>(tokens.length).fill(false);
+    const startsSentence = (i: number): boolean => i === 0 || /[.!?:]["”)]*$/u.test(tokens[i - 1]);
+    let i = 0;
+    while (i < tokens.length) {
+        if (!isCapitalised(tokens[i]) || startsSentence(i)) {
+            i++;
+            continue;
+        }
+        // Extend over capitalised words and the connectors between them.
+        let end = i;
+        let capitalised = 1;
+        for (let j = i + 1; j < tokens.length; j++) {
+            if (isCapitalised(tokens[j])) {
+                end = j;
+                capitalised++;
+            } else if (!TITLE_CONNECTORS.has(bareWord(tokens[j]))) {
+                break;
+            }
+        }
+        if (capitalised >= 2) for (let k = i; k <= end; k++) dropped[k] = true;
+        i = end + 1;
+    }
+    return tokens.filter((_, index) => !dropped[index]).join(' ');
+}
+
 /**
  * The language a message is clearly written in, or null when unsure: at least
  * two function words of one language and strictly more than of the other.
+ * Titles are left out of the count (see `withoutTitles`). Null and a tie both
+ * mean "keep the configured language" to the caller.
  */
 export function detectMessageLanguage(text: string): AnswerLanguage | null {
     let de = 0;
     let en = 0;
-    for (const word of words(text)) {
+    for (const word of words(withoutTitles(text))) {
         if (GERMAN_WORDS.has(word)) de++;
         if (ENGLISH_WORDS.has(word)) en++;
     }
