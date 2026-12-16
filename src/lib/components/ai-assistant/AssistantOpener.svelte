@@ -23,13 +23,25 @@
     import { Icon, XMark, Sparkles } from 'svelte-hero-icons';
     import * as m from '$lib/paraglide/messages';
 
-    const HOOK_KINDS = ['resume_audiobook', 'new_arrival', 'watchlist', 'top_rated'] as const;
+    const HOOK_KINDS = [
+        'new_episode',
+        'resume_audiobook',
+        'new_arrival',
+        'watchlist',
+        'top_rated',
+    ] as const;
     type HookKind = (typeof HOOK_KINDS)[number];
+
+    interface OpenerEpisode {
+        day: 'today' | 'tomorrow';
+        name: string;
+    }
 
     interface OpenerHook {
         kind: HookKind;
         title: string;
         remainingMinutes?: number;
+        episodes?: OpenerEpisode[];
     }
 
     /**
@@ -44,6 +56,17 @@
         const candidate = value as Partial<OpenerHook>;
         if (!HOOK_KINDS.includes(candidate.kind as HookKind)) return null;
         if (typeof candidate.title !== 'string' || candidate.title === '') return null;
+        if (candidate.kind === 'new_episode') {
+            const episodes = (candidate.episodes ?? []).filter(
+                (e): e is OpenerEpisode =>
+                    !!e &&
+                    (e.day === 'today' || e.day === 'tomorrow') &&
+                    typeof e.name === 'string' &&
+                    e.name !== '',
+            );
+            if (episodes.length === 0) return null;
+            return { ...(candidate as OpenerHook), episodes };
+        }
         return candidate as OpenerHook;
     }
 
@@ -98,8 +121,25 @@
         return m.assistant_opener_greeting_night({ name });
     }
 
+    /** "Today: A S2E9", "Today: A · tomorrow: B", "Tomorrow: B". */
+    function newEpisodeText(h: OpenerHook): string {
+        const names = (day: OpenerEpisode['day']): string =>
+            (h.episodes ?? [])
+                .filter((e) => e.day === day)
+                .map((e) => e.name)
+                .join(', ');
+        const today = names('today');
+        const tomorrow = names('tomorrow');
+        if (today && tomorrow)
+            return m.assistant_opener_new_today_and_tomorrow({ today, tomorrow });
+        if (today) return m.assistant_opener_new_today({ names: today });
+        return m.assistant_opener_new_tomorrow({ names: tomorrow });
+    }
+
     function suggestionText(h: OpenerHook): string {
         switch (h.kind) {
+            case 'new_episode':
+                return newEpisodeText(h);
             case 'resume_audiobook':
                 return h.remainingMinutes === undefined
                     ? m.assistant_opener_resume_audiobook_no_time({ title: h.title })
@@ -118,6 +158,8 @@
 
     function promptText(h: OpenerHook): string {
         switch (h.kind) {
+            case 'new_episode':
+                return m.assistant_opener_prompt_new_episode();
             case 'resume_audiobook':
                 return m.assistant_opener_prompt_resume_audiobook({ title: h.title });
             case 'new_arrival':

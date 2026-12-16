@@ -29,6 +29,7 @@ import { getAudiobooksInProgress } from '../database/queries/audiobook-browse.qu
 import { findMediaByConstraints } from '../database/queries/assistant-rag.queries.js';
 import { getUserWatchlistMedia } from '../database/queries/watchlist-media.queries.js';
 import { Logger } from '$lib/server/utils/logger';
+import { dayOffset, loadWatchedReleases, releaseName } from './release-week.js';
 
 const logger = Logger.for('AssistantOpener');
 
@@ -36,13 +37,24 @@ const logger = Logger.for('AssistantOpener');
 const NEW_ARRIVAL_DAYS = 14;
 /** Enough rows that a titleless one at the front doesn't cost us the hook. */
 const WATCHLIST_PROBE_LIMIT = 5;
+/** A series counts as followed when something of it was watched this recently. */
+const FOLLOWED_WITHIN_DAYS = 30;
+/** Episodes named in the greeting. */
+const NEW_EPISODE_NAMES_MAX = 2;
 
 /**
  * Which hook was chosen. The client maps this to a localised line and to the
  * question it drops into the input box.
  */
 export type AssistantOpenerHookKind =
-    'resume_audiobook' | 'new_arrival' | 'watchlist' | 'top_rated';
+    'new_episode' | 'resume_audiobook' | 'new_arrival' | 'watchlist' | 'top_rated';
+
+/** One episode of a followed series that came out today or comes out tomorrow. */
+export interface AssistantOpenerEpisode {
+    day: 'today' | 'tomorrow';
+    /** "Georgie & Mandy S2E9" */
+    name: string;
+}
 
 export interface AssistantOpenerHook {
     kind: AssistantOpenerHookKind;
@@ -50,6 +62,8 @@ export interface AssistantOpenerHook {
     title: string;
     /** Whole minutes left, `resume_audiobook` only and only when the length is known. */
     remainingMinutes?: number;
+    /** `new_episode` only: one or two episodes, today's first. */
+    episodes?: AssistantOpenerEpisode[];
 }
 
 export interface AssistantOpener {
@@ -61,6 +75,52 @@ export interface AssistantOpenerArgs {
     sql: postgres.Sql;
     userId: UserId;
     accessCtx: SearchAccessContext;
+    /** The clock, for tests. */
+    now?: Date;
+}
+
+/**
+ * An episode of a series the user watches that came out today or comes out
+ * tomorrow (server local day), today's first. Null when there is none; a
+ * failing read costs this hook only.
+ */
+async function newEpisodeHook(args: AssistantOpenerArgs): Promise<AssistantOpenerHook | null> {
+    const now = args.now ?? new Date();
+    try {
+        const releases = await loadWatchedReleases({
+            sql: args.sql,
+            userId: args.userId,
+            accessCtx: args.accessCtx,
+            daysAhead: 1,
+            daysBack: 0,
+            watchedWithinDays: FOLLOWED_WITHIN_DAYS,
+            limit: 20,
+            now,
+        });
+        const episodes: AssistantOpenerEpisode[] = [];
+        for (const release of releases) {
+            const name = releaseName(release);
+            const offset = dayOffset(release.date, now);
+            if (
+                !name ||
+                release.seasonNumber === null ||
+                release.episodeNumber === null ||
+                (offset !== 0 && offset !== 1)
+            ) {
+                continue;
+            }
+            episodes.push({ day: offset === 0 ? 'today' : 'tomorrow', name });
+        }
+        // `releases` is soonest first, so today's already come before tomorrow's.
+        const named = episodes.slice(0, NEW_EPISODE_NAMES_MAX);
+        const first = named[0];
+        return first ? { kind: 'new_episode', title: first.name, episodes: named } : null;
+    } catch (error) {
+        logger.warn('New-episode hook unavailable; trying the next one', {
+            error: error instanceof Error ? error.message : String(error),
+        });
+        return null;
+    }
 }
 
 /** No hook. Used for every failure and every genuine empty. */
@@ -77,6 +137,11 @@ export async function buildAssistantOpener(args: AssistantOpenerArgs): Promise<A
     const access = searchAccessBoundary(accessCtx);
 
     try {
+        // 0. An episode of a series they watch is out today or tomorrow: it is
+        //    time-bound, so it beats everything that can wait.
+        const episodeHook = await newEpisodeHook(args);
+        if (episodeHook) return { hook: episodeHook };
+
         // 1. Mid-way through a book — the strongest signal there is, because the
         //    user already committed hours to it.
         const [book] = await getAudiobooksInProgress(sql, { userId, access, limit: 1 });

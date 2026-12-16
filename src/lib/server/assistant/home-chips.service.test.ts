@@ -15,6 +15,7 @@ const constraints = vi.fn();
 const inProgress = vi.fn();
 const airingSoon = vi.fn();
 const resolveProgress = vi.fn();
+const watchedReleases = vi.fn();
 const excluded = vi.fn();
 const none = {
     itemIds: new Set<string>(),
@@ -33,6 +34,7 @@ vi.mock('$lib/server/database/queries/series-progress.queries.js', () => ({
     listSeriesInProgress: (...a: unknown[]) => inProgress(...a),
     listRecentlyWatchedSeriesAiringSoon: (...a: unknown[]) => airingSoon(...a),
     resolveSeriesProgress: (...a: unknown[]) => resolveProgress(...a),
+    listWatchedSeriesReleases: (...a: unknown[]) => watchedReleases(...a),
 }));
 vi.mock('./assistant-tools/series-progress.tool.js', () => ({
     calendarIncludesMonitored: () => false,
@@ -91,6 +93,7 @@ beforeEach(() => {
     inProgress.mockReset().mockResolvedValue([]);
     airingSoon.mockReset().mockResolvedValue([]);
     resolveProgress.mockReset().mockResolvedValue(null);
+    watchedReleases.mockReset().mockResolvedValue([]);
     excluded.mockReset().mockResolvedValue(none);
 });
 
@@ -323,6 +326,142 @@ describe('buildHistoryChips', () => {
     });
 });
 
+function release(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+        seriesId: SERIES_ID,
+        seriesTitle: 'The Long Harbour',
+        episodeId: EPISODE_ID,
+        seasonNumber: 6,
+        episodeNumber: 2,
+        title: null,
+        date: '2026-12-18',
+        released: false,
+        available: false,
+        ...overrides,
+    };
+}
+const OTHER_SERIES_ID = '55555555-5555-4555-8555-555555555555';
+const OTHER_EPISODE_ID = '66666666-6666-4666-8666-666666666666';
+function twoSeries(): Record<string, unknown>[] {
+    return [
+        release({
+            seriesId: OTHER_SERIES_ID,
+            seriesTitle: 'Glass Orchard',
+            episodeId: OTHER_EPISODE_ID,
+            seasonNumber: 2,
+            episodeNumber: 9,
+            title: 'The Last Pear',
+            date: '2026-12-15',
+            released: true,
+            available: true,
+        }),
+        release(),
+        release({ episodeId: null, episodeNumber: 3, date: '2026-12-25' }),
+    ];
+}
+
+describe('"what is out this week" chip', () => {
+    it("answers with a list of the followed series' episodes, sorted by day, without a model", async () => {
+        watchedReleases.mockResolvedValue(twoSeries());
+        const chips = await buildHistoryChips(args);
+        const chip = chips.find((c) => c.kind === 'resolved' && c.text === "What's out this week?");
+        expect(chip).toMatchObject({
+            answer: 'This week: 3 new episodes from your series.',
+        });
+        const block = (chip as { ui: unknown[] }).ui[0];
+        expect(() => AssistantUiBlockSchema.parse(block)).not.toThrow();
+        expect(block).toEqual({
+            type: 'releases',
+            items: [
+                {
+                    series: 'Glass Orchard',
+                    episode: 'S2E9',
+                    title: 'The Last Pear',
+                    day: 'yesterday',
+                    date: '2026-12-15',
+                    href: `/watch/${OTHER_EPISODE_ID}`,
+                },
+                {
+                    series: 'The Long Harbour',
+                    episode: 'S6E2',
+                    day: 'Friday',
+                    date: '2026-12-18',
+                },
+                { series: 'The Long Harbour', episode: 'S6E3', day: '12/25', date: '2026-12-25' },
+            ],
+        });
+    });
+
+    it('writes it in German', async () => {
+        watchedReleases.mockResolvedValue(twoSeries());
+        const chips = await buildHistoryChips({ ...args, locale: 'de' });
+        const chip = chips.find(
+            (c) => c.kind === 'resolved' && c.text === 'Was kommt diese Woche?',
+        );
+        expect(chip).toMatchObject({ answer: 'Diese Woche: 3 neue Folgen aus deinen Serien.' });
+        const items = (chip as { ui: { items: { day: string }[] }[] }).ui[0].items;
+        expect(items.map((i) => i.day)).toEqual(['gestern', 'Freitag', '25.12.']);
+    });
+
+    it('is for users who follow at least two series', async () => {
+        watchedReleases.mockResolvedValue([release(), release({ episodeNumber: 3 })]);
+        const chips = await buildHistoryChips(args);
+        expect(chips.find((c) => c.kind === 'resolved')).toBeUndefined();
+    });
+
+    it('leaves out an episode without a usable season and number', async () => {
+        watchedReleases.mockResolvedValue([
+            ...twoSeries().slice(0, 2),
+            release({ seasonNumber: null }),
+        ]);
+        const chips = await buildHistoryChips(args);
+        const chip = chips.find((c) => c.kind === 'resolved');
+        expect(chip).toMatchObject({ answer: 'This week: 2 new episodes from your series.' });
+    });
+
+    it('reads the calendar through the caller boundary, the 7-day window and the mutes', async () => {
+        const mutes = { ...none, itemIds: new Set([OTHER_SERIES_ID]) };
+        excluded.mockResolvedValue(mutes);
+        await buildHistoryChips(args);
+        expect(excluded).toHaveBeenCalledWith('alice');
+        expect(watchedReleases.mock.calls[0][1]).toMatchObject({
+            access: { library: { kind: 'denyGroups', ids: ['g-denied'] }, age: { kind: 'any' } },
+            daysAhead: 7,
+            daysBack: 2,
+            watchedWithinDays: 30,
+            exclusions: mutes,
+            now: NOW,
+        });
+    });
+
+    it('comes right after the "continue" chip', async () => {
+        inProgress.mockResolvedValue([SERIES_ID]);
+        resolveProgress.mockResolvedValue(progress());
+        watchedReleases.mockResolvedValue(twoSeries());
+        airingSoon.mockResolvedValue([{ seriesId: SERIES_ID, date: '2026-12-18' }]);
+        const chips = await buildHistoryChips(args);
+        const texts = chips
+            .filter((c) => c.kind === 'resolved')
+            .map((c) => (c as { text: string }).text);
+        expect(texts.slice(0, 2)).toEqual([
+            'Continue The Long Harbour · S5E10',
+            "What's out this week?",
+        ]);
+        expect(
+            mixChips(chips, [], { liveTv: false, requests: false }).slice(0, chips.length),
+        ).toEqual(chips);
+    });
+
+    it('never throws: a failing read only costs that chip', async () => {
+        watchedReleases.mockRejectedValue(new Error('db down'));
+        inProgress.mockResolvedValue([SERIES_ID]);
+        resolveProgress.mockResolvedValue(progress());
+        const chips = await buildHistoryChips(args);
+        expect(chips[0]).toMatchObject({ text: 'Continue The Long Harbour · S5E10' });
+        expect(chips.find((c) => c.kind === 'resolved' && c.text.includes('week'))).toBeUndefined();
+    });
+});
+
 describe('mixChips', () => {
     const history = [
         { kind: 'history', template: 'continue', title: 'A' },
@@ -351,7 +490,7 @@ describe('mixChips', () => {
         ]);
     });
 
-    it('puts the answered chips first, at most two, before the text chips', () => {
+    it('puts the answered chips first, at most three, before the text chips', () => {
         const resolved = (n: number): HomeChip => ({
             kind: 'resolved',
             text: `T${n}`,
@@ -366,7 +505,13 @@ describe('mixChips', () => {
                 requests: false,
             },
         );
-        expect(chips.slice(0, 4)).toEqual([resolved(1), resolved(2), history[0], history[1]]);
+        expect(chips.slice(0, 5)).toEqual([
+            resolved(1),
+            resolved(2),
+            resolved(3),
+            history[0],
+            history[1],
+        ]);
     });
 
     it('never returns more than eight', () => {

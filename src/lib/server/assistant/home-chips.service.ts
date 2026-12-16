@@ -3,9 +3,9 @@
 
 /**
  * The suggestion chips under the homepage assistant box that need no model:
- * the fixed ones, up to two filled from the user's own history, and up to two
- * that are already answered ("continue <series> · S5E10", "<series>: new
- * episode Friday").
+ * the fixed ones, up to two filled from the user's own history, and up to three
+ * that are already answered ("continue <series> · S5E10", "what's out this
+ * week?", "<series>: new episode Friday").
  *
  * Answered chips carry the card and the sentence the server built from
  * `resolveSeriesProgress`, in the request locale; clicking one shows them
@@ -34,7 +34,6 @@ import {
     type SearchAccessContext,
 } from '$lib/server/utils/search-access-context.js';
 import { Logger } from '$lib/server/utils/logger';
-import { localDayAsUtcMidnight } from '$lib/server/utils/local-day.js';
 import {
     listRecentlyWatchedSeriesAiringSoon,
     listSeriesInProgress,
@@ -45,6 +44,13 @@ import { hasExclusions, isCatalogItemExcluded } from '$lib/server/utils/excluded
 import { calendarIncludesMonitored } from './assistant-tools/series-progress.tool.js';
 import { untrustedInline } from './assistant-tools/untrusted-text.js';
 import { validateChipText } from './chip-validation.js';
+import {
+    buildReleasesBlock,
+    loadWatchedReleases,
+    relativeDayText,
+    releaseLocale,
+    type ReleaseLocale,
+} from './release-week.js';
 import {
     buildAiringCard,
     cardsBlock,
@@ -58,7 +64,7 @@ export const HOME_CHIPS_MAX = 8;
 /** Text chips from history ("something like …", "what's new"). */
 const HISTORY_CHIPS_MAX = 2;
 /** Answered chips ("continue …", "new episode …"). */
-const RESOLVED_CHIPS_MAX = 2;
+const RESOLVED_CHIPS_MAX = 3;
 const TITLE_MAX_CHARS = 40;
 const NEW_ARRIVAL_DAYS = 7;
 /** A series counts as "in progress" when something was watched this recently. */
@@ -66,7 +72,11 @@ const IN_PROGRESS_DAYS = 90;
 /** Series watched this recently get a chip when a new episode is announced. */
 const RECENTLY_WATCHED_DAYS = 30;
 const AIRING_SOON_DAYS = 7;
-const MS_PER_DAY = 86_400_000;
+/** "This week for me": announced within a week, or released in the last two days. */
+const RELEASES_DAYS_BACK = 2;
+/** The chip needs this many different followed series: for one, "new episode …" says it. */
+const RELEASES_MIN_SERIES = 2;
+const RELEASES_LOAD_LIMIT = 24;
 /** Candidates tried before giving up on one answered chip. */
 const RESOLVE_CANDIDATES = 3;
 
@@ -80,31 +90,14 @@ export interface HistoryChipArgs {
     now?: Date;
 }
 
-type ChipLocale = 'en' | 'de';
-
-function chipLocale(locale: string | undefined): ChipLocale {
-    return locale?.toLowerCase().startsWith('de') ? 'de' : 'en';
-}
+type ChipLocale = ReleaseLocale;
+const chipLocale = releaseLocale;
 
 /** A library title made safe for a chip, or null when it cannot be shown. */
 function chipTitle(raw: unknown): string | null {
     const title = untrustedInline(raw, TITLE_MAX_CHARS);
     if (!title) return null;
     return validateChipText(title);
-}
-
-/** "today", "tomorrow", a weekday name, or a short date, for a `YYYY-MM-DD` day. */
-function whenText(date: string, now: Date, locale: ChipLocale): string {
-    const today = localDayAsUtcMidnight(now).getTime();
-    const day = new Date(`${date}T00:00:00.000Z`).getTime();
-    const diff = Math.round((day - today) / MS_PER_DAY);
-    if (diff <= 0) return m.home_assistant_when_today({}, { locale });
-    if (diff === 1) return m.home_assistant_when_tomorrow({}, { locale });
-    const options: Intl.DateTimeFormatOptions =
-        diff < 7
-            ? { weekday: 'long', timeZone: 'UTC' }
-            : { day: 'numeric', month: 'numeric', timeZone: 'UTC' };
-    return new Intl.DateTimeFormat(locale, options).format(new Date(day));
 }
 
 /** The chip, or null when it does not pass the schema (blocks included). */
@@ -202,7 +195,7 @@ async function newEpisodeChip(args: HistoryChipArgs, locale: ChipLocale): Promis
         const title = chipTitle(progress.seriesTitle);
         if (!title) continue;
         const episode = shortEpisodeCode(airing.seasonNumber, airing.episodeNumber);
-        const when = whenText(airing.date, now, locale);
+        const when = relativeDayText(airing.date, now, locale);
         const series = title;
         const answer = airing.available
             ? m.home_assistant_answer_new_episode_available({ series, episode }, { locale })
@@ -218,7 +211,37 @@ async function newEpisodeChip(args: HistoryChipArgs, locale: ChipLocale): Promis
 }
 
 /**
- * The answered chips first (continue, new episode), then up to two text chips
+ * "What's out this week?": the episodes of the series the user follows that
+ * are announced in the next seven days or came out in the last two, as a list.
+ * Only for a user who follows at least two such series.
+ */
+async function thisWeekChip(args: HistoryChipArgs, locale: ChipLocale): Promise<HomeChip | null> {
+    const now = args.now ?? new Date();
+    const releases = await loadWatchedReleases({
+        sql: args.sql,
+        userId: args.userId,
+        accessCtx: args.accessCtx,
+        daysAhead: AIRING_SOON_DAYS,
+        daysBack: RELEASES_DAYS_BACK,
+        watchedWithinDays: RECENTLY_WATCHED_DAYS,
+        limit: RELEASES_LOAD_LIMIT,
+        now,
+    });
+    // Judged on everything loaded: a ten-episode season drop must not hide the second series.
+    if (new Set(releases.map((r) => r.seriesId)).size < RELEASES_MIN_SERIES) return null;
+    const block = buildReleasesBlock(releases, now, locale);
+    if (!block || block.type !== 'releases') return null;
+    const parsed = HomeResolvedChipSchema.safeParse({
+        kind: 'resolved',
+        text: m.home_assistant_chip_this_week({}, { locale }),
+        answer: m.home_assistant_answer_this_week({ count: block.items.length }, { locale }),
+        ui: [block],
+    });
+    return parsed.success ? parsed.data : null;
+}
+
+/**
+ * The answered chips first (continue, this week, new episode), then up to two text chips
  * from the user's history. Never throws: a failing query costs that chip, not
  * the box.
  */
@@ -239,6 +262,7 @@ export async function buildHistoryChips(args: HistoryChipArgs): Promise<HomeChip
     const answered = (
         await Promise.all([
             quiet(() => continueChip(args, locale)),
+            quiet(() => thisWeekChip(args, locale)),
             quiet(() => newEpisodeChip(args, locale)),
         ])
     )
@@ -293,7 +317,8 @@ export async function lastFinishedSeriesKey(args: HistoryChipArgs): Promise<stri
 }
 
 /**
- * Display order: the answered chips (two at most), then up to two history
+ * Display order: the answered chips (three at most, "this week" right after
+ * "continue"), then up to two history
  * chips, then the AI-written ones, then the fixed ones to fill, eight at most. Fixed chips for a feature the user does
  * not have (Live TV, requests) are left out.
  */

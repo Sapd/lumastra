@@ -522,3 +522,70 @@ describe('answered chips', () => {
         expect(sent[0].payload.origin).toBe('chip');
     });
 });
+
+describe('"what is out this week" chip', () => {
+    const EPISODE_ID = '66666666-6666-4666-8666-666666666666';
+    const weekData: HomeAssistantData = {
+        chatbotName: 'Lumi',
+        chips: [
+            {
+                kind: 'resolved',
+                text: "What's out this week?",
+                answer: 'This week: 2 new episodes from your series.',
+                ui: [
+                    {
+                        type: 'releases',
+                        items: [
+                            {
+                                series: 'Glass Orchard',
+                                episode: 'S2E9',
+                                title: 'The Last Pear',
+                                day: 'today',
+                                date: '2026-12-16',
+                                href: `/watch/${EPISODE_ID}`,
+                            },
+                            {
+                                series: 'The Long Harbour',
+                                episode: 'S6E2',
+                                day: 'Friday',
+                                date: '2026-12-18',
+                            },
+                        ],
+                    },
+                ],
+            },
+            { kind: 'fixed', key: 'surprise_me' },
+        ],
+    };
+
+    it('lists the episodes at once, without any request to the assistant', async () => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch');
+        render(HomeAssistantBox, { data: weekData });
+        await fireEvent.click(screen.getByRole('button', { name: "What's out this week?" }));
+
+        const dialog = await screen.findByRole('dialog');
+        await waitFor(() =>
+            expect(dialog.textContent).toContain('This week: 2 new episodes from your series.'),
+        );
+        const items = screen.getAllByTestId('assistant-release-item');
+        expect(items).toHaveLength(2);
+        expect(items[0].textContent).toContain('Glass Orchard');
+        expect(items[0].textContent).toContain('S2E9');
+        expect(items[0].textContent).toContain('The Last Pear');
+        expect(items[0].textContent).toContain('today');
+        expect(items[1].textContent).toContain('The Long Harbour');
+        expect(items[1].textContent).toContain('Friday');
+        // No placeholder title is invented for the second one.
+        expect(items[1].textContent).not.toMatch(/Episode \d/);
+
+        // Play only for the episode that is in the library.
+        const play = screen.getAllByTestId('assistant-release-play');
+        expect(play).toHaveLength(1);
+        expect(play[0].getAttribute('href')).toContain(`/watch/${EPISODE_ID}`);
+
+        expect(sent).toHaveLength(0);
+        expect(screen.queryByTestId('home-assistant-waiting')).toBeNull();
+        expect(fetchSpy).not.toHaveBeenCalled();
+        fetchSpy.mockRestore();
+    });
+});

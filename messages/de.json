@@ -9653,6 +9653,10 @@
     "assistant_opener_prompt_new_arrival": "Erzähl mir was über {title}",
     "assistant_opener_prompt_watchlist": "Erzähl mir was über {title}",
     "assistant_opener_prompt_top_rated": "Erzähl mir was über {title}",
+    "assistant_opener_new_today": "Heute neu: {names}",
+    "assistant_opener_new_tomorrow": "Morgen neu: {names}",
+    "assistant_opener_new_today_and_tomorrow": "Heute neu: {today} · morgen: {tomorrow}",
+    "assistant_opener_prompt_new_episode": "Was kommt diese Woche aus meinen Serien?",
     "assistant_opener_dismiss": "Für heute ausblenden",
     "media_col_author": "Autor",
     "media_col_narrator": "Sprecher",
@@ -13456,6 +13460,9 @@
     "home_assistant_answer_new_episode_available": "{series}: {episode} ist jetzt verfügbar.",
     "home_assistant_when_today": "heute",
     "home_assistant_when_tomorrow": "morgen",
+    "home_assistant_chip_this_week": "Was kommt diese Woche?",
+    "home_assistant_answer_this_week": "Diese Woche: {count} neue Folgen aus deinen Serien.",
+    "home_assistant_when_yesterday": "gestern",
     "assistant_status_similar_to": "Suche ähnliche Titel…",
     "assistant_status_get_lists": "Sehe in deinen Listen nach…",
     "assistant_status_devices": "Sehe nach deinen Geräten…",
@@ -13487,5 +13494,7 @@
     "assistant_followups_label": "Anschlussfragen",
     "assistant_action_item_count": "{count} Titel: alle anzeigen",
     "assistant_guide_watch_live": "Jetzt ansehen",
-    "assistant_guide_repeat": "Wiederholung"
+    "assistant_guide_repeat": "Wiederholung",
+    "assistant_releases_label": "Neue Folgen deiner Serien",
+    "assistant_releases_play": "Abspielen"
 }

@@ -19,6 +19,7 @@
     import AssistantActionCard from './AssistantActionCard.svelte';
     import AssistantGuideCard from './AssistantGuideCard.svelte';
     import AssistantRecommendationCard from './AssistantRecommendationCard.svelte';
+    import AssistantReleasesList from './AssistantReleasesList.svelte';
     import { isSafeAssistantHref } from './assistant-ui-text.js';
 
     interface Props {
@@ -77,6 +78,10 @@
                     <AssistantGuideCard {item} />
                 {/each}
             </section>
+        {/if}
+    {:else if block.type === 'releases'}
+        {#if block.items.length > 0}
+            <AssistantReleasesList items={block.items} />
         {/if}
     {:else if block.type === 'pending_action' || block.type === 'change'}
         <AssistantActionCard {block} />

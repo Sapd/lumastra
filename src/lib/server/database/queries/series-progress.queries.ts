@@ -28,6 +28,11 @@ import type postgres from 'postgres';
 import type { UserId } from '$lib/shared/user-id';
 import { localDayAsUtcMidnight } from '$lib/server/utils/local-day.js';
 import { EPISODE_ORDER_MULTIPLIER } from '$lib/server/utils/jellyfin-units.js';
+import {
+    hasExclusions,
+    isCalendarRowExcluded,
+    type SeriesExclusions,
+} from '$lib/server/utils/excluded-series-match.js';
 import { buildNextUpCandidateCtes } from './builders/next-up-candidates.builder.js';
 import { deniesEverything, type MediaAccessBoundary } from './builders/media-access-boundary.js';
 import { getCalendarItemsFromDb, type CalendarRow } from './calendar.queries.js';
@@ -42,8 +47,14 @@ const MS_PER_DAY = 86_400_000;
 const CALENDAR_HORIZON_DAYS = 90;
 /** Below this a "resume position" is a peek, not a place to continue from. */
 const MIN_RESUME_SECONDS = 10;
-/** TMDB writes `Episode 12` when an episode has no announced title. */
-const PLACEHOLDER_TITLE = /^Episode\s+\d+$/i;
+/** TMDB writes `Episode 12` (`Folge 12`) when an episode has no announced title; feeds say TBA. */
+const PLACEHOLDER_TITLE = /^(?:(?:Episode|Folge)\s+\d+|TBA|TBD|N\/A)$/i;
+
+/** The episode's title, or null when it is empty or a placeholder ("Episode 9", "TBA"). */
+export function realEpisodeTitle(title: string | null | undefined): string | null {
+    const trimmed = title?.trim();
+    return trimmed && !PLACEHOLDER_TITLE.test(trimmed) ? trimmed : null;
+}
 
 export interface ProgressEpisode {
     id: string;
@@ -318,7 +329,7 @@ async function upcomingCalendarEpisodes(
 }
 
 function toNextAiring(row: CalendarRow): SeriesNextAiring {
-    const title = row.title && !PLACEHOLDER_TITLE.test(row.title.trim()) ? row.title : null;
+    const title = realEpisodeTitle(row.title);
     return {
         date: row.premiere_date ?? '',
         seasonNumber: row.season_number,
@@ -470,4 +481,121 @@ export async function listRecentlyWatchedSeriesAiringSoon(
         result.push({ seriesId: id, date: row.premiere_date });
     }
     return result;
+}
+
+export interface ListWatchedSeriesReleasesArgs {
+    userId: UserId;
+    access: MediaAccessBoundary;
+    /** Announced up to this many local days from today (today included). */
+    daysAhead: number;
+    /** Released up to this many local days before today. */
+    daysBack: number;
+    /** The user watched or started an episode of the series within this many days. */
+    watchedWithinDays: number;
+    /** The user's own "hide from my calendar" mutes; a muted series is left out. */
+    exclusions?: SeriesExclusions | null;
+    includeMonitored?: boolean;
+    /** At most this many rows. */
+    limit: number;
+    now?: Date;
+}
+
+export interface WatchedSeriesRelease {
+    seriesId: string;
+    seriesTitle: string;
+    /** The catalog episode, when there is one (monitored-only entries have none). */
+    episodeId: string | null;
+    seasonNumber: number | null;
+    episodeNumber: number | null;
+    /** Null while the episode has no announced title or only a placeholder. */
+    title: string | null;
+    /** `YYYY-MM-DD`, the release calendar's day. */
+    date: string;
+    /** The day is today or past: the episode is out. */
+    released: boolean;
+    /** The file is in the library: it can be played now. */
+    available: boolean;
+}
+
+/**
+ * The calendar for the series the user is following: episodes released in the
+ * last `daysBack` local days or announced in the next `daysAhead`, of series
+ * the user watched (or started) within `watchedWithinDays`. Soonest first, the
+ * episodes the user has already watched left out.
+ *
+ * Reads the calendar through the caller's boundary, so library groups,
+ * availability and the age rating apply as they do for `/api/calendar`.
+ */
+export async function listWatchedSeriesReleases(
+    sql: postgres.Sql,
+    args: ListWatchedSeriesReleasesArgs,
+): Promise<WatchedSeriesRelease[]> {
+    if (deniesEverything(args.access)) return [];
+    const now = args.now ?? new Date();
+    const today = localDayAsUtcMidnight(now);
+    const todayDay = utcDay(today);
+    const start = new Date(today.getTime() - args.daysBack * MS_PER_DAY);
+    const end = new Date(today.getTime() + args.daysAhead * MS_PER_DAY);
+    const exclusions = args.exclusions && hasExclusions(args.exclusions) ? args.exclusions : null;
+
+    const rows = (
+        await getCalendarItemsFromDb(sql, start, end, args.access, args.includeMonitored === true)
+    ).filter(
+        (r) =>
+            r.media_type === 'episode' &&
+            r.series_id !== null &&
+            (r.season_number ?? 1) > 0 &&
+            r.premiere_date !== null &&
+            !(exclusions && isCalendarRowExcluded(exclusions, r)),
+    );
+    if (rows.length === 0) return [];
+
+    const seriesIds = [...new Set(rows.map((r) => r.series_id as string))];
+    const since = new Date(now.getTime() - args.watchedWithinDays * MS_PER_DAY);
+    const followed = await sql<{ series_id: string }[]>`
+        SELECT DISTINCT season.parent_id AS series_id
+        FROM user_media_state st
+        JOIN media_items ep ON ep.id = st.media_id AND ep.media_type = 'episode'
+        JOIN media_items season ON season.id = ep.parent_id AND season.media_type = 'season'
+        WHERE st.user_id = ${args.userId}
+          AND season.parent_id = ANY(${seriesIds}::uuid[])
+          AND (
+              (st.is_watched = true AND st.last_watched_at >= ${since})
+              OR (st.resume_position_ms > 0 AND st.last_event_at >= ${since})
+          )
+    `;
+    const followedIds = new Set(followed.map((f) => f.series_id));
+    const wanted = rows.filter((r) => followedIds.has(r.series_id as string));
+    if (wanted.length === 0) return [];
+
+    const episodeIds = wanted.map((r) => r.id).filter((id): id is string => id !== null);
+    const seen = new Set<string>();
+    if (episodeIds.length > 0) {
+        const done = await sql<{ media_id: string }[]>`
+            SELECT media_id FROM user_media_state
+            WHERE user_id = ${args.userId} AND media_id = ANY(${episodeIds}::uuid[])
+              AND is_watched = true
+        `;
+        for (const d of done) seen.add(d.media_id);
+    }
+
+    return wanted
+        .filter((r) => r.id === null || !seen.has(r.id))
+        .sort(
+            (a, b) =>
+                calendarOrder(a, b) || (a.series_name ?? '').localeCompare(b.series_name ?? ''),
+        )
+        .slice(0, args.limit)
+        .map((r) => ({
+            seriesId: r.series_id as string,
+            seriesTitle: r.series_name ?? '',
+            episodeId: r.id,
+            seasonNumber: r.season_number,
+            episodeNumber: r.episode_number,
+            title: realEpisodeTitle(r.title),
+            date: r.premiere_date as string,
+            released: (r.premiere_date as string) <= todayDay,
+            // A monitored row's has_files describes the arr instance, not this library.
+            available: r.source !== 'monitored' && r.has_files && r.id !== null,
+        }));
 }

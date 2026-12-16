@@ -22,6 +22,17 @@ vi.mock('../database/queries/watchlist-media.queries.js', () => ({
     getUserWatchlistMedia: vi.fn(),
 }));
 
+const watchedReleases = vi.fn();
+vi.mock('../database/queries/series-progress.queries.js', () => ({
+    listWatchedSeriesReleases: (...a: unknown[]) => watchedReleases(...a),
+}));
+vi.mock('./assistant-tools/series-progress.tool.js', () => ({
+    calendarIncludesMonitored: () => false,
+}));
+vi.mock('$lib/server/utils/excluded-series.js', () => ({
+    getExcludedSeriesKeys: vi.fn().mockResolvedValue(null),
+}));
+
 import { getAudiobooksInProgress } from '../database/queries/audiobook-browse.queries.js';
 import { findMediaByConstraints } from '../database/queries/assistant-rag.queries.js';
 import { getUserWatchlistMedia } from '../database/queries/watchlist-media.queries.js';
@@ -45,6 +56,7 @@ function seedEmpty(): void {
     vi.mocked(getAudiobooksInProgress).mockResolvedValue([]);
     vi.mocked(getUserWatchlistMedia).mockResolvedValue([] as never);
     vi.mocked(findMediaByConstraints).mockResolvedValue([]);
+    watchedReleases.mockReset().mockResolvedValue([]);
 }
 
 describe('buildAssistantOpener', () => {
@@ -154,5 +166,109 @@ describe('buildAssistantOpener', () => {
         vi.mocked(getAudiobooksInProgress).mockRejectedValue(new Error('db down'));
 
         await expect(buildAssistantOpener(args())).resolves.toMatchObject({ hook: null });
+    });
+});
+
+describe('buildAssistantOpener: new today / tomorrow', () => {
+    // 10:00 UTC on a Wednesday: the 16th everywhere a server runs.
+    const now = new Date('2026-12-16T10:00:00Z');
+    const withNow = () => ({ ...(args() as object), now }) as never;
+    const episode = (over: Record<string, unknown>) => ({
+        seriesId: 's1',
+        seriesTitle: 'Georgie & Mandy',
+        episodeId: 'e1',
+        seasonNumber: 2,
+        episodeNumber: 9,
+        title: null,
+        date: '2026-12-16',
+        released: true,
+        available: true,
+        ...over,
+    });
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        seedEmpty();
+    });
+
+    it('names an episode that came out today', async () => {
+        watchedReleases.mockResolvedValue([episode({})]);
+        expect((await buildAssistantOpener(withNow())).hook).toEqual({
+            kind: 'new_episode',
+            title: 'Georgie & Mandy S2E9',
+            episodes: [{ day: 'today', name: 'Georgie & Mandy S2E9' }],
+        });
+    });
+
+    it('names today and tomorrow, today first, at most two', async () => {
+        watchedReleases.mockResolvedValue([
+            episode({}),
+            episode({
+                seriesTitle: 'Ghosts',
+                seasonNumber: 5,
+                episodeNumber: 7,
+                date: '2026-12-17',
+            }),
+            episode({ seriesTitle: 'Third', date: '2026-12-17' }),
+        ]);
+        const { hook } = await buildAssistantOpener(withNow());
+        expect(hook?.episodes).toEqual([
+            { day: 'today', name: 'Georgie & Mandy S2E9' },
+            { day: 'tomorrow', name: 'Ghosts S5E7' },
+        ]);
+    });
+
+    it('wins over an audiobook and a new arrival', async () => {
+        vi.mocked(getAudiobooksInProgress).mockResolvedValue([
+            { title: 'Dawn', positionMs: 3_600_000, durationMs: 7_200_000 },
+        ] as never);
+        vi.mocked(findMediaByConstraints).mockResolvedValue([{ title: 'Aralyn' }] as never);
+        watchedReleases.mockResolvedValue([episode({})]);
+        expect((await buildAssistantOpener(withNow())).hook?.kind).toBe('new_episode');
+    });
+
+    it('reads only today and tomorrow of the followed series, through the boundary', async () => {
+        await buildAssistantOpener(withNow());
+        expect(watchedReleases.mock.calls[0][1]).toMatchObject({
+            access: { library: { kind: 'denyGroups', ids: ['g1'] }, age: { kind: 'any' } },
+            daysAhead: 1,
+            daysBack: 0,
+            watchedWithinDays: 30,
+        });
+    });
+
+    it('counts the local day: at 00:30 Berlin an episode of the 17th is today', async () => {
+        const saved = process.env.TZ;
+        process.env.TZ = 'Europe/Berlin';
+        try {
+            watchedReleases.mockResolvedValue([episode({ date: '2026-12-17' })]);
+            const late = new Date('2026-12-16T23:30:00Z');
+            const { hook } = await buildAssistantOpener({
+                ...(args() as object),
+                now: late,
+            } as never);
+            expect(hook?.episodes).toEqual([{ day: 'today', name: 'Georgie & Mandy S2E9' }]);
+        } finally {
+            if (saved === undefined) delete process.env.TZ;
+            else process.env.TZ = saved;
+        }
+    });
+
+    it('uses real rows only: no title or number, no hook', async () => {
+        watchedReleases.mockResolvedValue([
+            episode({ seriesTitle: '  ' }),
+            episode({ episodeNumber: null }),
+            episode({ date: '2026-12-20' }),
+        ]);
+        expect((await buildAssistantOpener(withNow())).hook).toBeNull();
+    });
+
+    it('falls through to the next hook when the calendar read fails', async () => {
+        watchedReleases.mockRejectedValue(new Error('db down'));
+        vi.mocked(findMediaByConstraints).mockResolvedValueOnce([{ title: 'Aralyn' }] as never);
+        expect((await buildAssistantOpener(withNow())).hook).toMatchObject({
+            kind: 'new_arrival',
+            title: 'Aralyn',
+        });
     });
 });

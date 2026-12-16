@@ -9698,6 +9698,10 @@
     "assistant_opener_prompt_new_arrival": "Tell me about {title}",
     "assistant_opener_prompt_watchlist": "Tell me about {title}",
     "assistant_opener_prompt_top_rated": "Tell me about {title}",
+    "assistant_opener_new_today": "New today: {names}",
+    "assistant_opener_new_tomorrow": "New tomorrow: {names}",
+    "assistant_opener_new_today_and_tomorrow": "New today: {today} · tomorrow: {tomorrow}",
+    "assistant_opener_prompt_new_episode": "What's out this week from my series?",
     "assistant_opener_dismiss": "Dismiss for today",
     "media_col_author": "Author",
     "media_col_narrator": "Narrator",
@@ -13456,6 +13460,9 @@
     "home_assistant_answer_new_episode_available": "{series}: {episode} is available now.",
     "home_assistant_when_today": "today",
     "home_assistant_when_tomorrow": "tomorrow",
+    "home_assistant_chip_this_week": "What's out this week?",
+    "home_assistant_answer_this_week": "This week: {count} new episodes from your series.",
+    "home_assistant_when_yesterday": "yesterday",
     "assistant_status_similar_to": "Looking for similar titles…",
     "assistant_status_get_lists": "Checking your lists…",
     "assistant_status_devices": "Checking your devices…",
@@ -13487,5 +13494,7 @@
     "assistant_followups_label": "Follow-up questions",
     "assistant_action_item_count": "{count} titles: show all",
     "assistant_guide_watch_live": "Watch live",
-    "assistant_guide_repeat": "Repeat"
+    "assistant_guide_repeat": "Repeat",
+    "assistant_releases_label": "New episodes of your series",
+    "assistant_releases_play": "Play"
 }

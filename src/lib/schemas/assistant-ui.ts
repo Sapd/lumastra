@@ -121,9 +121,35 @@ export const AssistantGuideBlockSchema = z.object({
         .max(12),
 });
 
+/**
+ * Episodes of the series the user follows, soonest first ("this week for me").
+ * Built by the server from calendar rows; titles are library data, rendered as
+ * text only. `day` is already written in the request locale ("heute", "Freitag").
+ */
+export const AssistantReleasesBlockSchema = z.object({
+    type: z.literal('releases'),
+    items: z
+        .array(
+            z.object({
+                series: z.string().max(120),
+                /** "S2E9" */
+                episode: z.string().max(20),
+                /** Only a real episode title, never a placeholder. */
+                title: z.string().max(120).optional(),
+                day: z.string().max(40),
+                /** `YYYY-MM-DD` */
+                date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+                /** `/watch/<episodeId>`, only when the episode is in the library. */
+                href: z.string().max(200).optional(),
+            }),
+        )
+        .max(12),
+});
+
 export const AssistantUiBlockSchema = z.union([
     AssistantCardsBlockSchema,
     AssistantGuideBlockSchema,
+    AssistantReleasesBlockSchema,
     AssistantPendingActionBlockSchema,
     AssistantChangeBlockSchema,
     AssistantClientActionBlockSchema,
@@ -131,6 +157,7 @@ export const AssistantUiBlockSchema = z.union([
 ]);
 export type AssistantUiBlock = z.infer<typeof AssistantUiBlockSchema>;
 export type AssistantGuideBlock = z.infer<typeof AssistantGuideBlockSchema>;
+export type AssistantReleasesBlock = z.infer<typeof AssistantReleasesBlockSchema>;
 export type AssistantCardsBlock = z.infer<typeof AssistantCardsBlockSchema>;
 export type AssistantPendingActionBlock = z.infer<typeof AssistantPendingActionBlockSchema>;
 export type AssistantChangeBlock = z.infer<typeof AssistantChangeBlockSchema>;

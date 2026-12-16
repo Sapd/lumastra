@@ -23,6 +23,7 @@ import {
 } from '$lib/server/assistant/assistant-opener.service';
 import { cacheManager, CACHE_NAMESPACES } from '$lib/server/cache';
 import { scopedCacheKey } from '$lib/server/utils/search-access-context';
+import { localDay } from '$lib/server/utils/local-day';
 
 /** Short enough to follow a fresh import, long enough to survive tab-hopping. */
 const CACHE_TTL_SECONDS = 900;
@@ -40,7 +41,8 @@ export const GET: RequestHandler = withErrorHandler(async ({ locals }) => {
 
     // Keyed by access SCOPE as well as user: the suggestion names a title, and
     // two callers with different library access must never share one.
-    const key = scopedCacheKey(`v1:opener:${user.userId}`, accessCtx);
+    // The hook says "today" and "tomorrow", so the local day is part of the key.
+    const key = scopedCacheKey(`v2:opener:${user.userId}:${localDay(new Date())}`, accessCtx);
 
     const cached = await cache.get<AssistantOpener>(key);
     if (cached) return json(cached);
