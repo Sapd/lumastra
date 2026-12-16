@@ -736,3 +736,81 @@ describe('movie request lifecycle in the detail dialog', () => {
         expect(screen.getByRole('button', { name: 'Request' })).toBeTruthy();
     });
 });
+
+describe('ModalActions watched label when the action row overflows', () => {
+    const seriesProps = {
+        mediaType: 'tv',
+        isSeries: true,
+        isAvailable: true,
+        isWatched: false,
+        nextEpisode: { seasonNumber: 10, episodeNumber: 4 },
+        nextEpisodeId: 'next-ep-uuid',
+        externalIds: withJellyfin,
+    };
+    let rowFitsWithLabel = false;
+    const originals = {
+        scrollWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth'),
+        clientWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth'),
+    };
+
+    function labelShown(footer: Element): boolean {
+        const span = footer.querySelector('button[aria-label*="as watched"] span:not([role])');
+        return !!span && span.classList.contains('sm:inline');
+    }
+
+    // Layout stand-in: the footer is 930px wide; its content is 965px with the
+    // watched label (overflow) and 800px without it, or 900px with it when
+    // rowFitsWithLabel is set.
+    function stubLayout(): void {
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+            configurable: true,
+            get(this: HTMLElement) {
+                return this.tagName === 'FOOTER' ? 930 : 0;
+            },
+        });
+        Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+            configurable: true,
+            get(this: HTMLElement) {
+                if (this.tagName !== 'FOOTER') return 0;
+                if (!labelShown(this)) return 800;
+                return rowFitsWithLabel ? 900 : 965;
+            },
+        });
+    }
+
+    afterEach(() => {
+        cleanup();
+        rowFitsWithLabel = false;
+        for (const [key, desc] of Object.entries(originals)) {
+            if (desc) Object.defineProperty(HTMLElement.prototype, key, desc);
+        }
+    });
+
+    test('drops the label to the icon when the row does not fit, keeping the name', async () => {
+        stubLayout();
+        const { container } = render(ModalActions, seriesProps);
+        const footer = container.querySelector('footer')!;
+        await waitFor(() => expect(labelShown(footer)).toBe(false));
+        const button = screen.getByRole('button', { name: /Mark S10E4 as watched/i });
+        expect(button.getAttribute('title')).toMatch(/Mark S10E4 as watched/i);
+        // The compact row fits, so no edge fade cuts anything off.
+        expect(footer.classList.contains('show-right-fade')).toBe(false);
+    });
+
+    test('keeps the label when the row fits', async () => {
+        rowFitsWithLabel = true;
+        stubLayout();
+        const { container } = render(ModalActions, seriesProps);
+        const footer = container.querySelector('footer')!;
+        await new Promise((r) => setTimeout(r, 0));
+        expect(labelShown(footer)).toBe(true);
+    });
+
+    test('"..." menu offers Manage watch progress for a series', async () => {
+        const onsetprogress = vi.fn();
+        render(ModalActions, { ...seriesProps, onsetprogress });
+        await fireEvent.click(screen.getByRole('button', { name: /more actions/i }));
+        await fireEvent.click(await screen.findByTestId('menu-manage-watch-progress'));
+        expect(onsetprogress).toHaveBeenCalledTimes(1);
+    });
+});

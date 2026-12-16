@@ -29,7 +29,7 @@
         Eye,
         EyeSlash,
     } from 'svelte-hero-icons';
-    import { onMount, untrack } from 'svelte';
+    import { onMount, tick, untrack } from 'svelte';
     import type { ExternalIds } from '$lib/types/api-common';
     import { WatchlistButton, SendToTVButton, Tooltip } from '$lib/components/ui';
     import { PlaylistButton } from '$lib/components/playlist';
@@ -785,7 +785,11 @@
             ? downloadQueue.pickerContext?.season
             : undefined,
     );
-    let showMoreMenu = $derived(downloadAllowed || isAdminOrArrManager);
+    // "Manage watch progress" sits in the "..." menu so desktop users can find it
+    // without right-clicking the watched button (its old hover chip was clipped
+    // by the scrolling action row and never showed).
+    let showProgressMenuItem = $derived((isSeries || hasSeriesContext) && !!onsetprogress);
+    let showMoreMenu = $derived(downloadAllowed || isAdminOrArrManager || showProgressMenuItem);
 
     // Seen-aware rating: only `isWatched` is exposed to this component as a
     // watch-state signal (the modal does not thread playCount / completion /
@@ -876,9 +880,39 @@
     let showLeftFade = $state(false);
     let showRightFade = $state(false);
 
+    // From sm up the watched button carries the longest label in the row ("Mark
+    // S10E4 as watched"). When the row does not fit, that label is dropped to the
+    // icon (title/aria-label keep the text) rather than letting the fade cut it
+    // off and push the close button out of view. fullRowWidth is the row's width
+    // with the label shown, so the label comes back once that much room exists.
+    let watchedLabelCompact = $state(false);
+    let fullRowWidth = 0;
+
+    function isSmUp(): boolean {
+        return typeof window.matchMedia === 'function'
+            ? window.matchMedia('(min-width: 640px)').matches
+            : true;
+    }
+
     function updateFadeVisibility(): void {
         const el = footerEl;
         if (!el) return;
+        if (
+            !watchedLabelCompact &&
+            showWatchedButton &&
+            el.scrollWidth > el.clientWidth &&
+            isSmUp()
+        ) {
+            fullRowWidth = el.scrollWidth;
+            watchedLabelCompact = true;
+            void tick().then(updateFadeVisibility);
+            return;
+        }
+        if (watchedLabelCompact && (el.clientWidth >= fullRowWidth || !isSmUp())) {
+            watchedLabelCompact = false;
+            void tick().then(updateFadeVisibility);
+            return;
+        }
         showLeftFade = el.scrollLeft > 0;
         showRightFade = el.scrollLeft + el.clientWidth < el.scrollWidth;
     }
@@ -899,7 +933,13 @@
         nextEpisodeLoading;
         watchedLoading;
         justMarkedEpisode;
-        updateFadeVisibility();
+        watchedActionLabel;
+        watchedScopeLabel;
+        // The row's content changed: measure it again with the label shown.
+        untrack(() => {
+            watchedLabelCompact = false;
+            void tick().then(updateFadeVisibility);
+        });
     });
 
     // A pure viewport-size change (device rotation, zoom/text-size change)
@@ -1374,6 +1414,24 @@
                 <Icon src={EllipsisHorizontal} class="w-5 h-5" />
             {/snippet}
             {#snippet content({ close })}
+                {#if showProgressMenuItem}
+                    <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="menu-manage-watch-progress"
+                        class="w-full px-3 py-2 text-left hover:bg-surface-700 flex items-center gap-2 text-sm text-surface-100"
+                        aria-label={m.modal_manage_series_watch_progress()}
+                        onclick={() => {
+                            close();
+                            onsetprogress?.();
+                        }}>
+                        <Icon src={Check} class="w-4 h-4 shrink-0" />
+                        <span>{m.modal_manage_watch_progress()}</span>
+                    </button>
+                    {#if (downloadAllowed && downloadId) || isAdminOrArrManager}
+                        <div role="separator" class="my-1 border-t border-surface-600"></div>
+                    {/if}
+                {/if}
                 {#if downloadAllowed && downloadId}
                     {#if downloadKind === 'single'}
                         <button
@@ -1474,50 +1532,33 @@
 
     <!-- Mark as Watched Button -->
     {#if showWatchedButton}
-        <div class="relative group">
-            <button
-                class="btn flex items-center gap-2 min-h-10 {justMarkedEpisode
+        <button
+            class="btn flex items-center gap-2 min-h-10 {justMarkedEpisode
+                ? 'variant-filled-success'
+                : watchedActionLabel
+                  ? 'variant-ghost-surface'
+                  : isWatched
                     ? 'variant-filled-success'
-                    : watchedActionLabel
-                      ? 'variant-ghost-surface'
-                      : isWatched
-                        ? 'variant-filled-success'
-                        : 'variant-ghost-surface'}"
-                {onclick}
-                disabled={watchedLoading || (isSeries && nextEpisodeLoading)}
-                title={watchedActionLabel ?? watchedScopeTitle}
-                aria-label={watchedActionLabel ?? watchedScopeTitle}
-                aria-pressed={watchedActionLabel ? undefined : isWatched}
-                aria-busy={watchedLoading || (isSeries && nextEpisodeLoading)}
-                oncontextmenu={watchedMenuItems.length > 0 ? handleWatchedContextMenu : undefined}
-                use:longPress={{ duration: 500, haptic: true }}
-                onlongpress={(e) => {
-                    if (watchedMenuItems.length > 0) openWatchedMenu(e.detail.x, e.detail.y, true);
-                }}>
-                {#if watchedLoading || (isSeries && nextEpisodeLoading)}
-                    <span class="loading-spinner" role="status" aria-label={m.loading()}></span>
-                {:else}
-                    <Icon src={Check} class="w-5 h-5" aria-hidden="true" />
-                {/if}
-                <span class="hidden sm:inline">{watchedActionLabel ?? watchedScopeLabel}</span>
-            </button>
-            <!--
-                Desktop-only secondary affordance. Hover the watched button
-                and a chip pops up above to jump straight into the progress
-                manager. Hidden on touch (sm-and-down) — touch users get the
-                long-press bottom sheet instead.
-            -->
-            {#if (isSeries || hasSeriesContext) && onsetprogress && !justMarkedEpisode}
-                <button
-                    type="button"
-                    class="hidden sm:inline-flex absolute bottom-full right-0 items-center gap-1.5 whitespace-nowrap px-3 py-1.5 rounded-md text-sm bg-surface-700 text-surface-50 shadow-lg border border-surface-600 opacity-0 pointer-events-none translate-y-1 group-hover:opacity-100 group-hover:pointer-events-auto group-hover:translate-y-0 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:translate-y-0 transition"
-                    onclick={onsetprogress}
-                    aria-label={m.modal_manage_series_watch_progress()}>
-                    <Icon src={Check} class="w-4 h-4 opacity-70" aria-hidden="true" />
-                    {m.modal_manage_watch_progress()}
-                </button>
+                    : 'variant-ghost-surface'}"
+            {onclick}
+            disabled={watchedLoading || (isSeries && nextEpisodeLoading)}
+            title={watchedActionLabel ?? watchedScopeTitle}
+            aria-label={watchedActionLabel ?? watchedScopeTitle}
+            aria-pressed={watchedActionLabel ? undefined : isWatched}
+            aria-busy={watchedLoading || (isSeries && nextEpisodeLoading)}
+            oncontextmenu={watchedMenuItems.length > 0 ? handleWatchedContextMenu : undefined}
+            use:longPress={{ duration: 500, haptic: true }}
+            onlongpress={(e) => {
+                if (watchedMenuItems.length > 0) openWatchedMenu(e.detail.x, e.detail.y, true);
+            }}>
+            {#if watchedLoading || (isSeries && nextEpisodeLoading)}
+                <span class="loading-spinner" role="status" aria-label={m.loading()}></span>
+            {:else}
+                <Icon src={Check} class="w-5 h-5" aria-hidden="true" />
             {/if}
-        </div>
+            <span class={watchedLabelCompact ? 'hidden' : 'hidden sm:inline'}
+                >{watchedActionLabel ?? watchedScopeLabel}</span>
+        </button>
         {#if watchedMenuPos}
             <ContextMenu
                 x={watchedMenuPos.x}
