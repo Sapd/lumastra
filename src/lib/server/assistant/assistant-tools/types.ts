@@ -112,6 +112,12 @@ export interface AssistantToolContext {
      * render exactly these and nothing else.
      */
     readonly surfaced?: ReadonlyMap<string, AssistantMovieRow>;
+    /**
+     * The caller may file requests AND the request tool is offered this turn.
+     * Search results use it to decide whether "not in the library" comes with
+     * "offer to request it". Absent means no.
+     */
+    readonly canRequest?: boolean;
     /** Upper bound for rows one media tool call may return (`ASSISTANT_MAX_TOOL_RESULTS`). */
     readonly maxResults?: number;
 }

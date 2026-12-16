@@ -20,6 +20,7 @@ import {
 import { searchAccessBoundary } from '../../utils/search-access-context.js';
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
 import { summarizeMediaForModel } from './media-summary.js';
+import { nameMatchFields, withSummaryFields } from './name-match.js';
 
 export const checkAvailabilityTool: AssistantTool<CheckAvailabilityArgs> = {
     name: ASSISTANT_BACKEND_NAMES.CHECK_AVAILABILITY,
@@ -42,9 +43,9 @@ export const checkAvailabilityTool: AssistantTool<CheckAvailabilityArgs> = {
             found: rows.length,
         });
 
-        return {
-            summaryForModel: summarizeMediaForModel(rows),
-            media: rows,
-        };
+        return withSummaryFields(
+            { summaryForModel: summarizeMediaForModel(rows), media: rows },
+            nameMatchFields(args.title, rows, ctx),
+        );
     },
 };

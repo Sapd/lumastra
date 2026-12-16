@@ -36,6 +36,7 @@ import {
 } from '$lib/server/assistant/assistant-admission.js';
 import type { AssistantLoopEvent } from '$lib/server/assistant/assistant-tools/dispatch.js';
 import { localsIsAdmin } from '$lib/server/auth/locals-admin.js';
+import { getLocale } from '$lib/paraglide/runtime.js';
 
 const logger = Logger.for('AIAssistant');
 
@@ -110,6 +111,9 @@ export const POST: RequestHandler = withErrorHandler(
 
             // 2. Get validated message + streaming preference
             const { message, history, stream, ui, origin } = validated.body;
+            // The user's UI language: the answer is written in it. Read here, at
+            // the top of the request, while paraglide's per-request context is set.
+            const locale = getLocale();
             // Only the exact value counts as typed; missing or unknown is a chip.
             const turnOrigin = origin === 'typed' ? 'typed' : 'chip';
             // UI blocks (cards, confirmation cards) only for a client that
@@ -192,7 +196,7 @@ export const POST: RequestHandler = withErrorHandler(
                         };
                         try {
                             const result = await runAssistant(
-                                { message, history },
+                                { message, history, locale },
                                 {
                                     user,
                                     isAdmin,
@@ -289,7 +293,7 @@ export const POST: RequestHandler = withErrorHandler(
             // ── Non-streaming JSON path (byte-for-byte unchanged shape) ─────────
             try {
                 const result = await runAssistant(
-                    { message, history },
+                    { message, history, locale },
                     { user, isAdmin, sql, signal, admission: slot, uiCapable, turnOrigin },
                 );
                 return typedJson(ChatMessageResponseSchema, buildChatPayload(result, isAdmin));

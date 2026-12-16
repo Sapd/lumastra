@@ -105,6 +105,8 @@ export const AssistantGuideBlockSchema = z.object({
                 start: z.string(),
                 end: z.string(),
                 live: z.boolean(),
+                /** Probably a repeat or replay (the guide has no such flag; the server infers it). */
+                repeat: z.boolean().optional(),
                 channels: z
                     .array(
                         z.object({

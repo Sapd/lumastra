@@ -196,6 +196,26 @@ describe('Assistant RAG Queries', () => {
             expect(result[0]?.primary_ext_id ?? null).toBeNull();
         });
 
+        it('returns the original and English titles next to the title (for name matching)', async () => {
+            const media = createTestMediaItem({
+                media_type: 'movie',
+                title: 'Der Pate Testfassung',
+                original_title: 'The Godfather Testversion',
+                has_files: true,
+            });
+            await insertTestMediaItem(sql, media);
+
+            const result = await searchMediaByTitle(sql, {
+                title: 'The Godfather Testversion',
+                access: unrestrictedAccess(),
+            });
+
+            expect(result.map((r) => r.title)).toContain('Der Pate Testfassung');
+            const hit = result.find((r) => r.title === 'Der Pate Testfassung');
+            expect(hit?.original_title).toBe('The Godfather Testversion');
+            expect(hit).toHaveProperty('english_title');
+        });
+
         it('finds a title fuzzily despite a typo (trigram match)', async () => {
             const media = createTestMediaItem({
                 media_type: 'tv',

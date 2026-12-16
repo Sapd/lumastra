@@ -77,6 +77,9 @@ export type AssistantMovieRow = BaseMediaWithExtIdRow &
     Partial<Pick<ExtendedRatings, 'rt_audience_score'>> &
     Partial<Pick<MetadataArrays, 'genres' | 'actors' | 'directors'>> & {
         release_date?: string | null;
+        /** Set by `searchMediaByTitle` only: the other titles its lexical match looked at. */
+        original_title?: string | null;
+        english_title?: string | null;
         user_rating?: number | null;
         /**
          * Whether THIS user has watched the title (from `user_media_state.is_watched`,
@@ -568,6 +571,8 @@ export async function searchMediaByTitle(
                 mi.id AS media_id,
                 (SELECT ei.external_id FROM external_ids ei WHERE ei.media_id = mi.id AND ei.provider = ${getPrimaryExternalIdProvider()} AND ei.is_primary = TRUE LIMIT 1) AS primary_ext_id,
                 mi.title,
+                mi.original_title,
+                mi.english_title,
                 mi.media_type,
                 pm.metadata->>'overview' AS overview,
                 pm.metadata->'genres' AS genres,
@@ -604,6 +609,8 @@ export async function searchMediaByTitle(
             mi.id AS media_id,
             (SELECT ei.external_id FROM external_ids ei WHERE ei.media_id = mi.id AND ei.provider = ${getPrimaryExternalIdProvider()} AND ei.is_primary = TRUE LIMIT 1) AS primary_ext_id,
             mi.title,
+            mi.original_title,
+            mi.english_title,
             mi.media_type,
             pm.metadata->>'overview' AS overview,
             pm.metadata->'genres' AS genres,

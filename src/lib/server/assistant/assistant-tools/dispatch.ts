@@ -40,6 +40,9 @@ import type {
     NeutralMessage,
 } from '../assistant-provider/types.js';
 
+/** Cards shown for titles the answer does not link (linked titles are never cut). */
+const MAX_CARDS = 6;
+
 /** Upper bound for UI blocks one request may put on screen. */
 const MAX_UI_BLOCKS_PER_INVOCATION = 12;
 
@@ -250,6 +253,17 @@ const MAX_TOOL_CALLS_PER_INVOCATION = 16;
 /** Own-data writes (watchlist, rating, watched, request) per invocation. */
 const MAX_WRITE_CALLS_PER_INVOCATION = 3;
 
+/**
+ * Tool calls that failed (unknown tool, bad arguments, a tool that threw) before
+ * the loop stops offering tools. A weaker model retries the same failing call
+ * until the token budget is gone and then has no answer (25-43k tokens for
+ * "Sorry, I could not generate a response"). After this many the loop goes
+ * straight to the final answer with what it has.
+ */
+const MAX_FAILED_TOOL_CALLS = 2;
+const FAILED_CAP_NOTE =
+    ' Tools keep failing: do not call any more. Answer now with what you already have and say briefly what you could not look up.';
+
 const DEFAULT_MAX_COMPLETION_TOKENS = 4000;
 // Each round re-sends the growing context; 3 covers the vast majority of
 // queries (1 lookup + 1 follow-up + a final answer) while capping the
@@ -408,6 +422,7 @@ export async function runAssistantToolLoop(
     let usageMissingWarned = false;
     let admittedCalls = 0;
     let admittedWrites = 0;
+    let failedCalls = 0;
 
     // Some OpenAI-compatible/local backends omit `usage`. Without it the daily
     // token budget silently undercounts (and can be bypassed). Warn once so the
@@ -443,7 +458,10 @@ export async function runAssistantToolLoop(
             (a, b) => (mentionRank.get(mediaKey(a)) ?? 0) - (mentionRank.get(mediaKey(b)) ?? 0),
         );
         rest.reverse();
-        return [...mentioned, ...rest];
+        // Cards the answer links are always kept. Of the others, only the first
+        // few: ten cards under three sentences is a wall, and the model can
+        // link what it wants shown.
+        return [...mentioned, ...rest.slice(0, Math.max(0, MAX_CARDS - mentioned.length))];
     };
 
     const finalize = (rawText: string): AssistantToolLoopResult => {
@@ -489,6 +507,8 @@ export async function runAssistantToolLoop(
         readonly ui?: readonly AssistantUiBlock[];
         /** Whether tool.execute actually ran (validation/JSON failures don't). */
         readonly executed: boolean;
+        /** The call failed: unknown tool, bad arguments, or the tool threw. Refusals by a cap are not failures. */
+        readonly failed?: boolean;
     }
 
     const resolveToolCall = async (toolCall: {
@@ -504,6 +524,7 @@ export async function runAssistantToolLoop(
                 name,
                 content: `Error: unknown tool "${name}".`,
                 executed: false,
+                failed: true,
             };
         }
 
@@ -531,6 +552,7 @@ export async function runAssistantToolLoop(
                 name,
                 content: `Error: arguments for "${name}" were not valid JSON.`,
                 executed: false,
+                failed: true,
             };
         }
 
@@ -542,6 +564,7 @@ export async function runAssistantToolLoop(
                 name,
                 content: `Error: invalid arguments for "${name}": ${validation.error.message}`,
                 executed: false,
+                failed: true,
             };
         }
 
@@ -580,6 +603,7 @@ export async function runAssistantToolLoop(
                 name,
                 content: `Error: tool "${name}" failed.`,
                 executed: true,
+                failed: true,
             };
         }
     };
@@ -645,6 +669,13 @@ export async function runAssistantToolLoop(
             }),
         );
         for (const outcome of outcomes) {
+            // Once the failure cap is reached, the failing results themselves
+            // tell the model to stop: that is the text it reads next.
+            let content = outcome.content;
+            if (outcome.failed) {
+                failedCalls++;
+                if (failedCalls >= MAX_FAILED_TOOL_CALLS) content += FAILED_CAP_NOTE;
+            }
             if (outcome.executed) {
                 toolCallCount++;
                 executedToolNames.push(outcome.name);
@@ -668,9 +699,18 @@ export async function runAssistantToolLoop(
                 // Fenced (P5) so the model treats it as data, mirroring
                 // <user_message> — a tool result can carry attacker-influenced
                 // text (an EPG/book/guide entry, a hostile overview).
-                content: fenceToolResult(outcome.name, outcome.content),
+                content: fenceToolResult(outcome.name, content),
             });
-            toolResultChars += outcome.content.length;
+            toolResultChars += content.length;
+        }
+
+        // Too many failed calls: stop offering tools and go to the final answer.
+        if (failedCalls >= MAX_FAILED_TOOL_CALLS) {
+            logger?.warn('Assistant tool loop stopping: too many failed tool calls', {
+                failedCalls,
+                rounds,
+            });
+            break;
         }
 
         // A round of UI-only calls next to which the model already wrote its

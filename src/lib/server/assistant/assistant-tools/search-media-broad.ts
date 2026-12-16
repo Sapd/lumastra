@@ -24,6 +24,7 @@ import type { AssistantMovieRow } from '../../database/queries/assistant-rag.que
 import { searchEpisodesForAssistant } from '../../database/queries/episode-search.queries.js';
 import { episodeForModel, toEpisodeRow } from './episode-row.js';
 import { compactMediaSummary } from './media-summary.js';
+import { nameMatchFields } from './name-match.js';
 import { clampLimit } from './merged-helpers.js';
 import { resultCounts } from './result-counts.js';
 import { untrustedInline } from './untrusted-text.js';
@@ -280,6 +281,7 @@ export async function broadSearch(
     const episodeLists: Found<AssistantMovieRow>[] = [];
     const notApplied = new Set<string>(unusedEpisodeArgs(args));
     let filterNote: unknown;
+    let keywordFallback: Record<string, unknown> | undefined;
     settled.forEach((outcome, index) => {
         const task = tasks[index];
         if (outcome.status === 'rejected') {
@@ -302,6 +304,12 @@ export async function broadSearch(
             for (const name of summary.filtersNotApplied) notApplied.add(String(name));
         }
         filterNote ??= summary.filterNote;
+        if (summary.searchMode !== undefined) {
+            keywordFallback ??= {
+                searchMode: summary.searchMode,
+                keywordFallbackNote: summary.keywordFallbackNote,
+            };
+        }
     });
     if (failed.length === tasks.length) {
         // Every search failed: let the dispatch loop report a plain tool failure.
@@ -359,6 +367,19 @@ export async function broadSearch(
         summary.notAppliedNote = `${[...notApplied].join(', ')} had NO effect on these results (not combinable with the search, or the kind it belongs to was not searched). Say so, or search again.`;
     }
     if (filterNote !== undefined) summary.filterNote = filterNote;
+    if (keywordFallback) Object.assign(summary, keywordFallback);
+    // One named title next to episodes or people: was it found by name? With
+    // several guesses at once nothing says which one the user meant.
+    if (plan.titles && plan.queries.length === 1) {
+        Object.assign(
+            summary,
+            nameMatchFields(
+                plan.queries[0],
+                titleLists.flatMap((l) => l.items),
+                ctx,
+            ),
+        );
+    }
     if (skipped.length > 0) {
         summary.skippedSearches = skipped;
         summary.skippedNote = `Too many searches in one call: these were NOT run. Search them in a separate call if they matter.`;

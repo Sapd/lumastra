@@ -444,6 +444,26 @@ export async function searchGuideProgrammes(
 }
 
 /**
+ * The earliest start of each of these exact titles anywhere in the guide, past
+ * airings that are still stored included. The assistant uses it to tell a
+ * replay from the first airing of a match. One pass over the table with an
+ * equality filter on `title`: no index is needed at the size of a guide, and
+ * the caller passes only the few titles of one answer.
+ */
+export async function getEarliestGuideStarts(
+    sql: postgres.Sql,
+    titles: readonly string[],
+): Promise<Array<{ title: string; first_start: Date }>> {
+    if (titles.length === 0) return [];
+    return sql<Array<{ title: string; first_start: Date }>>`
+		SELECT lp.title, MIN(lp.start_time) AS first_start
+		FROM livetv_programs lp
+		WHERE lp.title = ANY(${titles as string[]}::text[])
+		GROUP BY lp.title
+	`;
+}
+
+/**
  * The latest programme START on any channel the lineup shows, or null when the
  * guide is empty. It tells the assistant how far ahead a "when is X on" answer
  * can reach: a programme that starts later than this is simply not in the data.

@@ -32,6 +32,7 @@ import { findByPersonTool } from './find-by-person.tool.js';
 import { findMediaTool } from './find-media.tool.js';
 import { searchLibraryTool } from './search-library.tool.js';
 import { compactMediaSummary, toMediaSummary } from './media-summary.js';
+import { nameMatchFields } from './name-match.js';
 import { clampLimit, maxResults, parseSummary } from './merged-helpers.js';
 import { resultCounts } from './result-counts.js';
 import {
@@ -174,6 +175,16 @@ async function candidateSearch(
         results: media.map(compactMediaSummary),
     };
     if (media.length === 0) summary.note = 'No matching titles in the accessible library.';
+    // The similarity search was down and the backend answered from keywords.
+    const foundSummary = parseSummary(found);
+    if (foundSummary && typeof foundSummary === 'object') {
+        const { searchMode, keywordFallbackNote } = foundSummary as Record<string, unknown>;
+        if (searchMode !== undefined) summary.searchMode = searchMode;
+        if (keywordFallbackNote !== undefined) summary.keywordFallbackNote = keywordFallbackNote;
+    }
+    // Was the title the user NAMED found? Only a text query is a name.
+    if (source === 'query' && args.query)
+        Object.assign(summary, nameMatchFields(args.query, candidates, ctx));
     if (filters.length > 0) {
         summary.filtersApplied = filters.map((f) => f.name);
         summary.filterNote = `The filters were applied to the ${candidates.length} best ${source} matches, not to the whole library. If too few are left, search again with filters only (no ${source}).`;

@@ -12,6 +12,7 @@ import type postgres from 'postgres';
 import { getTestDb, closeTestDb } from '../../../../../tests/integration/setup/test-database.js';
 import { bulkCreateChannels } from './livetv-channels.queries.js';
 import {
+    getEarliestGuideStarts,
     getGuideHorizon,
     guideSearchTerms,
     searchGuideProgrammes,
@@ -163,5 +164,51 @@ describe('guide search for the assistant', () => {
             'bayern',
         ]);
         expect(guideSearchTerms(':* & |')).toEqual([]);
+    });
+
+    it('finds the earliest start of each exact title, past airings included', async () => {
+        const ch = await channel('Sport Eins');
+        await program(ch, 'Alpha FC - Beta SC', 20 * HOUR);
+        await program(ch, 'Alpha FC - Beta SC', -30 * HOUR, HOUR);
+        await program(ch, 'Alpha FC - Beta SC', 44 * HOUR);
+        await program(ch, 'Quiz Show', 2 * HOUR);
+        const rows = await getEarliestGuideStarts(sql, ['Alpha FC - Beta SC', 'Nothing Here']);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].title).toBe('Alpha FC - Beta SC');
+        expect(rows[0].first_start.getTime()).toBe(t0 - 30 * HOUR);
+        expect(await getEarliestGuideStarts(sql, [])).toEqual([]);
+    });
+
+    it('stays cheap on a guide of 81,000 programmes (the size of prod)', async () => {
+        const ch = await channel('Sport Eins');
+        await sql`
+            INSERT INTO livetv_programs (channel_id, title, description, start_time, end_time)
+            SELECT ${ch}::uuid, 'Show ' || g || ' - Team ' || (g % 500), 'Folge ' || g,
+                   ${new Date(t0)}::timestamptz + (g || ' minutes')::interval,
+                   ${new Date(t0)}::timestamptz + ((g + 45) || ' minutes')::interval
+            FROM generate_series(1, 81000) AS g
+        `;
+        await sql`ANALYZE livetv_programs`;
+        const titles = Array.from(
+            { length: 12 },
+            (_, i) => `Show ${i + 100} - Team ${(i + 100) % 500}`,
+        );
+
+        const timed = async <T>(run: () => Promise<T>): Promise<[T, number]> => {
+            const begin = performance.now();
+            const out = await run();
+            return [out, performance.now() - begin];
+        };
+        // Warm the plans once, then measure.
+        await getEarliestGuideStarts(sql, titles);
+        await search('Show Team', 'any');
+        const [lookup, lookupMs] = await timed(() => getEarliestGuideStarts(sql, titles));
+        const [, searchMs] = await timed(() => search('Show 100 Team', 'all'));
+        console.log(
+            `[guide-repeat-cost] 81k programmes: repeat lookup of 12 titles ${lookupMs.toFixed(1)} ms, existing guide search ${searchMs.toFixed(1)} ms`,
+        );
+        expect(lookup).toHaveLength(12);
+        // Generous: a regression to something that scans per title would be seconds.
+        expect(lookupMs).toBeLessThan(500);
     });
 });

@@ -14,6 +14,9 @@
  * "next weekend" asks, so an empty answer without that bound would read as
  * "it is not on".
  *
+ * The feed has no repeat flag, so rows are marked `repeat: true` here (see
+ * `guide-repeats.ts`) and ranked after the first airings.
+ *
  * Programme titles and descriptions come from an XMLTV feed and are untrusted
  * text: every one goes through `untrustedInline` before the model sees it. The
  * guide card block is built here from the rows themselves, so the model writes
@@ -32,12 +35,14 @@ import {
 } from '../../../schemas/assistant-tools.js';
 import type { AssistantGuideBlock } from '../../../schemas/assistant-ui.js';
 import {
+    getEarliestGuideStarts,
     getGuideHorizon,
     guideSearchTerms,
     searchGuideProgrammes,
     type GuideSearchRow,
 } from '../../database/queries/livetv-programs.queries.js';
 import { channelImageSet } from '../../services/image-descriptor/resources.js';
+import { detectRepeats, normalizeGuideTitle, titlesToLookUp } from './guide-repeats.js';
 import { mergeByRank, settleLimited, MAX_CONCURRENT, MAX_QUERIES } from './search-media-broad.js';
 import { resultCounts } from './result-counts.js';
 import { untrustedInline } from './untrusted-text.js';
@@ -120,11 +125,38 @@ function keyOf(row: GuideSearchRow): string {
     return `${row.title}\u0000${row.start_time.toISOString()}`;
 }
 
-function guideBlock(rows: GuideSearchRow[], now: number): AssistantGuideBlock {
+/**
+ * The earliest known start of each match-shaped title, from the whole guide.
+ * One extra query over a handful of titles; a failure only means no lookup.
+ */
+async function earliestStarts(
+    ctx: AssistantToolContext,
+    rows: readonly GuideSearchRow[],
+): Promise<Map<string, Date>> {
+    const out = new Map<string, Date>();
+    const titles = titlesToLookUp(rows);
+    if (titles.length === 0) return out;
+    try {
+        for (const r of await getEarliestGuideStarts(ctx.sql, titles)) {
+            out.set(normalizeGuideTitle(r.title), r.first_start);
+        }
+    } catch (err) {
+        ctx.logger?.warn('tv_guide: repeat lookup failed', {
+            error: err instanceof Error ? err.name : 'unknown',
+        });
+    }
+    return out;
+}
+
+function guideBlock(
+    rows: Array<{ row: GuideSearchRow; repeat: boolean }>,
+    now: number,
+): AssistantGuideBlock {
     return {
         type: 'guide',
-        items: rows.slice(0, MAX_CARDS).map((row) => ({
+        items: rows.slice(0, MAX_CARDS).map(({ row, repeat }) => ({
             title: untrustedInline(row.title, 200),
+            ...(repeat ? { repeat: true } : {}),
             start: row.start_time.toISOString(),
             end: row.end_time.toISOString(),
             live: row.start_time.getTime() <= now && now < row.end_time.getTime(),
@@ -215,7 +247,21 @@ export const searchTvGuideTool: AssistantTool<SearchTvGuideArgs> = {
         }
 
         const labelled = queries.length > 1;
-        const hits = mergeByRank(lists, keyOf).slice(0, MAX_RESULTS);
+        const merged = mergeByRank(lists, keyOf);
+        const repeatFlags = detectRepeats(
+            merged.map((h) => h.item),
+            {
+                earliestByTitle: await earliestStarts(
+                    ctx,
+                    merged.map((h) => h.item),
+                ),
+            },
+        );
+        // First airings before repeats; the merge order stays within each group.
+        const hits = merged
+            .map((h, i) => ({ ...h, repeat: repeatFlags[i] }))
+            .sort((a, b) => Number(a.repeat) - Number(b.repeat))
+            .slice(0, MAX_RESULTS);
         const now = Date.now();
 
         ctx.logger?.debug('tv_guide search executed', {
@@ -229,8 +275,9 @@ export const searchTvGuideTool: AssistantTool<SearchTvGuideArgs> = {
             searched: queries.map((q) => untrustedInline(q, 120)),
             ...horizonFields,
             ...resultCounts(hits.length, MAX_RESULTS),
-            programmes: hits.map(({ item: p, matched }) => ({
+            programmes: hits.map(({ item: p, matched, repeat }) => ({
                 title: untrustedInline(p.title, 160),
+                ...(repeat ? { repeat: true } : {}),
                 start: localStamp(p.start_time),
                 end: localStamp(p.end_time).slice(-5),
                 status:
@@ -254,7 +301,7 @@ export const searchTvGuideTool: AssistantTool<SearchTvGuideArgs> = {
                   : 'The guide is empty: no programme data is loaded.';
         } else {
             summary.note =
-                'A card with channel and time is on screen: do not repeat every row. Give channel, weekday and time of the best match. Programmes after guideReachesUntil are not in the guide. The guide does not mark live or repeat: the same match shown several times, at night or in the morning, or with Wiederholung, Re-Live, Highlights, Záznam or Replica in title or description is a repeat — never call a repeat the next game; if every match looks like a repeat, say so. Programmes have no ref: write their titles as plain text, never as links.';
+                'A card with channel and time is on screen: do not repeat every row. Give channel, weekday and time of the best match. Programmes after guideReachesUntil are not in the guide. repeat: true = a repeat or replay: never call it the next game or live; if every match is a repeat, say so. Programmes have no ref: write their titles as plain text, never as links.';
         }
         if (anyWord.length > 0) {
             summary.anyWordSearches = anyWord;
@@ -272,7 +319,7 @@ export const searchTvGuideTool: AssistantTool<SearchTvGuideArgs> = {
                 ? {
                       ui: [
                           guideBlock(
-                              hits.map((h) => h.item),
+                              hits.map((h) => ({ row: h.item, repeat: h.repeat })),
                               now,
                           ),
                       ],

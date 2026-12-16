@@ -41,6 +41,16 @@ describe('AssistantGuideCard', () => {
         expect(link.getAttribute('href')).toContain('/watch/chan-1');
     });
 
+    it('marks a probable repeat with a badge', () => {
+        render(AssistantGuideCard, { item: item(30 * HOUR, { repeat: true }), now: NOW });
+        expect(screen.getByTestId('assistant-guide-repeat')).toBeTruthy();
+    });
+
+    it('shows no repeat badge by default', () => {
+        render(AssistantGuideCard, { item: item(30 * HOUR), now: NOW });
+        expect(screen.queryByTestId('assistant-guide-repeat')).toBeNull();
+    });
+
     it('renders hostile titles as text and keeps a hostile channel id in one path segment', () => {
         render(AssistantGuideCard, {
             item: item(-HOUR, {

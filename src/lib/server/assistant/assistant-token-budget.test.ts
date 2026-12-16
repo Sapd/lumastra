@@ -212,7 +212,13 @@ interface Measured {
  * would show every round the final conversation.
  */
 async function run(
-    input: { message: string; history?: unknown[]; systemHint?: string },
+    input: {
+        message: string;
+        history?: unknown[];
+        systemHint?: string;
+        locale?: string;
+        maxRounds?: number;
+    },
     script: unknown[],
     asUser: UserContext = user,
 ): Promise<ChatCall[]> {
@@ -440,5 +446,72 @@ describe('token budget of one question', () => {
             buildAssistantTools(opts).map((t) => t.name),
         );
         expect(a).not.toMatch(/"(minLength|maxLength|pattern)"/);
+    });
+});
+
+describe('answer language and fallback', () => {
+    const lastTurn = (calls: ChatCall[]): string =>
+        String((calls[0].messages.at(-1) as { content: string }).content);
+
+    it.runIf(MERGED)(
+        'puts the configured language next to the question, not in the system prompt',
+        async () => {
+            const de = await run({ message: 'find Interstellar', locale: 'de' }, FIND_TITLE);
+            expect(lastTurn(de)).toContain('Answer in German.');
+            expect(de[0].system).not.toContain('Answer in German');
+            const en = await run({ message: 'find Interstellar', locale: 'en' }, FIND_TITLE);
+            expect(lastTurn(en)).toContain('Answer in English.');
+            // The cached prefix is the same for both languages.
+            expect(en[0].system).toBe(de[0].system);
+        },
+    );
+
+    it.runIf(MERGED)('lets a clearly German message win over an English UI', async () => {
+        const calls = await run(
+            { message: 'Zeig mir bitte etwas Neues für heute Abend', locale: 'en' },
+            FIND_TITLE,
+        );
+        expect(lastTurn(calls)).toContain('Answer in German.');
+    });
+
+    it.runIf(MERGED)(
+        'adds no directive when no supported locale is known and the message is unclear',
+        async () => {
+            const calls = await run({ message: 'Stromberg' }, FIND_TITLE);
+            expect(lastTurn(calls)).not.toContain('Answer in');
+        },
+    );
+
+    it.runIf(MERGED)(
+        'shows a localized, friendly fallback when the model writes nothing',
+        async () => {
+            const silent = [final(''), final('')];
+            createChat.mockReset();
+            const results = [];
+            for (const locale of ['de', 'en']) {
+                const steps = [...silent];
+                createChat.mockReset();
+                createChat.mockImplementation(async () => steps.shift());
+                results.push(
+                    await runAssistant(
+                        { message: 'find Interstellar', locale } as never,
+                        { user, sql: {} as never, uiCapable: true, turnOrigin: 'typed' } as never,
+                    ),
+                );
+            }
+            expect(results[0].text).toContain('Versuch es');
+            expect(results[1].text).toContain('try again');
+            for (const r of results) expect(r.text).not.toMatch(/sorry/i);
+        },
+    );
+
+    it.runIf(MERGED)('lets one surface use fewer rounds than the configured maximum', async () => {
+        const calls = await run({ message: 'find Interstellar', maxRounds: 1 }, [
+            toolCall('check_availability', { title: 'Interstellar' }),
+            final('Yes, it is here.'),
+        ]);
+        // One tool round, then the forced answer without tools.
+        expect(calls).toHaveLength(2);
+        expect((calls[1] as unknown as { toolChoice: string }).toolChoice).toBe('none');
     });
 });

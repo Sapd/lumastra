@@ -157,3 +157,157 @@ describe('a round that ends without text', () => {
         expect(last.suppressThinking).toBe(true);
     });
 });
+
+describe('the failed-call cap', () => {
+    const failing: AssistantTool = {
+        name: 'search_media',
+        description: 'x',
+        argsSchema: z.object({}),
+        execute: async () => {
+            throw new Error('embeddings down');
+        },
+    };
+
+    function runFailing(script: ChatResult[], tools: AssistantTool[] = [failing]) {
+        const createChat = vi.fn();
+        for (const r of script) createChat.mockResolvedValueOnce(r);
+        createChat.mockResolvedValue(
+            result([], 'I could not look that up, but here is what I know.'),
+        );
+        const provider = {
+            model: 'm',
+            supportsTools: () => true,
+            createChat,
+            createChatStream: vi.fn(),
+        } as unknown as ChatProvider;
+        const promise = runAssistantToolLoop({
+            provider,
+            systemPrompt: 's',
+            userMessage: 'q',
+            tools,
+            ctx: {} as AssistantToolContext,
+            maxRounds: 5,
+        });
+        return { createChat, promise };
+    }
+
+    it('goes to the forced final answer after two failed calls, without another tool round', async () => {
+        const { createChat, promise } = runFailing([
+            result(calls('search_media', 1)),
+            result(calls('search_media', 1)),
+        ]);
+        const loop = await promise;
+        // Two tool rounds, then the forced answer (maxRounds is 5: the cap, not the round limit, stops it).
+        expect(createChat).toHaveBeenCalledTimes(3);
+        expect(loop.toolCallCount).toBe(2);
+        const last = createChat.mock.calls[2][0] as {
+            toolChoice: string;
+            suppressThinking: boolean;
+        };
+        expect(last.toolChoice).toBe('none');
+        expect(last.suppressThinking).toBe(true);
+        expect(loop.finalText).toContain('could not look that up');
+    });
+
+    it('tells the model in the tool result to answer now', async () => {
+        const { createChat, promise } = runFailing([result(calls('search_media', 2))]);
+        await promise;
+        const forcedCall = createChat.mock.calls[1][0] as {
+            messages: Array<{ role: string; content?: string }>;
+        };
+        const toolMessages = forcedCall.messages.filter((m) => m.role === 'tool');
+        expect(toolMessages).toHaveLength(2);
+        expect(toolMessages[0].content).not.toContain('Answer now');
+        expect(toolMessages[1].content).toContain('Answer now');
+    });
+
+    it('counts unknown tools and invalid arguments as failures', async () => {
+        const strict: AssistantTool = {
+            name: 'strict',
+            description: 'x',
+            argsSchema: z.object({ q: z.string() }),
+            execute: async () => ({ summaryForModel: '{}' }),
+        };
+        const { createChat, promise } = runFailing(
+            [
+                result([
+                    { id: 'a', name: 'nope', argumentsJson: '{}' },
+                    { id: 'b', name: 'strict', argumentsJson: '{}' },
+                ]),
+            ],
+            [strict],
+        );
+        await promise;
+        expect(createChat).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not stop after a single failure', async () => {
+        const { createChat, promise } = runFailing([
+            result(calls('search_media', 1)),
+            result([], 'Answer after one failure.'),
+        ]);
+        const loop = await promise;
+        expect(loop.finalText).toBe('Answer after one failure.');
+        expect(createChat).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not count successful calls or cap refusals as failures', async () => {
+        const execute = vi.fn();
+        const { createChat, promise } = runFailing(
+            [result(calls('ok_tool', 12)), result([], 'Done.')],
+            [makeTool('ok_tool', execute)],
+        );
+        const loop = await promise;
+        expect(loop.finalText).toBe('Done.');
+        expect(createChat).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('the card cap', () => {
+    const rows = Array.from({ length: 10 }, (_, i) => ({
+        media_id: `uuid-${i}`,
+        primary_ext_id: String(100 + i),
+        title: `Title ${i}`,
+        media_type: 'movie',
+    }));
+    const searchTool: AssistantTool = {
+        name: 'search_media',
+        description: 'x',
+        argsSchema: z.object({}),
+        execute: async () => ({ summaryForModel: '{}', media: rows as never }),
+    };
+
+    function runSearch(finalText: string) {
+        const createChat = vi
+            .fn()
+            .mockResolvedValueOnce(result(calls('search_media', 1)))
+            .mockResolvedValueOnce(result([], finalText));
+        const provider = {
+            model: 'm',
+            supportsTools: () => true,
+            createChat,
+            createChatStream: vi.fn(),
+        } as unknown as ChatProvider;
+        return runAssistantToolLoop({
+            provider,
+            systemPrompt: 's',
+            userMessage: 'q',
+            tools: [searchTool],
+            ctx: {} as AssistantToolContext,
+        });
+    }
+
+    it('shows at most six cards for titles the answer does not link', async () => {
+        const loop = await runSearch('Here are some.');
+        expect(loop.mediaForCards).toHaveLength(6);
+    });
+
+    it('never cuts a title the answer links, and ranks it first', async () => {
+        const loop = await runSearch(
+            'Try [Title 0](ref:100:movie), [Title 1](ref:101:movie) and [Title 2](ref:102:movie), [Title 3](ref:103:movie), [Title 4](ref:104:movie), [Title 5](ref:105:movie), [Title 9](ref:109:movie).',
+        );
+        expect(loop.mediaForCards).toHaveLength(7);
+        expect(loop.mediaForCards.map((r) => r.title)).toContain('Title 9');
+        expect(loop.mediaForCards[6].title).toBe('Title 9');
+    });
+});

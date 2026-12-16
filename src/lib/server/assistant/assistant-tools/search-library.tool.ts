@@ -31,8 +31,11 @@ import {
 import { searchAccessBoundary } from '../../utils/search-access-context.js';
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
 import { summarizeMediaForModel } from './media-summary.js';
+import { markKeywordFallback, tryEmbed } from './embedding-fallback.js';
 
 const DEFAULT_LIMIT = 8;
+/** Title matches fetched when there is no similarity search to add to them. */
+const KEYWORD_ONLY_POOL = 20;
 
 export const searchLibraryTool: AssistantTool<SearchLibraryArgs> = {
     name: ASSISTANT_BACKEND_NAMES.SEARCH_LIBRARY,
@@ -47,22 +50,29 @@ export const searchLibraryTool: AssistantTool<SearchLibraryArgs> = {
         const limit = args.limit ?? DEFAULT_LIMIT;
         const mediaTypes = args.mediaType ? [args.mediaType] : ['movie', 'tv'];
 
-        const queryEmbeddingStr = await ctx.embedQuery(args.query);
+        // No embedding (provider down): the exact-title match still works, and
+        // the result says it is keyword-only instead of failing the tool.
+        const queryEmbeddingStr = await tryEmbed(ctx, args.query);
+        const keywordOnly = queryEmbeddingStr === null;
 
         // Vector (semantic) + exact-title (lexical) in parallel. Vector search
         // is lexically blind — it won't reliably surface an exact title like
         // "Stromberg" — so the title match is the safety net regardless of
         // which tool the model picked.
         const [vectorRows, titleRows] = await Promise.all([
-            findRelevantMediaByVector(ctx.sql, {
-                queryEmbeddingStr,
-                userId: ctx.userId,
-                access: searchAccessBoundary(ctx.accessCtx),
-                mediaTypes,
-            }),
+            queryEmbeddingStr === null
+                ? Promise.resolve([])
+                : findRelevantMediaByVector(ctx.sql, {
+                      queryEmbeddingStr,
+                      userId: ctx.userId,
+                      access: searchAccessBoundary(ctx.accessCtx),
+                      mediaTypes,
+                  }),
             searchMediaByTitle(ctx.sql, {
                 title: args.query,
                 access: searchAccessBoundary(ctx.accessCtx),
+                // One best match is enough next to the vector rows; alone it is the answer.
+                ...(keywordOnly ? { limit: Math.max(limit, KEYWORD_ONLY_POOL), mediaTypes } : {}),
             }),
         ]);
 
@@ -94,9 +104,7 @@ export const searchLibraryTool: AssistantTool<SearchLibraryArgs> = {
             returned: media.length,
         });
 
-        return {
-            summaryForModel: summarizeMediaForModel(media, limit),
-            media,
-        };
+        const result = { summaryForModel: summarizeMediaForModel(media, limit), media };
+        return keywordOnly ? markKeywordFallback(result) : result;
     },
 };

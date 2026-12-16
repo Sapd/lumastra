@@ -89,6 +89,13 @@
         </p>
         <p class="truncate text-xs text-surface-400" data-testid="assistant-guide-when">{when}</p>
     </div>
+    {#if item.repeat}
+        <span
+            class="shrink-0 rounded bg-surface-600 px-1.5 py-0.5 text-xs font-semibold text-surface-100"
+            data-testid="assistant-guide-repeat">
+            {m.assistant_guide_repeat()}
+        </span>
+    {/if}
     {#if live}
         <span
             class="rounded bg-error-500 px-1.5 py-0.5 text-xs font-bold text-white"

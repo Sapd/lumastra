@@ -25,6 +25,8 @@ import { getUserRatingsFullMetadata } from '../../database/queries/user-ratings.
 import { searchAccessBoundary } from '../../utils/search-access-context.js';
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
 import { summarizeMediaForModel } from './media-summary.js';
+import { markKeywordFallback, tryEmbed } from './embedding-fallback.js';
+import { findMediaTool } from './find-media.tool.js';
 
 const DEFAULT_LIMIT = 8;
 const LIKED_RATING_MIN = 7;
@@ -59,7 +61,30 @@ export const getRecommendationsTool: AssistantTool<GetRecommendationsArgs> = {
               ? `movies and shows similar to ${likedTitles.slice(0, 5).join(', ')}`
               : 'critically acclaimed, popular, highly rated';
 
-        const queryEmbeddingStr = await ctx.embedQuery(seed);
+        const queryEmbeddingStr = await tryEmbed(ctx, seed);
+        if (queryEmbeddingStr === null) {
+            // No similarity search: the metadata path, well reviewed titles the
+            // user has not watched (or any, for a rewatch), minus what they rated.
+            const ratedByTitle = new Set(liked.map((l) => `${l.primary_ext_id}:${l.media_type}`));
+            const found = await findMediaTool.execute(
+                {
+                    ...(args.mediaType ? { mediaType: args.mediaType } : {}),
+                    ...(args.includeWatched ? {} : { watched: false }),
+                    sortBy: 'rating',
+                    limit: Math.min(limit + ratedByTitle.size, 20),
+                },
+                ctx,
+            );
+            const picked = (found.media ?? [])
+                .filter((r) => !ratedByTitle.has(`${r.primary_ext_id}:${r.media_type}`))
+                .slice(0, limit);
+            return markKeywordFallback(
+                { summaryForModel: summarizeMediaForModel(picked, limit), media: picked },
+                args.mood
+                    ? `the mood "${args.mood}" could not be used: these are the best reviewed titles, not matched to it`
+                    : 'these are the best reviewed unwatched titles, not matched to the user taste',
+            );
+        }
         const rows = await findRelevantMediaByVector(ctx.sql, {
             queryEmbeddingStr,
             userId: ctx.userId,

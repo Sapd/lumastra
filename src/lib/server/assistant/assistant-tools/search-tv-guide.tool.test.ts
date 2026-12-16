@@ -16,9 +16,11 @@ vi.mock('../../database/queries/livetv-programs.queries.js', async (importOrigin
     ...(await importOriginal<typeof import('../../database/queries/livetv-programs.queries.js')>()),
     searchGuideProgrammes: vi.fn(),
     getGuideHorizon: vi.fn(),
+    getEarliestGuideStarts: vi.fn(),
 }));
 
 import {
+    getEarliestGuideStarts,
     getGuideHorizon,
     searchGuideProgrammes,
 } from '../../database/queries/livetv-programs.queries.js';
@@ -74,6 +76,54 @@ describe('searchTvGuideTool', () => {
         vi.clearAllMocks();
         resetGuideHorizonCache();
         vi.mocked(getGuideHorizon).mockResolvedValue(new Date(Date.now() + 24 * HOUR));
+        vi.mocked(getEarliestGuideStarts).mockResolvedValue([]);
+    });
+
+    it('marks repeats, ranks first airings before them, and flags the card', async () => {
+        // 18:00 local on a fixed day: an evening fixture is not a night replay.
+        const evening = new Date(2026, 11, 20, 18, 0).getTime() - BASE_MS;
+        const morning = new Date(2026, 11, 21, 8, 0).getTime() - BASE_MS;
+        vi.mocked(searchGuideProgrammes).mockResolvedValue([
+            row('Topliga: Bayern - Dortmund', morning),
+            row('Topliga: Bayern - Dortmund', evening),
+        ]);
+        const result = await searchTvGuideTool.execute({ query: 'Bayern' }, makeCtx());
+        const d = JSON.parse(result.summaryForModel);
+        expect(d.programmes).toHaveLength(2);
+        expect(d.programmes[0].repeat).toBeUndefined();
+        expect(d.programmes[1].repeat).toBe(true);
+        expect(d.note).toContain('repeat: true');
+        const block = result.ui![0];
+        if (block.type !== 'guide') throw new Error('unreachable');
+        expect(block.items[0].repeat).toBeUndefined();
+        expect(block.items[1].repeat).toBe(true);
+    });
+
+    it('uses the lookup for a replay whose first airing is not among the hits', async () => {
+        const evening = new Date(2026, 11, 22, 18, 0).getTime() - BASE_MS;
+        vi.mocked(searchGuideProgrammes).mockResolvedValue([
+            row('Topliga: Bayern - Dortmund', evening),
+        ]);
+        vi.mocked(getEarliestGuideStarts).mockResolvedValue([
+            {
+                title: 'Topliga: Bayern - Dortmund',
+                first_start: new Date(BASE_MS + evening - 24 * HOUR),
+            },
+        ]);
+        const result = await searchTvGuideTool.execute({ query: 'Bayern' }, makeCtx());
+        expect(JSON.parse(result.summaryForModel).programmes[0].repeat).toBe(true);
+    });
+
+    it('still answers when the repeat lookup fails', async () => {
+        const evening = new Date(2026, 11, 22, 18, 0).getTime() - BASE_MS;
+        vi.mocked(searchGuideProgrammes).mockResolvedValue([
+            row('Topliga: Bayern - Dortmund', evening),
+        ]);
+        vi.mocked(getEarliestGuideStarts).mockRejectedValue(new Error('db'));
+        const result = await searchTvGuideTool.execute({ query: 'Bayern' }, makeCtx());
+        const d = JSON.parse(result.summaryForModel);
+        expect(d.found).toBe(true);
+        expect(d.programmes[0].repeat).toBeUndefined();
     });
 
     it('merges several searches, says which found each hit, and shows one guide card block', async () => {

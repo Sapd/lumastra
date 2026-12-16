@@ -13486,5 +13486,6 @@
     "assistant_open_page": "Open {page}",
     "assistant_followups_label": "Follow-up questions",
     "assistant_action_item_count": "{count} titles: show all",
-    "assistant_guide_watch_live": "Watch live"
+    "assistant_guide_watch_live": "Watch live",
+    "assistant_guide_repeat": "Repeat"
 }
