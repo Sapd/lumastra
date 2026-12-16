@@ -113,7 +113,11 @@ export async function notifyAdminsOfNewRequests(
     const listed = await listPendingRequests();
     if (!listed.ok) return { status: 'unavailable', fresh: 0, notified: 0 };
 
-    const dated = listed.items.map((item) => ({ item, at: parseTime(item.requestedAt) }));
+    // The list also carries requests Seerr marks failed (the "Couldn't be added" section);
+    // those are not new requests and are never announced.
+    const dated = listed.items
+        .filter((item) => item.status === 'pending')
+        .map((item) => ({ item, at: parseTime(item.requestedAt) }));
     const fresh = dated
         .filter(
             (d): d is { item: (typeof d)['item']; at: number } =>
@@ -121,7 +125,7 @@ export async function notifyAdminsOfNewRequests(
         )
         .sort((a, b) => a.at - b.at)
         .map((d) => d.item);
-    const skippedOld = listed.items.length - fresh.length;
+    const skippedOld = dated.length - fresh.length;
     if (skippedOld > 0) {
         logger.debug('Pending requests outside the announce window were not announced', {
             skipped: skippedOld,

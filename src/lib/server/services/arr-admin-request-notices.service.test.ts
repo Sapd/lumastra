@@ -85,6 +85,7 @@ function item(id: number, over: Record<string, unknown> = {}) {
         posterUrl: null,
         seasons: [],
         requestedBy: 'Alice',
+        status: 'pending',
         // Higher ids are newer.
         requestedAt: new Date(NOW - (1000 - id) * 1000).toISOString(),
         is4k: false,
@@ -162,6 +163,13 @@ describe('notifyAdminsOfNewRequests', () => {
         store.claims.clear();
         await run();
         expect(store.published).toHaveLength(2);
+    });
+
+    it('never announces a request Seerr marks failed', async () => {
+        pending([item(7, { status: 'failed' }), item(8)]);
+        const result = await run();
+        expect(result).toMatchObject({ status: 'ok', fresh: 1, notified: 2 });
+        expect(store.published.map((p) => p.data.arrRequestId)).toEqual([8, 8]);
     });
 
     it('announces a later request on its own', async () => {
