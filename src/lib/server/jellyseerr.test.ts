@@ -104,6 +104,24 @@ describe('jellyseerr.ts JellyseerrClient — redirect policy (C29)', () => {
         ]);
     });
 
+    it('reads a quota without limit or days as unlimited', async () => {
+        stubA = await startServer((_req, res) => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(
+                JSON.stringify({
+                    movie: { used: 2, restricted: false },
+                    tv: { limit: 5, days: 7, used: 1, restricted: false },
+                }),
+            );
+        });
+        const client = await loadClient(stubA.url);
+        const quota = await client.getUserQuota(2);
+        expect(quota).toEqual({
+            movie: { limit: 0, days: 0, used: 2, remaining: Infinity, restricted: false },
+            tv: { limit: 5, days: 7, used: 1, remaining: 4, restricted: false },
+        });
+    });
+
     it('follows a same-origin redirect', async () => {
         stubA = await startServer((req, res) => {
             if (req.url === '/api/v1/user?take=100') {

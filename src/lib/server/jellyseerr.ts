@@ -661,38 +661,24 @@ class JellyseerrClient {
     async getUserQuota(userId: number): Promise<JellyseerrQuota | null> {
         if (!this.isConfigured()) return null;
         try {
-            const response = await this.makeRequest<{
-                movie: {
-                    days: number;
-                    limit: number;
-                    used: number;
-                    restricted: boolean;
+            // Seerr leaves `limit` and `days` out for a user without a quota of its own.
+            // A missing limit means 0 (unlimited), as Seerr treats it.
+            type RawQuota = { days?: number; limit?: number; used?: number; restricted?: boolean };
+            const response = await this.makeRequest<{ movie?: RawQuota; tv?: RawQuota }>(
+                `/user/${userId}/quota`,
+            );
+            const normalise = (raw: RawQuota | undefined): JellyseerrQuota['movie'] => {
+                const limit = raw?.limit ?? 0;
+                const used = raw?.used ?? 0;
+                return {
+                    days: raw?.days ?? 0,
+                    limit,
+                    used,
+                    restricted: raw?.restricted ?? false,
+                    remaining: limit === 0 ? Infinity : Math.max(0, limit - used),
                 };
-                tv: {
-                    days: number;
-                    limit: number;
-                    used: number;
-                    restricted: boolean;
-                };
-            }>(`/user/${userId}/quota`);
-
-            // Calculate remaining (limit=0 means unlimited)
-            return {
-                movie: {
-                    ...response.movie,
-                    remaining:
-                        response.movie.limit === 0
-                            ? Infinity
-                            : Math.max(0, response.movie.limit - response.movie.used),
-                },
-                tv: {
-                    ...response.tv,
-                    remaining:
-                        response.tv.limit === 0
-                            ? Infinity
-                            : Math.max(0, response.tv.limit - response.tv.used),
-                },
             };
+            return { movie: normalise(response.movie), tv: normalise(response.tv) };
         } catch (error) {
             this.handleError(`getUserQuota ${userId}`, error);
             return null;
