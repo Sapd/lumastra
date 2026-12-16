@@ -99,7 +99,9 @@
     ): Promise<void> {
         if (busy.has(item.id)) return;
         busy.add(item.id);
-        const result = await decideArrRequest(item.id, decision, options);
+        const result = options
+            ? await decideArrRequest(item.id, decision, options)
+            : await decideArrRequest(item.id, decision);
         busy.delete(item.id);
         if (!result.error) {
             removeRow(item.id);

@@ -182,9 +182,10 @@
                     <select
                         class="w-full rounded border border-surface-600 bg-surface-800 px-2 py-1.5 text-surface-100"
                         disabled={placementLocked}
-                        bind:value={profileId}>
+                        value={profileId}
+                        onchange={(e) => (profileId = Number(e.currentTarget.value))}>
                         {#each server?.profiles ?? [] as p (p.id)}
-                            <option value={p.id}>{p.name}</option>
+                            <option value={p.id} selected={p.id === profileId}>{p.name}</option>
                         {/each}
                     </select>
                 </label>
@@ -194,9 +195,10 @@
                         <select
                             class="w-full rounded border border-surface-600 bg-surface-800 px-2 py-1.5 text-surface-100"
                             disabled={placementLocked}
-                            bind:value={rootFolder}>
+                            value={rootFolder}
+                            onchange={(e) => (rootFolder = e.currentTarget.value)}>
                             {#each folders as f (f)}
-                                <option value={f}>{f}</option>
+                                <option value={f} selected={f === rootFolder}>{f}</option>
                             {/each}
                         </select>
                     </label>

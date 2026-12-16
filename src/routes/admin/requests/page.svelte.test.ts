@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$env/dynamic/public', () => ({ env: {} }));
@@ -302,7 +303,7 @@ describe('Admin requests page: failed requests and approve options', () => {
         render(Page);
         await fireEvent.click(await screen.findByRole('button', { name: /Try again|Erneut versuchen/ }));
         await waitFor(() => expect(screen.queryByText(/Broken Film/)).toBeNull());
-        expect(api.decideArrRequest).toHaveBeenCalledWith(14, 'retry', undefined);
+        expect(api.decideArrRequest).toHaveBeenCalledWith(14, 'retry');
     });
 
     it('opens the options with the request values and approves untouched as a plain approve', async () => {
@@ -323,9 +324,9 @@ describe('Admin requests page: failed requests and approve options', () => {
         await fireEvent.click(optionsButton());
         await waitFor(() => expect(screen.getByLabelText('Season 3')).toBeTruthy());
         await fireEvent.click(screen.getByLabelText('Season 3'));
-        await fireEvent.change(screen.getByLabelText(/Quality profile|Qualitätsprofil/), {
-            target: { value: '11' },
-        });
+        await userEvent
+            .setup()
+            .selectOptions(screen.getByLabelText(/Quality profile|Qualitätsprofil/), 'Ultra');
         await fireEvent.click(approveWithOptions());
         await waitFor(() => expect(api.decideArrRequest).toHaveBeenCalled());
         expect(api.decideArrRequest).toHaveBeenCalledWith(12, 'approve', {
@@ -372,7 +373,7 @@ describe('Admin requests page: failed requests and approve options', () => {
         await fireEvent.click(approveWithOptions());
         await waitFor(() => expect(toasts.error).toHaveBeenCalledOnce());
         await waitFor(() => expect(api.getArrRequestOptions).toHaveBeenCalledTimes(2));
-        expect(screen.getByText(/Example Show/)).toBeTruthy();
+        expect(screen.getByText(/Example Show \(2024\)/)).toBeTruthy();
     });
 
     it.each([
@@ -418,7 +419,7 @@ describe('Admin requests page: failed requests and approve options', () => {
         });
         render(Page);
         await screen.findByText(/Broken Film/);
-        expect(screen.getByText(/20/)).toBeTruthy();
+        expect(screen.getByText(/newest 20|neuesten 20/)).toBeTruthy();
         expect(screen.queryByText(/Waiting for a decision|Wartet auf Entscheidung/)).toBeNull();
     });
 
@@ -435,9 +436,9 @@ describe('Admin requests page: failed requests and approve options', () => {
         expect((screen.getByLabelText('Season 1') as HTMLInputElement).checked).toBe(false);
         expect((approveWithOptions() as HTMLButtonElement).disabled).toBe(true);
         await fireEvent.click(screen.getByLabelText('Season 2'));
-        await fireEvent.change(screen.getByLabelText(/Quality profile|Qualitätsprofil/), {
-            target: { value: '11' },
-        });
+        await userEvent
+            .setup()
+            .selectOptions(screen.getByLabelText(/Quality profile|Qualitätsprofil/), 'Ultra');
         await fireEvent.click(approveWithOptions());
         await waitFor(() => expect(api.decideArrRequest).toHaveBeenCalled());
         expect(api.decideArrRequest).toHaveBeenCalledWith(12, 'approve', {
