@@ -110,10 +110,18 @@ describe('/admin layout load: admin *arr tools flag', () => {
         flags.arrTools = false;
     });
 
-    it.each([true, false])('exposes FEATURE_ARR_ADMIN_TOOLS=%s as features.arrAdminTools', async (on) => {
-        flags.arrTools = on;
-        const { features } = await runLoad();
-        expect(features.arrAdminTools).toBe(on);
+    it.each([true, false])(
+        'exposes FEATURE_ARR_ADMIN_TOOLS=%s as features.arrAdminTools',
+        async (on) => {
+            flags.arrTools = on;
+            const { features } = await runLoad();
+            expect(features.arrAdminTools).toBe(on);
+        },
+    );
+
+    it('never reaches the features for a non-admin (moderator) even with the flag on', async () => {
+        flags.arrTools = true;
+        await expect(runLoad(false)).rejects.toSatisfy(isRedirect);
     });
 });
 

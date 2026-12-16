@@ -7,6 +7,7 @@ import {
     ExternalIdDeleteResponseSchema,
 } from '$lib/schemas/api-media-responses.js';
 import { ArrTitleResponseSchema } from '$lib/schemas/admin-arr-title.js';
+import { ArrDriftResponseSchema } from '$lib/schemas/admin-arr-drift.js';
 import {
     ArrPendingRequestsResponseSchema,
     ArrRequestDecisionResponseSchema,
@@ -1957,6 +1958,17 @@ export function getArrTitle(
     signal?: AbortSignal,
 ) {
     return apiGet('/api/admin/arr-title', ArrTitleResponseSchema, { params, signal });
+}
+
+// =========================================================================
+// Library vs Radarr/Sonarr drift report (admin Library → Drift report)
+// =========================================================================
+
+export function getArrDrift(options: { refresh?: boolean; signal?: AbortSignal } = {}) {
+    return apiGet('/api/admin/arr-drift', ArrDriftResponseSchema, {
+        params: options.refresh ? { refresh: '1' } : undefined,
+        signal: options.signal,
+    });
 }
 
 // =========================================================================

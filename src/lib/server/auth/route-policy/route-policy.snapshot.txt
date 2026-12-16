@@ -271,6 +271,7 @@
 /admin/fix/wrong-match GET admin  <- /admin/**
 /admin/help/tasks GET admin  <- /admin/**
 /admin/library GET admin  <- /admin/**
+/admin/library/drift GET admin  <- /admin/**
 /admin/library/fix-matches GET admin  <- /admin/**
 /admin/library/insights GET admin  <- /admin/**
 /admin/library/media GET admin  <- /admin/**
@@ -382,6 +383,7 @@
 /api/admin/ai/assistant-test GET admin-scoped  <- /api/admin/**
 /api/admin/ai/embedding-test GET admin-scoped  <- /api/admin/**
 /api/admin/api-conformance GET admin  <- /api/admin/api-conformance
+/api/admin/arr-drift GET admin-scoped  <- /api/admin/**
 /api/admin/arr-requests GET admin-scoped  <- /api/admin/**
 /api/admin/arr-requests/[id]/approve POST admin-scoped  <- /api/admin/**
 /api/admin/arr-requests/[id]/decline POST admin-scoped  <- /api/admin/**

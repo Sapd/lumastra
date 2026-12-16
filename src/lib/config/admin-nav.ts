@@ -162,6 +162,15 @@ export const ADMIN_NAV: readonly AdminNavSection[] = [
                 featureFlag: 'libraryUpload',
             },
             {
+                path: '/admin/library/drift',
+                title: m.admin_nav_page_library_drift,
+                description: m.admin_nav_desc_library_drift,
+                icon: ExclamationTriangle,
+                // Full admins with FEATURE_ARR_ADMIN_TOOLS on; the page and its API
+                // re-check both on the server.
+                featureFlag: 'arrAdminTools',
+            },
+            {
                 path: '/admin/showcase',
                 title: m.admin_nav_page_library_showcase,
                 description: m.admin_nav_desc_library_showcase,

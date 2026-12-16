@@ -124,6 +124,7 @@ export interface RadarrMovie {
     title: string;
     titleSlug?: string;
     tmdbId: number;
+    imdbId?: string;
     year?: number;
     status: 'tba' | 'announced' | 'inCinemas' | 'released' | 'deleted';
     monitored: boolean;
@@ -141,6 +142,7 @@ export interface SonarrSeries {
     titleSlug?: string;
     tvdbId?: number;
     tmdbId?: number;
+    imdbId?: string;
     year?: number;
     status: 'continuing' | 'ended' | 'upcoming' | 'deleted';
     monitored: boolean;
@@ -157,6 +159,8 @@ export interface SonarrSeries {
     nextAiring?: string;
     previousAiring?: string;
     firstAired?: string;
+    /** Per-season counts; season 0 is the specials. */
+    seasons?: Array<{ seasonNumber?: number; statistics?: { episodeFileCount?: number } }>;
 }
 
 export interface SonarrQueueRecord {

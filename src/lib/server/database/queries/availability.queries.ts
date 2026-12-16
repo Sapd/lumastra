@@ -220,3 +220,82 @@ export async function getOwnedTmdbKeys(
     for (const row of rows) owned.add(tmdbOwnedKey(row.external_id, row.media_type));
     return owned;
 }
+
+/** Ids per round trip for {@link getPlayableByProviderId}. */
+const PLAYABLE_LOOKUP_CHUNK = 5000;
+
+/**
+ * Which of the given provider ids does the library play, and how many episodes?
+ *
+ * Matches `external_ids.provider` (`tmdb`, `tvdb` or `imdb`) against active
+ * `media_items` of that type; one round trip per chunk of 5000 ids. The map key
+ * is the provider id as text; a key is present exactly when the title is
+ * playable. Value = playable episodes (series only, 0 for a movie): active
+ * episodes with `has_files`, specials (season 0) left out.
+ *
+ * A movie is playable when `has_files`. A series is playable when `has_files`
+ * OR at least one playable episode exists, so a stale series flag does not hide
+ * a series whose episodes have files. `(provider, external_id, media_type)` is
+ * unique, so one provider never yields two items for one id.
+ *
+ * Read-only drift report; no per-user boundary. Parent lookups use
+ * `idx_media_items_parent_id`.
+ */
+export async function getPlayableByProviderId(
+    sql: postgres.Sql,
+    provider: 'tmdb' | 'tvdb' | 'imdb',
+    mediaType: 'movie' | 'tv',
+    ids: ReadonlyArray<number | string>,
+): Promise<Map<string, number>> {
+    const playable = new Map<string, number>();
+    const unique = [...new Set(ids.map(String))];
+    for (let i = 0; i < unique.length; i += PLAYABLE_LOOKUP_CHUNK) {
+        const chunk = unique.slice(i, i + PLAYABLE_LOOKUP_CHUNK);
+        const rows =
+            mediaType === 'movie'
+                ? await sql<Array<{ external_id: string; episode_files: number }>>`
+                    SELECT ext.external_id, 0 AS episode_files
+                    FROM unnest(${chunk}::text[]) AS wanted(external_id)
+                    JOIN external_ids ext
+                      ON ext.external_id = wanted.external_id
+                     AND ext.provider = ${provider}
+                     AND ext.media_type = 'movie'
+                    JOIN media_items mi
+                      ON mi.id = ext.media_id
+                     AND mi.media_type = 'movie'
+                    WHERE mi.status = 'active'
+                      AND mi.has_files = true
+                `
+                : await sql<Array<{ external_id: string; episode_files: number }>>`
+                    SELECT ext.external_id, ep.n::int AS episode_files
+                    FROM unnest(${chunk}::text[]) AS wanted(external_id)
+                    JOIN external_ids ext
+                      ON ext.external_id = wanted.external_id
+                     AND ext.provider = ${provider}
+                     AND ext.media_type = 'tv'
+                    JOIN media_items mi
+                      ON mi.id = ext.media_id
+                     AND mi.media_type = 'tv'
+                    CROSS JOIN LATERAL (
+                        SELECT count(*) AS n
+                        FROM media_items season
+                        JOIN media_items episode
+                          ON episode.parent_id = season.id
+                         AND episode.media_type = 'episode'
+                         AND episode.status = 'active'
+                         AND episode.has_files = true
+                         AND episode.season_number IS DISTINCT FROM 0
+                        WHERE season.parent_id = mi.id
+                    ) ep
+                    WHERE mi.status = 'active'
+                      AND (mi.has_files = true OR ep.n > 0)
+                `;
+        for (const row of rows) {
+            playable.set(
+                row.external_id,
+                Math.max(playable.get(row.external_id) ?? 0, Number(row.episode_files)),
+            );
+        }
+    }
+    return playable;
+}

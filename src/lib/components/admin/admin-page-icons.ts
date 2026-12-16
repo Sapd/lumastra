@@ -60,6 +60,7 @@ type AdminRoute =
     | '/admin/library/quarantine'
     | '/admin/library/sources'
     | '/admin/library/upload'
+    | '/admin/library/drift'
     | '/admin/library/insights'
     | '/admin/library/segment-stats'
     | '/admin/tasks'
@@ -116,6 +117,7 @@ export const adminPageIcons: Record<AdminRoute, IconSource> = {
     '/admin/library/quarantine': ArchiveBox,
     '/admin/library/sources': BookOpen,
     '/admin/library/upload': ArrowUpTray,
+    '/admin/library/drift': ExclamationTriangle,
     '/admin/library/insights': ChartBar,
     '/admin/library/segment-stats': ChartBar,
     '/admin/tasks': CommandLine,

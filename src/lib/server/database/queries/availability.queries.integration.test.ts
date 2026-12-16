@@ -25,6 +25,7 @@ import {
     batchGetAvailability,
     getAvailability,
     getOwnedTmdbKeys,
+    getPlayableByProviderId,
 } from './availability.queries.js';
 
 describe('Availability Queries', () => {
@@ -302,6 +303,128 @@ describe('Availability Queries', () => {
 
         it('returns an empty set for no entries', async () => {
             expect((await getOwnedTmdbKeys(sql, [])).size).toBe(0);
+        });
+    });
+
+    describe('getPlayableByProviderId', () => {
+        async function seedWithIds(
+            mediaType: 'movie' | 'tv',
+            provider: 'tmdb' | 'tvdb' | 'imdb',
+            externalId: number | string,
+            opts: { hasFiles: boolean; status?: string },
+        ) {
+            const item = createTestMediaItem({ media_type: mediaType });
+            await insertTestMediaItem(sql, item);
+            await insertTestExternalIds(sql, [
+                {
+                    media_id: item.id,
+                    provider,
+                    external_id: String(externalId),
+                    media_type: mediaType,
+                    is_primary: true,
+                },
+            ]);
+            await sql`
+                UPDATE media_items
+                SET has_files = ${opts.hasFiles}, status = ${opts.status ?? 'active'}
+                WHERE id = ${item.id}::uuid
+            `;
+            return item;
+        }
+
+        async function seedSeason(
+            seriesId: string,
+            seasonNumber: number,
+            episodes: { withFiles: number; withoutFiles?: number; deleted?: number },
+        ) {
+            const season = createTestMediaItem({ media_type: 'season', parent_id: seriesId });
+            await insertTestMediaItem(sql, season);
+            const add = async (hasFiles: boolean, status: string) => {
+                const episode = createTestMediaItem({
+                    media_type: 'episode',
+                    parent_id: season.id,
+                });
+                await insertTestMediaItem(sql, episode);
+                await sql`
+                    UPDATE media_items
+                    SET has_files = ${hasFiles}, status = ${status}, season_number = ${seasonNumber}
+                    WHERE id = ${episode.id}::uuid
+                `;
+            };
+            for (let i = 0; i < episodes.withFiles; i++) await add(true, 'active');
+            for (let i = 0; i < (episodes.withoutFiles ?? 0); i++) await add(false, 'active');
+            for (let i = 0; i < (episodes.deleted ?? 0); i++) await add(true, 'deleted');
+        }
+
+        it('returns playable movies by TMDB id only, as text keys', async () => {
+            await seedWithIds('movie', 'tmdb', 980001, { hasFiles: true });
+            await seedWithIds('movie', 'tmdb', 980002, { hasFiles: false });
+            await seedWithIds('movie', 'tmdb', 980003, { hasFiles: true, status: 'deleted' });
+            await seedWithIds('tv', 'tmdb', 980004, { hasFiles: true });
+
+            const playable = await getPlayableByProviderId(
+                sql,
+                'tmdb',
+                'movie',
+                [980001, 980002, 980003, 980004, 980005],
+            );
+            expect([...playable.keys()]).toEqual(['980001']);
+            expect(playable.get('980001')).toBe(0);
+        });
+
+        it('matches a movie by IMDb id', async () => {
+            await seedWithIds('movie', 'imdb', 'tt9800001', { hasFiles: true });
+            const playable = await getPlayableByProviderId(sql, 'imdb', 'movie', [
+                'tt9800001',
+                'tt9800002',
+            ]);
+            expect([...playable.keys()]).toEqual(['tt9800001']);
+        });
+
+        it('counts playable episodes across seasons, ignoring deleted episodes and specials', async () => {
+            const show = await seedWithIds('tv', 'tvdb', 981001, { hasFiles: true });
+            await seedSeason(show.id, 1, { withFiles: 3, withoutFiles: 2, deleted: 4 });
+            await seedSeason(show.id, 2, { withFiles: 5 });
+            await seedSeason(show.id, 0, { withFiles: 7 });
+            const bare = await seedWithIds('tv', 'tvdb', 981002, { hasFiles: true });
+            await seedWithIds('tv', 'tvdb', 981003, { hasFiles: false });
+            expect(bare.id).toBeTruthy();
+
+            const playable = await getPlayableByProviderId(
+                sql,
+                'tvdb',
+                'tv',
+                [981001, 981002, 981003],
+            );
+            expect(playable.get('981001')).toBe(8);
+            expect(playable.get('981002')).toBe(0);
+            expect(playable.has('981003')).toBe(false);
+        });
+
+        it('treats a series with a stale has_files=false but playable episodes as playable', async () => {
+            const stale = await seedWithIds('tv', 'tvdb', 982001, { hasFiles: false });
+            await seedSeason(stale.id, 1, { withFiles: 2 });
+            const playable = await getPlayableByProviderId(sql, 'tvdb', 'tv', [982001]);
+            expect(playable.get('982001')).toBe(2);
+        });
+
+        it('matches a series known only by a TMDB row, and not by the TVDB lookup', async () => {
+            const tmdbOnly = await seedWithIds('tv', 'tmdb', 983001, { hasFiles: true });
+            await seedSeason(tmdbOnly.id, 1, { withFiles: 4 });
+            expect((await getPlayableByProviderId(sql, 'tvdb', 'tv', [983001])).size).toBe(0);
+            const viaTmdb = await getPlayableByProviderId(sql, 'tmdb', 'tv', [983001]);
+            expect(viaTmdb.get('983001')).toBe(4);
+        });
+
+        it('handles more ids than one chunk', async () => {
+            await seedWithIds('movie', 'tmdb', 984001, { hasFiles: true });
+            const ids = Array.from({ length: 5200 }, (_, i) => 984000 + i);
+            const playable = await getPlayableByProviderId(sql, 'tmdb', 'movie', ids);
+            expect([...playable.keys()]).toEqual(['984001']);
+        });
+
+        it('returns an empty map for no ids', async () => {
+            expect((await getPlayableByProviderId(sql, 'tvdb', 'tv', [])).size).toBe(0);
         });
     });
 });
