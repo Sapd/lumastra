@@ -231,7 +231,7 @@ function buildEpisodeLibraryFilter(
 }
 
 /** Availability applies to user-facing search, independently of library access. */
-function buildSearchableEpisodeFilter(
+export function buildSearchableEpisodeFilter(
     sql: postgres.Sql,
     scope: LibraryScope | string[] | null | undefined,
 ): postgres.PendingQuery<postgres.Row[]> {
@@ -250,7 +250,7 @@ function buildSearchableEpisodeFilter(
  * - `limit`   -> the existing predicate
  * - `denyAll` -> `AND false`
  */
-function buildEpisodeAgeFilter(
+export function buildEpisodeAgeFilter(
     sql: postgres.Sql,
     scope: AgeScope | AgeRatingFilterParams | null,
 ): postgres.PendingQuery<postgres.Row[]> {

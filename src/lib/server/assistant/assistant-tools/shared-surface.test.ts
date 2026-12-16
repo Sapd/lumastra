@@ -26,6 +26,7 @@ const SHARED_SAFE: string[] = [
 
 /** Everything else: personal reads, cross-user reads, operational reads, UI, writes. */
 const NOT_SHARED: string[] = [
+    N.SERIES_PROGRESS,
     N.BUILD_WATCH_PLAN,
     N.GET_RECOMMENDATIONS,
     N.GET_HISTORY,

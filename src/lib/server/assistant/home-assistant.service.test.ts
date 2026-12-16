@@ -90,7 +90,8 @@ import { loadHomeAssistant } from './home-assistant.service.js';
 
 const sql = {} as postgres.Sql;
 const user = assistantTestUser({ hasRequestPermission: true });
-const KEY = `v1:history-chips:${user.userId}|scope`;
+const KEY = `v2:history-chips:${user.userId}:en|scope`;
+const KEY_DE = `v2:history-chips:${user.userId}:de|scope`;
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
@@ -194,7 +195,7 @@ describe('loadHomeAssistant: chips', () => {
     });
 
     it('puts cached AI chips after the history chips and schedules a refresh without waiting', async () => {
-        store.set(KEY, {
+        store.set(KEY_DE, {
             chips: [{ kind: 'history', template: 'similar', title: 'Glass Orchard' }],
             fingerprint: 'series-7',
         });

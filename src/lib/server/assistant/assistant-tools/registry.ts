@@ -24,6 +24,7 @@ import { buildGetHistoryTool } from './history.tool.js';
 import { getListsTool } from './lists.tool.js';
 import { tvGuideTool } from './tv-guide.tool.js';
 import { buildCheckAvailabilityTool } from './availability.tool.js';
+import { buildSeriesProgressTool } from './series-progress.tool.js';
 import { buildWatchPlanTool } from './build-watch-plan.tool.js';
 import { listPeopleAndDevicesTool } from './people-devices.tool.js';
 import { getActiveStreamsTool } from './get-active-streams.tool.js';
@@ -155,6 +156,10 @@ export function buildAssistantTools(opts: BuildAssistantToolsOptions = {}): Assi
         similarToTool,
         buildGetDetailsTool({ personal }),
         buildCheckAvailabilityTool({ calendar: Boolean(opts.calendarViewable), personal }),
+        buildSeriesProgressTool({
+            ui: Boolean(opts.cardBuilder),
+            calendar: Boolean(opts.calendarViewable),
+        }),
         getRecommendationsTool,
         buildWatchPlanTool,
         buildGetHistoryTool({

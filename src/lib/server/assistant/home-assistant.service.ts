@@ -51,13 +51,23 @@ const refreshing = new Set<string>();
 /** Rebuild the history chips in the background; at most one rebuild per key. */
 function refreshHistoryChips(
     key: string,
-    args: { sql: postgres.Sql; user: UserContext; accessCtx: SearchAccessContext },
+    args: {
+        sql: postgres.Sql;
+        user: UserContext;
+        accessCtx: SearchAccessContext;
+        locale: string;
+    },
 ): void {
     if (refreshing.has(key)) return;
     refreshing.add(key);
     void (async () => {
         try {
-            const chipArgs = { sql: args.sql, userId: args.user.userId, accessCtx: args.accessCtx };
+            const chipArgs = {
+                sql: args.sql,
+                userId: args.user.userId,
+                accessCtx: args.accessCtx,
+                locale: args.locale,
+            };
             const [chips, fingerprint] = await Promise.all([
                 buildHistoryChips(chipArgs),
                 lastFinishedSeriesKey(chipArgs),
@@ -82,7 +92,7 @@ function refreshHistoryChips(
 export interface LoadHomeAssistantArgs {
     user: UserContext | null | undefined;
     sql: postgres.Sql | null;
-    /** UI locale of the request, for the AI-written chips. */
+    /** UI locale of the request, for the AI-written and the answered chips. */
     locale?: string;
 }
 
@@ -100,12 +110,14 @@ export async function loadHomeAssistant(
         if (getProviderHealth() !== 'ok') return null;
 
         const accessCtx = await buildSearchAccessContext(sql, user);
-        const key = scopedCacheKey(`v1:history-chips:${user.userId}`, accessCtx);
+        // The answered chips are written in the request locale, so each locale has its own entry.
+        const locale = args.locale?.toLowerCase().startsWith('de') ? 'de' : 'en';
+        const key = scopedCacheKey(`v2:history-chips:${user.userId}:${locale}`, accessCtx);
         const cached = await cacheManager
             .for(CACHE_NAMESPACES.assistantHomeChips)
             .get<CachedHistoryChips>(key)
             .catch(() => null);
-        if (!cached) refreshHistoryChips(key, { sql, user, accessCtx });
+        if (!cached) refreshHistoryChips(key, { sql, user, accessCtx, locale });
 
         // AI-written chips are an opt-in of their own: they cost model calls
         // that no user budget accounts for.

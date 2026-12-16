@@ -33,7 +33,11 @@
     import * as m from '$lib/paraglide/messages.js';
     import { resolve } from '$lib/paths';
     import * as aiApi from '$lib/api/ai';
-    import type { AssistantUiBlock, HomeAssistantData } from '$lib/schemas/assistant-ui.js';
+    import type {
+        AssistantUiBlock,
+        HomeAssistantData,
+        HomeChip,
+    } from '$lib/schemas/assistant-ui.js';
     import type { Message, RecommendedMovie } from '$lib/types/assistant';
     import { navigateToWatch } from '$lib/stores/watch-navigation';
     import { buildMediaKey } from '$lib/utils/media-id-helpers';
@@ -262,6 +266,30 @@
         }
     }
 
+    /**
+     * A chip the server already answered: show its text as the user's message
+     * and its answer with the card as the reply. No request is made, so there
+     * is nothing to wait for; the turns count as history for a follow-up.
+     */
+    async function showResolved(chip: Extract<HomeChip, { kind: 'resolved' }>): Promise<void> {
+        if (waiting) return;
+        await openPanel();
+        const now = new Date();
+        messages = [
+            ...messages,
+            { role: 'user', content: chip.text, timestamp: now },
+            { role: 'assistant', content: chip.answer, timestamp: now, uiBlocks: chip.ui },
+        ];
+        errorText = '';
+        scrollToEnd();
+    }
+
+    /** A click on a chip: answered ones show at once, the others start a question. */
+    function chooseChip(chip: HomeChip): void {
+        if (chip.kind === 'resolved') void showResolved(chip);
+        else void send(chipLabel(chip), 'chip');
+    }
+
     function onInputKeydown(event: KeyboardEvent): void {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
@@ -285,6 +313,16 @@
         const id = detail.movie.externalIds?.internal;
         if (!id) return;
         closePanel();
+        // An episode card plays THAT episode: its link is the player for the
+        // episode id, while the card's ids are those of the series.
+        const href = detail.movie.actionUrl;
+        if (href && isSafeAssistantHref('play', href)) {
+            const target = decodeURIComponent(href.slice('/watch/'.length));
+            if (target !== id) {
+                void navigateToWatch(target);
+                return;
+            }
+        }
         void navigateToWatch(buildMediaKey(detail.movie.externalIds, detail.movie.mediaType) ?? id);
     }
 
@@ -375,7 +413,7 @@
                 type="button"
                 class="slot-chip"
                 aria-haspopup="dialog"
-                onclick={() => void send(chipLabel(chip), 'chip')}>
+                onclick={() => chooseChip(chip)}>
                 {chipLabel(chip)}
             </button>
         {/each}
@@ -441,7 +479,7 @@
                                 <button
                                     type="button"
                                     class="slot-chip"
-                                    onclick={() => void send(chipLabel(chip), 'chip')}>
+                                    onclick={() => chooseChip(chip)}>
                                     {chipLabel(chip)}
                                 </button>
                             {/each}

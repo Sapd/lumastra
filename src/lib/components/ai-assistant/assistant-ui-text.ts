@@ -111,7 +111,7 @@ export function toolStatusLabel(tool: string): string {
 
 /** The text of a homepage chip; clicking the chip sends exactly this. */
 export function chipLabel(chip: HomeChip): string {
-    if (chip.kind === 'ai') return chip.text;
+    if (chip.kind === 'ai' || chip.kind === 'resolved') return chip.text;
     if (chip.kind === 'fixed') {
         switch (chip.key) {
             case 'tv_tonight':

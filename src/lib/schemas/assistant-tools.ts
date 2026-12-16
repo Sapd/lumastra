@@ -55,6 +55,7 @@ export const ASSISTANT_TOOL_NAMES = {
     GET_LISTS: 'get_lists',
     TV_GUIDE: 'tv_guide',
     CHECK_AVAILABILITY: 'check_availability',
+    SERIES_PROGRESS: 'series_progress',
     BUILD_WATCH_PLAN: 'build_watch_plan',
     LIST_PEOPLE_AND_DEVICES: 'list_people_and_devices',
     GET_ACTIVE_STREAMS: 'get_active_streams',

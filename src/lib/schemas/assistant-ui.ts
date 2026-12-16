@@ -159,13 +159,30 @@ export const HOME_CHIP_HISTORY_TEMPLATES = ['continue', 'similar', 'new_this_wee
 export type HomeChipHistoryTemplate = (typeof HOME_CHIP_HISTORY_TEMPLATES)[number];
 
 /**
+ * A chip the server already answered: the text it shows, a one-line answer and
+ * the blocks to show with it, all built from the user's own data in the
+ * request locale. Clicking it shows the answer without a model call. The
+ * server validates `ui` against {@link AssistantUiBlockSchema} before it
+ * builds the chip.
+ */
+export const HomeResolvedChipSchema = z.object({
+    kind: z.literal('resolved'),
+    text: z.string().min(1).max(120),
+    answer: z.string().min(1).max(300),
+    ui: z.array(AssistantUiBlockSchema).max(3),
+});
+export type HomeResolvedChip = z.infer<typeof HomeResolvedChipSchema>;
+
+/**
  * A suggestion under the homepage box. Fixed and history chips carry a key
- * the client renders in the user's language; only AI chips carry free text.
+ * the client renders in the user's language; AI chips carry free text and
+ * resolved chips carry their finished text and answer.
  */
 export type HomeChip =
     | { kind: 'fixed'; key: HomeChipFixedKey }
     | { kind: 'history'; template: HomeChipHistoryTemplate; title?: string }
-    | { kind: 'ai'; text: string };
+    | { kind: 'ai'; text: string }
+    | HomeResolvedChip;
 
 export interface HomeAssistantData {
     chatbotName: string;

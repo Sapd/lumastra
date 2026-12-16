@@ -430,3 +430,94 @@ describe('UI blocks', () => {
         expect(sent[1].payload.origin).toBe('chip');
     });
 });
+
+describe('answered chips', () => {
+    const SERIES_ID = '33333333-3333-4333-8333-333333333333';
+    const EPISODE_ID = '44444444-4444-4444-8444-444444444444';
+    const resolvedData: HomeAssistantData = {
+        chatbotName: 'Lumi',
+        chips: [
+            {
+                kind: 'resolved',
+                text: 'Continue The Long Harbour · S5E10',
+                answer: 'You are at S5E10 “The Lighthouse Bet”.',
+                ui: [
+                    {
+                        type: 'cards',
+                        layout: 'list',
+                        items: [
+                            {
+                                externalIds: { internal: SERIES_ID },
+                                title: 'The Long Harbour S05E10: The Lighthouse Bet',
+                                mediaType: 'series',
+                                overview: '',
+                                genres: [],
+                                isAvailable: true,
+                                canRequest: false,
+                                actionUrl: `/watch/${EPISODE_ID}`,
+                                actionType: 'watch',
+                            },
+                        ],
+                    },
+                ],
+            },
+            { kind: 'fixed', key: 'surprise_me' },
+        ],
+    };
+
+    it('shows the question, the answer and the card at once, without any request', async () => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch');
+        render(HomeAssistantBox, { data: resolvedData });
+        await fireEvent.click(
+            screen.getByRole('button', { name: 'Continue The Long Harbour · S5E10' }),
+        );
+
+        const dialog = await screen.findByRole('dialog');
+        await waitFor(() =>
+            expect(dialog.textContent).toContain('You are at S5E10 “The Lighthouse Bet”.'),
+        );
+        expect(dialog.textContent).toContain('Continue The Long Harbour · S5E10');
+        expect(screen.getByTestId('assistant-card-group').textContent).toContain(
+            'The Long Harbour S05E10: The Lighthouse Bet',
+        );
+        // No model round, no waiting line, no call to /api/assistant.
+        expect(sent).toHaveLength(0);
+        expect(screen.queryByTestId('home-assistant-waiting')).toBeNull();
+        expect(fetchSpy).not.toHaveBeenCalled();
+        fetchSpy.mockRestore();
+    });
+
+    it('plays the episode of the card, not the series', async () => {
+        render(HomeAssistantBox, { data: resolvedData });
+        await fireEvent.click(
+            screen.getByRole('button', { name: 'Continue The Long Harbour · S5E10' }),
+        );
+        const card = await screen.findByTestId('assistant-card-group');
+        await fireEvent.click(card.querySelector('button.variant-filled-primary')!);
+        expect(navigateToWatch).toHaveBeenCalledTimes(1);
+        expect(navigateToWatch).toHaveBeenCalledWith(EPISODE_ID);
+    });
+
+    it('carries both turns into a follow-up question', async () => {
+        render(HomeAssistantBox, { data: resolvedData });
+        await fireEvent.click(
+            screen.getByRole('button', { name: 'Continue The Long Harbour · S5E10' }),
+        );
+        const input = (await screen.findByRole('dialog')).querySelector('textarea')!;
+        await fireEvent.input(input, { target: { value: 'How many are left?' } });
+        await fireEvent.keyDown(input, { key: 'Enter' });
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(sent[0].payload.message).toBe('How many are left?');
+        expect(sent[0].payload.history).toEqual([
+            { role: 'user', content: 'Continue The Long Harbour · S5E10' },
+            { role: 'assistant', content: 'You are at S5E10 “The Lighthouse Bet”.' },
+        ]);
+    });
+
+    it('still asks the model for the other chips', async () => {
+        render(HomeAssistantBox, { data: resolvedData });
+        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(sent[0].payload.origin).toBe('chip');
+    });
+});

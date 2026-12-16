@@ -345,11 +345,13 @@ describe('token budget of one question', () => {
     // the system prompt and 7,704 for 35 tool schemas. The budget below is 41%
     // of that, a little above what was measured after the cut, so that a new
     // sentence fits but a new paragraph does not. Raise it only on purpose.
+    // 2026-12-16: +100 tokens for `series_progress` (76 measured), which answers
+    // "where am I / next episode" in one call instead of the 5-8 it took before.
     it.runIf(MERGED)('keeps the system prompt plus tool schemas under budget', async () => {
         const m = await measure('find Interstellar', FIND_TITLE);
         expect(m.systemTokens).toBeLessThanOrEqual(2_000);
-        expect(m.toolSchemaTokens).toBeLessThanOrEqual(3_700);
-        expect(m.fixedPerRound).toBeLessThanOrEqual(5_600);
+        expect(m.toolSchemaTokens).toBeLessThanOrEqual(3_800);
+        expect(m.fixedPerRound).toBeLessThanOrEqual(5_700);
     });
 
     // "find Interstellar" cost 27,541 input tokens before (two rounds); 11,206 now.

@@ -262,6 +262,12 @@ export const checkAvailabilityMergedArgsSchema = z.object({
 });
 export type CheckAvailabilityMergedArgs = z.infer<typeof checkAvailabilityMergedArgsSchema>;
 
+export const seriesProgressArgsSchema = z.object({
+    series: title().optional(),
+    seriesId: z.uuid().optional(),
+});
+export type SeriesProgressArgs = z.infer<typeof seriesProgressArgsSchema>;
+
 export const listPeopleAndDevicesArgsSchema = z.object({});
 export type ListPeopleAndDevicesArgs = z.infer<typeof listPeopleAndDevicesArgsSchema>;
 
