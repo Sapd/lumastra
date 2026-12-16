@@ -58,7 +58,7 @@ export const searchMediaArgsSchema = z.object({
         .max(6)
         .optional()
         .describe(
-            'Up to 6 searches in ONE call. Vague request: first use your own knowledge (original/German titles, actors, plot words).',
+            'Up to 6 searches in ONE call. Vague request: first use your own knowledge (titles, actors, plot words).',
         ),
     kinds: z
         .array(z.enum(SEARCH_MEDIA_KINDS))
@@ -75,16 +75,14 @@ export const searchMediaArgsSchema = z.object({
         .min(2)
         .max(80)
         .optional()
-        .describe(
-            'Actor or director. "Cast of Y": get_details(Y) first, then one search per actor.',
-        ),
+        .describe('Actor or director. "Cast of Y": get_details(Y), then one search per actor.'),
     keywords: z
         .array(z.string().min(2).max(60))
         .min(1)
         .max(8)
         .optional()
         .describe(
-            'ENGLISH tags with synonyms, e.g. ["whodunit","murder mystery"]. Few hits: also search the theme with query.',
+            'ENGLISH tags with synonyms, e.g. ["whodunit","murder mystery"]. Few hits: also use query.',
         ),
     genres: z
         .array(z.string().min(2).max(40))
@@ -92,7 +90,7 @@ export const searchMediaArgsSchema = z.object({
         .max(6)
         .optional()
         .describe(
-            'English genres; any match counts. "Kinderserien" → ["Kids","Family","Animation"] with mediaType tv.',
+            'English genres; any match counts. "Kinderserien" → ["Kids","Family","Animation"], mediaType tv.',
         ),
     excludeGenres: z
         .array(z.string().min(2).max(40))
@@ -111,7 +109,7 @@ export const searchMediaArgsSchema = z.object({
         .min(0)
         .max(100)
         .optional()
-        .describe('Rotten Tomatoes CRITICS, percent 0-100 ("acclaimed" ≈ 90).'),
+        .describe('Rotten Tomatoes CRITICS, 0-100 ("acclaimed" ≈ 90).'),
     minRtAudienceScore: z
         .number()
         .int()
@@ -125,9 +123,7 @@ export const searchMediaArgsSchema = z.object({
         .min(0)
         .max(21)
         .optional()
-        .describe(
-            'SURE it suits children (a genre tag is not): 6 or 12. Unrated titles are left out.',
-        ),
+        .describe('SURE it suits children (a genre tag is not): 6 or 12. Unrated left out.'),
     addedWithinDays: z
         .number()
         .int()
@@ -141,7 +137,7 @@ export const searchMediaArgsSchema = z.object({
         .min(1)
         .max(4)
         .optional()
-        .describe('Usernames who must not have seen it either.'),
+        .describe('Usernames who must not have seen it.'),
     sortBy: z
         .enum(SEARCH_MEDIA_SORTS)
         .optional()
@@ -202,7 +198,7 @@ export type SimilarToArgs = z.infer<typeof similarToArgsSchema>;
 export const getHistoryArgsSchema = z.object({
     kind: z
         .enum(['continue', 'recent', 'stats', 'shared'])
-        .describe('continue = unfinished; recent = watched lately; stats = totals and habits.'),
+        .describe('continue = unfinished; recent; stats = totals, habits.'),
     progress: z
         .enum(['nearly_finished', 'abandoned'])
         .optional()
@@ -214,9 +210,7 @@ export const getHistoryArgsSchema = z.object({
             z.string().regex(/^year:20\d{2}$/, 'Use year:YYYY, e.g. year:2026'),
         ])
         .optional()
-        .describe(
-            'For stats: 7d/30d/90d (ROLLING), year:YYYY ("this year"), all. Never relabel a window.',
-        ),
+        .describe('For stats: 7d/30d/90d (ROLLING), year:YYYY ("this year"), all. Never relabel.'),
     username: z.string().min(1).max(80).optional().describe('For shared: their exact username.'),
     limit: limit('entries'),
 });
@@ -225,7 +219,7 @@ export type GetHistoryArgs = z.infer<typeof getHistoryArgsSchema>;
 export const getListsArgsSchema = z.object({
     kind: z
         .enum(['watchlist', 'playlists', 'playlist_items', 'ratings', 'requests', 'libraries'])
-        .describe('playlists = names only; playlist_items = contents of ONE (pass name).'),
+        .describe('playlists = names; playlist_items = ONE playlist (pass name).'),
     name: z.string().min(1).max(120).optional().describe('Playlist name, for playlist_items.'),
     mediaType: mediaType().optional(),
     minRating: z.number().int().min(1).max(10).optional().describe('For ratings, 1-10.'),
@@ -234,12 +228,12 @@ export const getListsArgsSchema = z.object({
 export type GetListsArgs = z.infer<typeof getListsArgsSchema>;
 
 export const tvGuideArgsSchema = z.object({
-    query: z
-        .string()
-        .min(1)
-        .max(120)
+    query: z.string().min(1).max(120).optional().describe('"When is X on". Omit for what is on.'),
+    queries: z
+        .array(z.string().max(120))
+        .max(6)
         .optional()
-        .describe('"When is X on": a programme, event or team. Omit for what is on.'),
+        .describe('Up to 6 searches in ONE call.'),
     channel: z.string().min(1).max(120).optional(),
     atTime: z
         .string()

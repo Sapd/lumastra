@@ -11,7 +11,7 @@
  */
 
 import type postgres from 'postgres';
-import { DEGRADED_FEED_PATTERN } from './livetv-channels.queries.js';
+import { DEGRADED_FEED_PATTERN, lineupChannelOf } from './livetv-channels.queries.js';
 import { collapseProgramRows } from '$lib/server/services/livetv/epg-schedule.js';
 
 // =============================================================================
@@ -295,6 +295,175 @@ export async function searchProgramsByTextGrouped(
 		ORDER BY temporal_priority ASC, best_rank DESC, start_time ASC
 		LIMIT ${limit}
 	`;
+}
+
+// =============================================================================
+// Guide search for the assistant (German + English, any word)
+// =============================================================================
+
+export interface GuideSearchChannel {
+    id: string;
+    name: string;
+    logo_url: string | null;
+}
+
+export interface GuideSearchRow {
+    title: string;
+    description: string | null;
+    start_time: Date;
+    end_time: Date;
+    is_live: boolean;
+    /** Query terms found in the title. */
+    title_terms: number;
+    /** Query terms found in the title or the description. */
+    matched_terms: number;
+    /** The channels the lineup shows this broadcast on, in lineup order. */
+    channels: GuideSearchChannel[];
+}
+
+export interface GuideSearchOptions {
+    /** Words to look for (see {@link guideSearchTerms}). */
+    terms: string[];
+    /** `all`: every term must be found. `any`: one is enough, more terms rank higher. */
+    mode: 'all' | 'any';
+    limit: number;
+}
+
+/** Words that carry no meaning in a guide search, in German and English. */
+const GUIDE_STOP_WORDS = new Set([
+    'der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'und', 'oder', 'von',
+    'im', 'am', 'auf', 'bei', 'mit', 'the', 'an', 'of', 'and', 'or', 'on', 'in', 'at', 'is',
+    'wann', 'wo', 'wie', 'was', 'ist', 'laeuft', 'läuft', 'kommt',
+]); // prettier-ignore
+const MAX_GUIDE_TERMS = 6;
+
+/**
+ * The words of a free-text guide query: letters and digits only, lower case,
+ * without filler words, at most six. Punctuation never reaches SQL as syntax.
+ */
+export function guideSearchTerms(query: string): string[] {
+    const seen = new Set<string>();
+    for (const word of query.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+        if (word.length < 2 || GUIDE_STOP_WORDS.has(word)) continue;
+        seen.add(word);
+        if (seen.size >= MAX_GUIDE_TERMS) break;
+    }
+    return [...seen];
+}
+
+/**
+ * Programmes that have not ended yet and match the words, German and English.
+ *
+ * Both sides are folded with `german_digraph_fold` (lower case, ä→ae, ß→ss,
+ * accents removed), so "Fussball" finds "Fußball". A word matches the START of
+ * a word of the title ("spiel" finds "Spiele" and "Spiel des Tages", not
+ * "Topspiel") or, as a plain substring, the first 400 characters of the
+ * description. No stemming and no `search_vector`, which is English-only and
+ * needs every word.
+ *
+ * The same broadcast on several feeds of one station (HD/SD) is ONE row, with
+ * the channels the lineup actually shows. A channel counts when the viewer
+ * lineup lists it (visible, visible category, shown backup-group member, source
+ * not being deleted), the same rule `getAllVisibleChannels` applies.
+ *
+ * Order: more terms matched, then a title hit before a description-only hit,
+ * live now before later, then the earliest start.
+ */
+export async function searchGuideProgrammes(
+    sql: postgres.Sql,
+    options: GuideSearchOptions,
+): Promise<GuideSearchRow[]> {
+    if (options.terms.length === 0) return [];
+    const matchAll = options.mode === 'all';
+    return sql<GuideSearchRow[]>`
+		WITH q AS (
+			SELECT german_digraph_fold(t) AS term FROM unnest(${options.terms}::text[]) AS t
+		),
+		matched AS (
+			SELECT DISTINCT
+				lp.title,
+				lp.description,
+				lp.start_time,
+				lp.end_time,
+				dc.id AS channel_id,
+				COALESCE(dc.admin_display_name, dmi.title) AS channel_name,
+				dmi.custom_poster_url AS logo_url,
+				dc.sort_order,
+				h.title_terms,
+				h.matched_terms
+			FROM livetv_programs lp
+			JOIN livetv_channels lc ON lc.id = lp.channel_id
+			LEFT JOIN livetv_categories lcat ON lcat.id = lc.category_id
+			CROSS JOIN LATERAL (SELECT ${lineupChannelOf(sql)} AS id) shown
+			JOIN livetv_channels dc ON dc.id = shown.id
+			JOIN media_items dmi ON dmi.id = dc.id
+			CROSS JOIN LATERAL (
+				SELECT
+					' ' || regexp_replace(german_digraph_fold(lp.title), '[^[:alnum:]]+', ' ', 'g') || ' ' AS ft,
+					german_digraph_fold(left(COALESCE(lp.description, ''), 400)) AS fd
+			) f
+			CROSS JOIN LATERAL (
+				SELECT
+					count(*) AS n,
+					count(*) FILTER (WHERE strpos(f.ft, ' ' || q.term) > 0)::int AS title_terms,
+					count(*) FILTER (
+						WHERE strpos(f.ft, ' ' || q.term) > 0 OR strpos(f.fd, q.term) > 0
+					)::int AS matched_terms
+				FROM q
+			) h
+			WHERE lp.end_time > NOW()
+			  AND NOT EXISTS (
+			      SELECT 1 FROM livetv_sources ds
+			      WHERE ds.id = lc.source_id AND ds.deleting_since IS NOT NULL
+			  )
+			  AND h.matched_terms > 0
+			  AND (${!matchAll}::boolean OR h.matched_terms = h.n)
+		)
+		SELECT
+			title,
+			(array_remove(array_agg(description), NULL))[1] AS description,
+			start_time,
+			end_time,
+			(NOW() >= start_time AND NOW() < end_time) AS is_live,
+			MAX(title_terms)::int AS title_terms,
+			MAX(matched_terms)::int AS matched_terms,
+			json_agg(
+				json_build_object('id', channel_id, 'name', channel_name, 'logo_url', logo_url)
+				ORDER BY sort_order ASC, channel_name ASC
+			) AS channels
+		FROM matched
+		GROUP BY title, start_time, end_time
+		ORDER BY
+			MAX(matched_terms) DESC,
+			(MAX(title_terms) > 0) DESC,
+			(NOW() >= start_time AND NOW() < end_time) DESC,
+			start_time ASC,
+			title ASC
+		LIMIT ${options.limit}
+	`;
+}
+
+/**
+ * The latest programme START on any channel the lineup shows, or null when the
+ * guide is empty. It tells the assistant how far ahead a "when is X on" answer
+ * can reach: a programme that starts later than this is simply not in the data.
+ */
+export async function getGuideHorizon(sql: postgres.Sql): Promise<Date | null> {
+    const rows = await sql<{ latest: Date }[]>`
+		SELECT lp.start_time AS latest
+		FROM livetv_programs lp
+		JOIN livetv_channels lc ON lc.id = lp.channel_id
+		LEFT JOIN livetv_categories lcat ON lcat.id = lc.category_id
+		WHERE lc.is_visible = true
+		  AND (lc.category_id IS NULL OR lcat.is_visible = true)
+		  AND NOT EXISTS (
+		      SELECT 1 FROM livetv_sources ds
+		      WHERE ds.id = lc.source_id AND ds.deleting_since IS NOT NULL
+		  )
+		ORDER BY lp.start_time DESC
+		LIMIT 1
+	`;
+    return rows[0]?.latest ?? null;
 }
 
 // =============================================================================

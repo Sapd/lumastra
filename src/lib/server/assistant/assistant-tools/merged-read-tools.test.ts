@@ -475,6 +475,13 @@ describe('tv_guide routing', () => {
         await tvGuideTool.execute({ query: 'Bundesliga' }, ctx);
         calledOnly('searchTvGuideTool');
         backends.searchTvGuideTool.mockClear();
+        await tvGuideTool.execute({ queries: ['Fußball', 'Sportschau'] }, ctx);
+        calledOnly('searchTvGuideTool');
+        expect(backends.searchTvGuideTool.mock.calls[0][0]).toEqual({
+            query: undefined,
+            queries: ['Fußball', 'Sportschau'],
+        });
+        backends.searchTvGuideTool.mockClear();
         await tvGuideTool.execute({ channel: 'ZDF', atTime: '20:15', daysAhead: 1 }, ctx);
         calledOnly('whatsOnTvTool');
         expect(backends.whatsOnTvTool.mock.calls[0][0]).toEqual({

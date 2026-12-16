@@ -650,7 +650,13 @@ export const searchTvGuideArgsSchema = z.object({
         .string()
         .min(1)
         .max(120)
+        .optional()
         .describe('What to search the TV guide for (show, event, team, topic).'),
+    queries: z
+        .array(z.string().max(120))
+        .max(6)
+        .optional()
+        .describe('Several searches in one call.'),
 });
 export type SearchTvGuideArgs = z.infer<typeof searchTvGuideArgsSchema>;
 

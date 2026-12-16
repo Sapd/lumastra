@@ -90,14 +90,45 @@ export const AssistantFollowupsBlockSchema = z.object({
     chips: z.array(z.string().max(60)).max(4),
 });
 
+/**
+ * TV guide entries: programme, time and the channels that show it. Built by
+ * the server from guide rows; titles and names are feed text, rendered as text
+ * only. "Live now" is decided by the client from `start` and `end`.
+ */
+export const AssistantGuideBlockSchema = z.object({
+    type: z.literal('guide'),
+    items: z
+        .array(
+            z.object({
+                title: z.string().max(200),
+                /** ISO-8601 instants */
+                start: z.string(),
+                end: z.string(),
+                live: z.boolean(),
+                channels: z
+                    .array(
+                        z.object({
+                            id: z.string(),
+                            name: z.string().max(120),
+                            logoHref: z.string().max(300).optional(),
+                        }),
+                    )
+                    .max(3),
+            }),
+        )
+        .max(12),
+});
+
 export const AssistantUiBlockSchema = z.union([
     AssistantCardsBlockSchema,
+    AssistantGuideBlockSchema,
     AssistantPendingActionBlockSchema,
     AssistantChangeBlockSchema,
     AssistantClientActionBlockSchema,
     AssistantFollowupsBlockSchema,
 ]);
 export type AssistantUiBlock = z.infer<typeof AssistantUiBlockSchema>;
+export type AssistantGuideBlock = z.infer<typeof AssistantGuideBlockSchema>;
 export type AssistantCardsBlock = z.infer<typeof AssistantCardsBlockSchema>;
 export type AssistantPendingActionBlock = z.infer<typeof AssistantPendingActionBlockSchema>;
 export type AssistantChangeBlock = z.infer<typeof AssistantChangeBlockSchema>;

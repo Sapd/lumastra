@@ -1,0 +1,167 @@
+// SPDX-FileCopyrightText: 2026 Denis Arnst (Sapd)
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The assistant's guide search: German and English titles, any word, only
+ * programmes that have not ended, only channels the lineup shows, and how far
+ * the guide reaches.
+ */
+
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import type postgres from 'postgres';
+import { getTestDb, closeTestDb } from '../../../../../tests/integration/setup/test-database.js';
+import { bulkCreateChannels } from './livetv-channels.queries.js';
+import {
+    getGuideHorizon,
+    guideSearchTerms,
+    searchGuideProgrammes,
+} from './livetv-programs.queries.js';
+
+const HOUR = 3600_000;
+
+describe('guide search for the assistant', () => {
+    let sql: postgres.Sql;
+    let sourceId: string;
+    /** One clock per test, so the same broadcast gets the same start on two channels. */
+    let t0 = Date.now();
+
+    beforeAll(() => {
+        sql = getTestDb();
+    });
+    afterAll(async () => {
+        await closeTestDb();
+    });
+    beforeEach(async () => {
+        t0 = Date.now();
+        await sql.unsafe(
+            'TRUNCATE TABLE livetv_programs, livetv_channels, livetv_categories, livetv_backup_groups, livetv_sources, media_items RESTART IDENTITY CASCADE',
+        );
+        sourceId = crypto.randomUUID();
+        await sql`
+            INSERT INTO livetv_sources (id, name, source_type, max_streams)
+            VALUES (${sourceId}::uuid, 'Test Source', 'm3u', 2)
+        `;
+    });
+
+    async function channel(name: string, visible = true): Promise<string> {
+        const id = crypto.randomUUID();
+        await bulkCreateChannels(sql, {
+            channels: [
+                { id, name, streamUrl: `http://${name.replace(/\W/g, '')}.test/live`, sourceId },
+            ],
+            categories: [],
+            backupGroups: [],
+        });
+        if (!visible) await sql`UPDATE livetv_channels SET is_visible = false WHERE id = ${id}`;
+        return id;
+    }
+
+    async function program(
+        channelId: string,
+        title: string,
+        startOffsetMs: number,
+        lengthMs = 2 * HOUR,
+        description: string | null = null,
+    ): Promise<void> {
+        const start = new Date(t0 + startOffsetMs);
+        const end = new Date(start.getTime() + lengthMs);
+        await sql`
+            INSERT INTO livetv_programs (channel_id, title, description, start_time, end_time)
+            VALUES (${channelId}::uuid, ${title}, ${description}, ${start}, ${end})
+        `;
+    }
+
+    const search = (query: string, mode: 'all' | 'any' = 'all') =>
+        searchGuideProgrammes(sql, { terms: guideSearchTerms(query), mode, limit: 20 });
+
+    it('finds a German title that the English full-text search misses', async () => {
+        const ch = await channel('Sport Eins');
+        await program(ch, 'Fußball: Bundesliga – Bayern – Dortmund', 3 * HOUR);
+        const rows = await search('Bundesliga Spiel', 'any');
+        expect(rows.map((r) => r.title)).toEqual(['Fußball: Bundesliga – Bayern – Dortmund']);
+        expect(rows[0].channels.map((c) => c.name)).toEqual(['Sport Eins']);
+    });
+
+    it('folds umlauts and eszett on both sides', async () => {
+        const ch = await channel('Sport Eins');
+        await program(ch, 'Fußball Länderspiel', HOUR);
+        await program(ch, 'Köln gegen Mainz', 2 * HOUR);
+        expect((await search('Fussball')).length).toBe(1);
+        expect((await search('Laenderspiel')).length).toBe(1);
+        expect((await search('Köln')).length).toBe(1);
+        expect((await search('koeln')).length).toBe(1);
+    });
+
+    it('requires every word in all mode and any word in any mode', async () => {
+        const ch = await channel('Sport Eins');
+        await program(ch, 'Bundesliga Konferenz', HOUR);
+        await program(ch, 'Tennis Konferenz', 2 * HOUR);
+        expect((await search('Bundesliga Tennis')).length).toBe(0);
+        const any = await search('Bundesliga Konferenz', 'any');
+        // The programme that matches both words ranks first.
+        expect(any.map((r) => r.title)).toEqual(['Bundesliga Konferenz', 'Tennis Konferenz']);
+    });
+
+    it('matches word starts in titles, not the middle of a word', async () => {
+        const ch = await channel('Sport Eins');
+        await program(ch, 'Bundesliga-Spiel des Tages', HOUR);
+        await program(ch, 'Topspiel am Samstag', 2 * HOUR);
+        expect((await search('spiel')).map((r) => r.title)).toEqual(['Bundesliga-Spiel des Tages']);
+    });
+
+    it('ranks a title hit before a description hit, live before later', async () => {
+        const ch = await channel('Sport Eins');
+        await program(ch, 'Nachrichten', HOUR, HOUR, 'Mit Bundesliga-Ergebnissen');
+        await program(ch, 'Bundesliga morgen', 20 * HOUR);
+        await program(ch, 'Bundesliga live', -HOUR, 3 * HOUR);
+        const rows = await search('Bundesliga');
+        expect(rows.map((r) => r.title)).toEqual([
+            'Bundesliga live',
+            'Bundesliga morgen',
+            'Nachrichten',
+        ]);
+        expect(rows[0].is_live).toBe(true);
+        expect(rows[1].is_live).toBe(false);
+    });
+
+    it('leaves out programmes that have ended', async () => {
+        const ch = await channel('Sport Eins');
+        await program(ch, 'Bundesliga gestern', -5 * HOUR, 2 * HOUR);
+        await program(ch, 'Bundesliga gerade vorbei', -2 * HOUR, 1.9 * HOUR);
+        await program(ch, 'Bundesliga läuft', -HOUR, 2 * HOUR);
+        expect((await search('Bundesliga')).map((r) => r.title)).toEqual(['Bundesliga läuft']);
+    });
+
+    it('leaves out hidden channels and lists one row for a broadcast on two channels', async () => {
+        const a = await channel('Kanal A');
+        const b = await channel('Kanal B');
+        const hidden = await channel('Kanal Versteckt', false);
+        await program(a, 'Bundesliga Topspiel', HOUR);
+        await program(b, 'Bundesliga Topspiel', HOUR);
+        await program(hidden, 'Bundesliga Topspiel', HOUR);
+        const rows = await search('Bundesliga');
+        expect(rows).toHaveLength(1);
+        expect(rows[0].channels.map((c) => c.name).sort()).toEqual(['Kanal A', 'Kanal B']);
+    });
+
+    it('reports the latest programme start of the visible channels as the horizon', async () => {
+        expect(await getGuideHorizon(sql)).toBeNull();
+        const a = await channel('Kanal A');
+        const hidden = await channel('Kanal Versteckt', false);
+        await program(a, 'Frueh', 5 * HOUR);
+        await program(a, 'Spaet', 30 * HOUR);
+        await program(hidden, 'Sehr spaet', 100 * HOUR);
+        const horizon = await getGuideHorizon(sql);
+        expect(horizon).not.toBeNull();
+        expect(Math.abs(horizon!.getTime() - (Date.now() + 30 * HOUR))).toBeLessThan(60_000);
+    });
+
+    it('turns a query into safe words', () => {
+        expect(guideSearchTerms('wann ist das Bundesliga-Spiel & "Bayern":*')).toEqual([
+            'bundesliga',
+            'spiel',
+            'bayern',
+        ]);
+        expect(guideSearchTerms(':* & |')).toEqual([]);
+    });
+});

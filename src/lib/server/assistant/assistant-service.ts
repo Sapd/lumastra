@@ -1015,7 +1015,9 @@ async function runAdmittedAssistant(
         // A tool that was not registered for this caller gets no line: the
         // model is never told about something it cannot call.
         const optionalTools = [
-            accessCtx.liveTvAllowed ? 'Live TV → tv_guide' : '',
+            accessCtx.liveTvAllowed
+                ? 'Live TV → tv_guide (sports or events: first write down competition, sport, teams, show names, pass them as queries; answer with channel, weekday, time)'
+                : '',
             features.audiobooks || features.kavita ? 'audiobooks and books → search_books' : '',
             streamsViewable ? 'who is watching right now → get_active_streams' : '',
         ].filter(Boolean);

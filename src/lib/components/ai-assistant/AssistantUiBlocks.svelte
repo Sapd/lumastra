@@ -17,6 +17,7 @@
     import type { AssistantUiBlock } from '$lib/schemas/assistant-ui.js';
     import type { RecommendedMovie } from '$lib/types/assistant';
     import AssistantActionCard from './AssistantActionCard.svelte';
+    import AssistantGuideCard from './AssistantGuideCard.svelte';
     import AssistantRecommendationCard from './AssistantRecommendationCard.svelte';
     import { isSafeAssistantHref } from './assistant-ui-text.js';
 
@@ -67,6 +68,14 @@
                             onclick={onmovieclick} />
                     {/each}
                 </div>
+            </section>
+        {/if}
+    {:else if block.type === 'guide'}
+        {#if block.items.length > 0}
+            <section class="flex flex-col gap-2" data-testid="assistant-guide-group">
+                {#each block.items as item, itemIndex (`${item.start}-${item.title}-${itemIndex}`)}
+                    <AssistantGuideCard {item} />
+                {/each}
             </section>
         {/if}
     {:else if block.type === 'pending_action' || block.type === 'change'}

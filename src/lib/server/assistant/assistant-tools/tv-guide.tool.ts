@@ -18,15 +18,18 @@ import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } 
 export const tvGuideTool: AssistantTool<TvGuideArgs> = {
     name: ASSISTANT_TOOL_NAMES.TV_GUIDE,
     description:
-        'Live TV guide: what is on (one channel or all), now or at atTime; or with query, when something is on in the coming days. Report the real programme, time, channel and the window the result names; never invent a schedule.',
+        'Live TV guide: what is on (a channel or all), now or at atTime; with query/queries, when and where something is on (card shown). Say how far the guide reaches when asked beyond it; never invent a schedule.',
     argsSchema: tvGuideArgsSchema,
 
     async execute(
         args: TvGuideArgs,
         ctx: AssistantToolContext,
     ): Promise<AssistantToolExecuteResult> {
-        if (args.query) {
-            const result = await searchTvGuideTool.execute({ query: args.query }, ctx);
+        if (args.query || (args.queries?.length ?? 0) > 0) {
+            const result = await searchTvGuideTool.execute(
+                { query: args.query, queries: args.queries },
+                ctx,
+            );
             // A guide search covers all channels over the coming days. Say so
             // when the model also asked for a channel or a time.
             const ignored = (['channel', 'atTime', 'daysAhead'] as const).filter(
