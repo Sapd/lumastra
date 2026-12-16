@@ -3,6 +3,8 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+    ISO_639_1_CODES,
+    isKnownLanguageCode,
     isUnknownLanguage,
     languagesMatch,
     normalizeLanguage,
@@ -105,3 +107,28 @@ it.each(['constructor', '__proto__', 'constructor-US', '__proto__-US'])(
         expect(toIso6392T(value)).toBeNull();
     },
 );
+
+describe('isKnownLanguageCode', () => {
+    it('knows all 184 ISO 639-1 codes and keeps them unchanged through normalizeLanguage', () => {
+        expect(ISO_639_1_CODES.size).toBe(184);
+        for (const code of ISO_639_1_CODES) {
+            expect(isKnownLanguageCode(code), code).toBe(true);
+            expect(normalizeLanguage(code), code).toBe(code);
+        }
+    });
+
+    it.each(['af', 'sq', 'eu', 'cy', 'hy', 'ka', 'mk', 'sw', 'be', 'bs', 'gl', 'ne', 'si', 'la', 'az'])(
+        'accepts %s',
+        (code) => expect(isKnownLanguageCode(code)).toBe(true),
+    );
+
+    it('accepts 639-2 aliases and names the table maps, and region tags of known languages', () => {
+        for (const v of ['ger', 'deu', 'German', 'fre', 'jpn', 'pt-BR', 'zh_TW']) {
+            expect(isKnownLanguageCode(v), v).toBe(true);
+        }
+    });
+
+    it.each(['qq', 'xx', 'zz', 'und', 'mul', 'abc', '', 'qq-DE'])('rejects %j', (code) =>
+        expect(isKnownLanguageCode(code)).toBe(false),
+    );
+});

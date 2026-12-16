@@ -375,7 +375,36 @@ describe('GET /api/admin/arr-requests/{id}/options', () => {
         loadRequestOptions.mockResolvedValue({ ok: true, options: offered, details: new Map() });
         const res = await options(event('admin', 'GET', path, '12'));
         expect(res.status).toBe(200);
-        expect(await res.json()).toEqual(offered);
+        expect(await res.json()).toMatchObject(offered);
+    });
+
+    it('keeps the language annotations of the profiles and the suggestion', async () => {
+        const annotated = {
+            ...offered,
+            wishLanguage: 'de',
+            servers: [
+                {
+                    ...offered.servers[0],
+                    profiles: [
+                        { id: 2, name: 'HD', language: 'en' },
+                        { id: 3, name: 'HD DE', language: 'de' },
+                    ],
+                    suggestedProfileId: 3,
+                    noProfileForWish: false,
+                },
+            ],
+        };
+        loadRequestOptions.mockResolvedValue({ ok: true, options: annotated, details: new Map() });
+        const res = await options(event('admin', 'GET', path, '12'));
+        expect(await res.json()).toEqual(annotated);
+    });
+
+    it('leaves the language fields out when the service sends none', async () => {
+        loadRequestOptions.mockResolvedValue({ ok: true, options: offered, details: new Map() });
+        const body = await (await options(event('admin', 'GET', path, '12'))).json();
+        expect(body).not.toHaveProperty('wishLanguage');
+        expect(body.servers[0]).not.toHaveProperty('suggestedProfileId');
+        expect(body.servers[0].profiles[0]).not.toHaveProperty('language');
     });
 
     it.each([

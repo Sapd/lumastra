@@ -23,6 +23,8 @@ const NON_TAB_PARAMS: Record<string, string> = {
     '/admin/library/media|tab=tracks':
         'artist queue links open the dynamic media detail Tracks tab; this scan excludes dynamic detail routes',
     '/admin/library/media|tab=files': 'deep link into the item detail page, not a tab of the list',
+    '/admin/library/languages|tab=files':
+        'Search subtitles links to the Files tab of the title detail page, not a tab of this page',
     '/admin/fix/wrong-match|view=broken':
         'links to Fix matches (?view=broken), not a tab of this page',
     '/admin/tasks/runs|view=all': 'list-mode toggle (all runs vs. by task), not a tab',

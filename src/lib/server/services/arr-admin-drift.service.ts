@@ -45,12 +45,12 @@
 
 import { config } from '$lib/server/config.js';
 import {
-    ArrApiError,
     radarrClient,
     sonarrClient,
     type RadarrMovie,
     type SonarrSeries,
 } from '$lib/server/sonarr.js';
+import { fetchArrList } from '$lib/server/services/arr-service-lists.js';
 import { getDb } from '$lib/server/database/connection.js';
 import { getPlayableByProviderId } from '$lib/server/database/queries/availability.queries.js';
 import { safeHttpBase } from '$lib/shared/safe-http-base.js';
@@ -116,45 +116,11 @@ function cut(items: ArrDriftItem[]): ArrDriftItem[] {
 // Upstream fetch
 // ---------------------------------------------------------------------------
 
-type Fetched =
-    { ok: true; list: unknown[] } | { ok: false; status: 'unreachable' | 'rejected_key' };
-
-async function fetchList(
+const fetchList = (
     service: Service,
     client: { getOrThrow: <T>(path: string) => Promise<T> },
     path: string,
-): Promise<Fetched> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<'deadline'>((resolve) => {
-        timer = setTimeout(() => resolve('deadline'), ARR_DRIFT_DEADLINE_MS);
-    });
-    try {
-        const outcome = await Promise.race([client.getOrThrow<unknown>(path), deadline]);
-        if (outcome === 'deadline') {
-            logger.warn('drift fetch timed out', { service, deadlineMs: ARR_DRIFT_DEADLINE_MS });
-            return { ok: false, status: 'unreachable' };
-        }
-        if (!Array.isArray(outcome)) {
-            logger.warn('drift fetch returned a non-list answer', { service });
-            return { ok: false, status: 'unreachable' };
-        }
-        return { ok: true, list: outcome };
-    } catch (error) {
-        const httpStatus = error instanceof ArrApiError ? error.status : null;
-        // Message and status only; never the request URL or headers.
-        logger.warn('drift fetch failed', {
-            service,
-            httpStatus,
-            error: error instanceof Error ? error.name : 'unknown',
-        });
-        return {
-            ok: false,
-            status: httpStatus === 401 || httpStatus === 403 ? 'rejected_key' : 'unreachable',
-        };
-    } finally {
-        clearTimeout(timer);
-    }
-}
+) => fetchArrList(service, client, path, ARR_DRIFT_DEADLINE_MS);
 
 // ---------------------------------------------------------------------------
 // Library lookup

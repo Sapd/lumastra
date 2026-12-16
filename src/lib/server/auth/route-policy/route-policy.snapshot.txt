@@ -274,6 +274,7 @@
 /admin/library/drift GET admin  <- /admin/**
 /admin/library/fix-matches GET admin  <- /admin/**
 /admin/library/insights GET admin  <- /admin/**
+/admin/library/languages GET admin  <- /admin/**
 /admin/library/media GET admin  <- /admin/**
 /admin/library/media POST admin  <- /admin/**
 /admin/library/media/[id] GET admin  <- /admin/**
@@ -652,6 +653,7 @@
 /api/admin/integrity GET admin-scoped  <- /api/admin/**
 /api/admin/integrity/[id]/resolve POST admin-scoped  <- /api/admin/**
 /api/admin/jellyfin-compat/unknown-routes GET admin-scoped  <- /api/admin/**
+/api/admin/language-report GET admin-scoped  <- /api/admin/**
 /api/admin/libraries DELETE admin-scoped  <- /api/admin/**
 /api/admin/libraries GET admin-scoped  <- /api/admin/**
 /api/admin/libraries HEAD admin-scoped  <- /api/admin/**
@@ -2130,6 +2132,9 @@
 /api/requests POST user  <- /api/requests/**
 /api/requests/[id] GET user  <- /api/requests/**
 /api/requests/[id]/dismissal POST user  <- /api/requests/**
+/api/requests/language-wish DELETE user  <- /api/requests/**
+/api/requests/language-wish GET user  <- /api/requests/**
+/api/requests/language-wish PUT user  <- /api/requests/**
 /api/requests/quota GET user  <- /api/requests/**
 /api/requests/status POST user  <- /api/requests/**
 /api/runs DELETE user  <- /api/runs/**

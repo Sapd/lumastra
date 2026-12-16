@@ -18,6 +18,24 @@ import {
     type SeerrServiceDetails,
 } from '$lib/server/jellyseerr.js';
 import { Logger } from '$lib/server/utils/logger.js';
+import { getDb } from '$lib/server/database/connection.js';
+import {
+    getLanguageWishes,
+    getWantedLanguages,
+    wishMapKey,
+    type LanguageWish,
+    type LanguageWishKey,
+} from '$lib/server/services/arr-language-wish.service.js';
+import {
+    getOfferedProfileLanguages,
+    suggestProfile,
+    type OfferedProfileLanguage,
+} from '$lib/server/services/arr-profile-language.service.js';
+import {
+    MAX_WANTED_AUDIO,
+    MAX_WANTED_SUBTITLES,
+    normalizeWantedLanguages,
+} from '$lib/shared/wanted-languages.js';
 import type {
     ArrApproveOptions,
     ArrPendingRequest,
@@ -194,6 +212,67 @@ async function loadMissingDetails(
     return results;
 }
 
+/** The wishes of all listed titles in one query; null when they cannot be read. */
+async function readWishes(
+    requests: JellyseerrRequest[],
+): Promise<Map<string, LanguageWish> | null> {
+    const keys: LanguageWishKey[] = [];
+    for (const req of requests) {
+        const mediaType = req ? mediaKindOf(req) : null;
+        const tmdbId = positiveInt(req?.media?.tmdbId);
+        if (mediaType && tmdbId !== null) keys.push({ mediaType, tmdbId });
+    }
+    const unique = [...new Map(keys.map((k) => [wishMapKey(k), k])).values()];
+    const sql = getDb();
+    if (!sql || unique.length === 0) return null;
+    try {
+        return await getLanguageWishes(sql, unique);
+    } catch (error) {
+        logger.warn('Language wishes could not be read', {
+            error: error instanceof Error ? error.name : String(error),
+        });
+        return null;
+    }
+}
+
+/**
+ * What a row shows for the title. A wish counts as custom only when it names an audio or a
+ * subtitle language; otherwise the lists are the server default (information only). `source`
+ * says who set a custom wish: an admin, this very request (the stored Seerr request id is
+ * this row's), or some other request.
+ */
+function languageOf(
+    wish: LanguageWish | undefined,
+    requestId: number,
+): NonNullable<ArrPendingRequest['language']> {
+    if (wish && (wish.audio.length > 0 || wish.subtitles.length > 0)) {
+        return {
+            custom: true,
+            audio: normalizeWantedLanguages(wish.audio, {
+                allowOriginal: true,
+                max: MAX_WANTED_AUDIO,
+            }),
+            subtitles: normalizeWantedLanguages(wish.subtitles, {
+                allowOriginal: false,
+                max: MAX_WANTED_SUBTITLES,
+            }),
+            source: wish.adminSet === true ? 'admin' : wish.requestId === requestId ? 'requester' : 'other',
+        };
+    }
+    const defaults = getWantedLanguages();
+    return {
+        custom: false,
+        audio: normalizeWantedLanguages(defaults.audio, {
+            allowOriginal: true,
+            max: MAX_WANTED_AUDIO,
+        }),
+        subtitles: normalizeWantedLanguages(defaults.subtitles, {
+            allowOriginal: false,
+            max: MAX_WANTED_SUBTITLES,
+        }),
+    };
+}
+
 export async function listPendingRequests(): Promise<PendingRequestsOutcome> {
     const [pending, failed] = await Promise.all([
         jellyseerrClient.getPendingRequestsForReview(),
@@ -217,12 +296,24 @@ export async function listPendingRequests(): Promise<PendingRequestsOutcome> {
     });
     const details = await loadMissingDetails(wanted);
 
+    const wishes = await readWishes(listed.requests);
+
     const items: ArrPendingRequest[] = [];
     listed.requests.forEach((req, index) => {
         try {
             const item = toItem(req, details.get(index) ?? null);
-            if (item) items.push(item);
-            else logger.warn('Skipped a pending request Seerr listed without a usable id or type');
+            if (!item) {
+                logger.warn('Skipped a pending request Seerr listed without a usable id or type');
+                return;
+            }
+            const tmdbId = positiveInt(req.media?.tmdbId);
+            if (wishes && tmdbId !== null) {
+                item.language = languageOf(
+                    wishes.get(wishMapKey({ mediaType: item.mediaType, tmdbId })),
+                    item.id,
+                );
+            }
+            items.push(item);
         } catch (error) {
             logger.warn('Skipped a pending request that could not be read', {
                 requestId: req?.id,
@@ -386,13 +477,101 @@ function isId(value: unknown): value is number {
 }
 
 /**
+ * First audio language of the title's STORED wish (`original` kept as is). The server
+ * default never drives a preselect. A read failure is logged and gives null.
+ */
+async function readWishLanguage(type: MediaKind, tmdbId: number | null): Promise<string | null> {
+    const sql = getDb();
+    if (!sql || tmdbId === null) return null;
+    try {
+        const key = { mediaType: type, tmdbId };
+        const wish = (await getLanguageWishes(sql, [key])).get(wishMapKey(key));
+        return normalizeWantedLanguages(wish?.audio ?? [], { allowOriginal: true, max: 1 })[0] ?? null;
+    } catch (error) {
+        logger.warn('Language wish could not be read', {
+            error: error instanceof Error ? error.name : String(error),
+        });
+        return null;
+    }
+}
+
+interface ServerNote {
+    languages: Map<number, OfferedProfileLanguage> | null;
+    suggestedProfileId: number | null;
+    noMatch: boolean;
+}
+
+/** Language annotations per offered server; null (no annotation at all) on any failure. */
+async function annotateServers(args: {
+    kind: 'radarr' | 'sonarr';
+    type: MediaKind;
+    tmdbId: number | null;
+    /** How many servers of this kind Seerr lists, 4K ones included. */
+    listedCount: number;
+    servers: SeerrServiceDetails[];
+    currentServerId: number | null;
+    currentProfileId: number | null;
+    /** False while some server could not be read: nothing is preselected then. */
+    suggest: boolean;
+}): Promise<{ wishLanguage: string | null; byServer: Map<number, ServerNote> } | null> {
+    try {
+        const wishLanguage = await readWishLanguage(args.type, args.tmdbId);
+        const defaultServer = args.servers.find((d) => d.server.isDefault === true) ?? null;
+        const owner = args.currentServerId ?? defaultServer?.server.id ?? null;
+        const byServer = new Map<number, ServerNote>();
+        await Promise.all(
+            args.servers.map(async (d) => {
+                const profiles = d.profiles
+                    .filter((p) => isId(p?.id))
+                    .map((p) => ({ id: p.id, name: nonEmpty(p.name) ?? `#${p.id}` }));
+                // Seerr names no address for its servers: a 4K server is annotated only when
+                // it is the sole one of its kind, so a 4K and a standard server never mix up.
+                const annotatable = d.server.is4k !== true || args.listedCount === 1;
+                const languages = annotatable
+                    ? await getOfferedProfileLanguages(args.kind, profiles).catch(() => null)
+                    : null;
+                const defaultProfileId = isId(d.server.activeProfileId)
+                    ? d.server.activeProfileId
+                    : null;
+                const hint =
+                    languages && args.suggest
+                        ? suggestProfile(
+                              profiles.map((p) => ({ id: p.id, ...languages.get(p.id)! })),
+                              wishLanguage,
+                              d.server.id === owner
+                                  ? (args.currentProfileId ?? defaultProfileId)
+                                  : defaultProfileId,
+                              defaultProfileId,
+                          )
+                        : { suggestedProfileId: null, noMatch: false };
+                byServer.set(d.server.id, {
+                    languages,
+                    suggestedProfileId: hint.suggestedProfileId,
+                    noMatch: hint.noMatch,
+                });
+            }),
+        );
+        return { wishLanguage, byServer };
+    } catch (error) {
+        logger.warn('Profile languages could not be added', {
+            error: error instanceof Error ? error.name : String(error),
+        });
+        return null;
+    }
+}
+
+/**
  * What Seerr holds for a pending request, and what it offers instead: the
  * Radarr/Sonarr servers of the request's kind (and 4K-ness) with their quality
  * profiles and root folders, and for a series the seasons that can be on it.
- * Everything is read through Seerr; Sonarr and Radarr are never called here.
+ * Everything is read through Seerr, except the language each profile targets, which is
+ * read (GET only, cached, best effort) from Radarr/Sonarr for annotation.
  * Seerr's answers are normalised here (bad ids dropped, names defaulted).
  */
-export async function loadRequestOptions(requestId: number): Promise<OptionsOutcome> {
+export async function loadRequestOptions(
+    requestId: number,
+    { annotate = true }: { annotate?: boolean } = {},
+): Promise<OptionsOutcome> {
     const req = await jellyseerrClient.getRequestForEdit(requestId);
     if (req === null) return { ok: false, reason: 'unavailable' };
     if (req === 'not_found') return { ok: false, reason: 'not_found' };
@@ -421,6 +600,21 @@ export async function loadRequestOptions(requestId: number): Promise<OptionsOutc
         if (d) details.set(matching[i].id, d);
     });
     const serversIncomplete = details.size < matching.length;
+
+    // CAP-13: language per profile and the profile matching the wish. Best effort: any failure
+    // leaves the options unannotated, and an approve never reads any of it.
+    const annotation = annotate
+        ? await annotateServers({
+              kind,
+              type,
+              tmdbId,
+              listedCount: listed.length,
+              servers: [...details.values()],
+              currentServerId: isId(req.serverId) ? req.serverId : null,
+              currentProfileId: isId(req.profileId) ? req.profileId : null,
+              suggest: !serversIncomplete,
+          })
+        : null;
 
     let seasons: ArrRequestOptions['seasons'] = [];
     if (type === 'tv' && tmdbId !== null) {
@@ -453,19 +647,35 @@ export async function loadRequestOptions(requestId: number): Promise<OptionsOutc
             },
             seasons,
             serversIncomplete,
-            servers: [...details.values()].map((d) => ({
-                id: d.server.id,
+            ...(annotation?.wishLanguage ? { wishLanguage: annotation.wishLanguage } : {}),
+            servers: [...details.values()].map((d) => {
+                const note = annotation?.byServer.get(d.server.id);
+                const profiles = d.profiles
+                    .filter((p) => isId(p?.id))
+                    .map((p) => {
+                        const language = note?.languages?.get(p.id)?.language ?? null;
+                        return {
+                            id: p.id,
+                            name: nonEmpty(p.name) ?? `#${p.id}`,
+                            ...(language !== null ? { language } : {}),
+                        };
+                    });
+                return {
+                    id: d.server.id,
                 name: nonEmpty(d.server.name) ?? `#${d.server.id}`,
                 isDefault: d.server.isDefault === true,
                 defaultProfileId: isId(d.server.activeProfileId) ? d.server.activeProfileId : null,
                 defaultRootFolder: nonEmpty(d.server.activeDirectory),
-                profiles: d.profiles
-                    .filter((p) => isId(p?.id))
-                    .map((p) => ({ id: p.id, name: nonEmpty(p.name) ?? `#${p.id}` })),
+                profiles,
                 rootFolders: d.rootFolders
                     .map((f) => nonEmpty(f?.path))
                     .filter((path): path is string => path !== null),
-            })),
+                    ...(note?.suggestedProfileId != null
+                        ? { suggestedProfileId: note.suggestedProfileId }
+                        : {}),
+                    ...(note?.noMatch ? { noProfileForWish: true } : {}),
+                };
+            }),
         },
     };
 }
@@ -490,7 +700,8 @@ async function approveWithOptionsUncounted(
     requestId: number,
     chosen: ArrApproveOptions,
 ): Promise<ApproveOutcome> {
-    const loaded = await loadRequestOptions(requestId);
+    // Approving needs only what Seerr offers; the language annotations stay out of this path.
+    const loaded = await loadRequestOptions(requestId, { annotate: false });
     if (!loaded.ok) return { success: false, reason: loaded.reason, applied: null };
     const { options, details } = loaded;
     const current = options.current;

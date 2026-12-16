@@ -19,6 +19,7 @@ import {
     TrendingResponseSchema,
 } from '$lib/schemas/api-recommender-responses.js';
 import { RequestSeasonsResponseSchema } from '$lib/schemas/request-seasons.js';
+import { LanguageWishResponseSchema, type LanguageWishBody } from '$lib/schemas/arr-language-wish.js';
 import { apiGet, apiPost, apiPut, apiDelete } from './client.js';
 import type { ApiRequestOptions } from './types.js';
 import {
@@ -331,6 +332,23 @@ export function submitRequest(body: {
         ...body,
         mediaType: body.mediaType === 'tv' ? 'series' : body.mediaType,
     });
+}
+
+/** Language choices and the caller's wish for one title; 404 while the admin *arr tools are off. */
+export function getLanguageWish(
+    params: { mediaType: 'movie' | 'tv'; tmdb: number },
+    signal?: AbortSignal,
+) {
+    return apiGet('/api/requests/language-wish', LanguageWishResponseSchema, { params, signal });
+}
+
+export function putLanguageWish(body: LanguageWishBody) {
+    return apiPut('/api/requests/language-wish', LanguageWishResponseSchema, body);
+}
+
+export function deleteLanguageWish(params: { mediaType: 'movie' | 'tv'; tmdb: number }) {
+    const query = new URLSearchParams({ mediaType: params.mediaType, tmdb: String(params.tmdb) });
+    return apiDelete(`/api/requests/language-wish?${query}`, z.null());
 }
 
 export function getRequestQuota() {

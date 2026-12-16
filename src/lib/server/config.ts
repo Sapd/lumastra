@@ -50,6 +50,12 @@ import { getCpuBudgetCores } from './utils/cpu-budget.js';
 import { isPlaceholderValue, noteIgnoredPlaceholder } from './utils/config-placeholders.js';
 import { isCorsOrigin } from '$lib/shared/cors-origins.js';
 import { normalizeLanguageTag, isPrimaryLanguageTag } from '$lib/shared/metadata-language.js';
+import {
+    MAX_WANTED_AUDIO,
+    invalidWantedLanguages,
+    MAX_WANTED_SUBTITLES,
+    normalizeWantedLanguages,
+} from '$lib/shared/wanted-languages.js';
 import { deriveBuildInfo, type BuildInfo } from './build-info.js';
 import { readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
@@ -211,6 +217,22 @@ const getFloat = (key: string, envFallback: string | undefined, defaultValue: nu
     getConfig('float', key, envFallback, defaultValue);
 const getArray = (key: string, envFallback: string | undefined, defaultValue: string) =>
     getConfig('array', key, envFallback, defaultValue);
+
+const warnedWantedLanguages = new Set<string>();
+/** Normalise a wanted-language list; each distinct ignored entry is logged once per process. */
+function wantedLanguageList(
+    key: string,
+    raw: string[],
+    options: { allowOriginal: boolean; max: number },
+): string[] {
+    for (const entry of invalidWantedLanguages(raw, options)) {
+        const id = `${key}:${entry}`;
+        if (warnedWantedLanguages.has(id)) continue;
+        warnedWantedLanguages.add(id);
+        console.warn(`[config] ${key}: ignoring "${entry}", not a known language code`);
+    }
+    return normalizeWantedLanguages(raw, options);
+}
 
 /**
  * Like {@link getString}, but for optional integration keys/URLs: a resolved
@@ -1995,6 +2017,25 @@ export const config = {
     },
     get FEATURE_ARR_ADMIN_TOOLS(): boolean {
         return getBool('FEATURE_ARR_ADMIN_TOOLS', env.FEATURE_ARR_ADMIN_TOOLS, false);
+    },
+    // Wanted languages (admin *arr tools). Normalised ISO 639-1; audio may hold the
+    // 'original' token. Unusable entries are dropped (and named once in the log), so a
+    // bad value cannot throw. A blank value is "unset" like every list setting: audio
+    // then defaults to ['original'], subtitles to none. A non-blank value with no
+    // usable entry yields an empty list (nothing wanted).
+    get WANTED_AUDIO_LANGUAGES(): string[] {
+        return wantedLanguageList(
+            'WANTED_AUDIO_LANGUAGES',
+            getArray('WANTED_AUDIO_LANGUAGES', env.WANTED_AUDIO_LANGUAGES, 'original'),
+            { allowOriginal: true, max: MAX_WANTED_AUDIO },
+        );
+    },
+    get WANTED_SUBTITLE_LANGUAGES(): string[] {
+        return wantedLanguageList(
+            'WANTED_SUBTITLE_LANGUAGES',
+            getArray('WANTED_SUBTITLE_LANGUAGES', env.WANTED_SUBTITLE_LANGUAGES, ''),
+            { allowOriginal: false, max: MAX_WANTED_SUBTITLES },
+        );
     },
 
     // Playlists feature - allows users to create and share media playlists

@@ -500,6 +500,13 @@ export const ERASURE_TABLE_REGISTRY: readonly ErasureTableEntry[] = [
         keyType: 'uuid',
         strategy: 'cascade',
     },
+    {
+        table: 'arr_language_wishes',
+        keyColumn: 'requester_user_id',
+        keyType: 'uuid',
+        strategy: 'cascade',
+        note: 'requester_user_id CASCADE removes the subject\'s wishes; updated_by is attribution only and goes NULL (ON DELETE SET NULL).',
+    },
     { table: 'watch_history', keyColumn: 'user_id', keyType: 'uuid', strategy: 'cascade' },
     {
         table: 'watch_state_pending_resolution',

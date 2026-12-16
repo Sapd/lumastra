@@ -45,6 +45,7 @@ describe('production migration registry', () => {
             { version: '16.474.0', name: 'reopen_tmdb_sync_partial_rows' },
             { version: '16.475.0', name: 'year_in_review_dismissals' },
             { version: '16.476.0', name: 'series_follow_mute_exclusive' },
+            { version: '16.477.0', name: 'arr_language_wishes' },
         ]);
     });
 });

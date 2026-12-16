@@ -14,6 +14,7 @@
         ArrRequestOptions,
     } from '$lib/schemas/admin-arr-requests';
     import * as m from '$lib/paraglide/messages.js';
+    import { languageLabel } from './language-labels';
 
     interface Props {
         item: ArrPendingRequest;
@@ -38,6 +39,9 @@
     /** What the form showed when it opened: the request's values, or the server defaults. */
     let initial = { serverId: null as number | null, profileId: null as number | null, rootFolder: null as string | null };
 
+    /** The profile was chosen by the wished language, not by the request. */
+    let preselected = $state(false);
+
     const server = $derived(data?.servers.find((s) => s.id === serverId) ?? null);
     const folders = $derived.by(() => {
         const list = server?.rootFolders ?? [];
@@ -51,7 +55,15 @@
     });
     const seasonsMissing = $derived(item.mediaType === 'tv' && seasons.size === 0);
 
-    function applyServerDefaults(id: number | null): void {
+    /** Switch to the profile that targets the wished language, when the server names one. */
+    function applySuggestion(): void {
+        const suggested = server?.suggestedProfileId ?? null;
+        // A server that could not be read: placement choices are guesses, so no preselect.
+        preselected = suggested !== null && !placementLocked && !data?.serversIncomplete;
+        if (preselected) profileId = suggested;
+    }
+
+    function applyServerDefaults(id: number | null, suggest = true): void {
         const next = data?.servers.find((s) => s.id === id);
         serverId = id;
         profileId =
@@ -59,6 +71,13 @@
             next?.profiles[0]?.id ??
             null;
         rootFolder = next?.defaultRootFolder ?? next?.rootFolders[0] ?? null;
+        preselected = false;
+        // Back on the request's own server: its own profile and folder, not the defaults.
+        if (suggest && id !== null && id === initial.serverId) {
+            profileId = initial.profileId;
+            rootFolder = initial.rootFolder;
+        }
+        if (suggest) applySuggestion();
     }
 
     onMount(async () => {
@@ -82,13 +101,14 @@
             loaded.servers.find((s) => s.isDefault) ??
             loaded.servers[0] ??
             null;
-        applyServerDefaults(start?.id ?? null);
+        applyServerDefaults(start?.id ?? null, false);
         // The request's own profile and folder win over the server defaults.
         if (loaded.current.serverId !== null && start?.id === loaded.current.serverId) {
             if (loaded.current.profileId !== null) profileId = loaded.current.profileId;
             if (loaded.current.rootFolder !== null) rootFolder = loaded.current.rootFolder;
         }
         initial = { serverId, profileId, rootFolder };
+        applySuggestion();
     });
 
     function onServerChange(event: Event): void {
@@ -185,9 +205,20 @@
                         value={profileId}
                         onchange={(e) => (profileId = Number(e.currentTarget.value))}>
                         {#each server?.profiles ?? [] as p (p.id)}
-                            <option value={p.id} selected={p.id === profileId}>{p.name}</option>
+                            <option value={p.id} selected={p.id === profileId}>
+                                {p.language ? `${p.name} · ${languageLabel(p.language)}` : p.name}
+                            </option>
                         {/each}
                     </select>
+                    {#if preselected && profileId === server?.suggestedProfileId && data.wishLanguage}
+                        <span class="block text-xs text-surface-400" data-testid="profile-preselected">
+                            {m.admin_requests_option_preselected({ language: languageLabel(data.wishLanguage) })}
+                        </span>
+                    {:else if server?.noProfileForWish && data.wishLanguage && !data.serversIncomplete}
+                        <span class="block text-xs text-surface-400" data-testid="profile-no-match">
+                            {m.admin_requests_option_no_profile_for({ language: languageLabel(data.wishLanguage) })}
+                        </span>
+                    {/if}
                 </label>
                 {#if folders.length > 0}
                     <label class="space-y-1 text-sm text-surface-300">

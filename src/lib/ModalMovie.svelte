@@ -34,6 +34,7 @@
     import { SeriesEpisodePicker } from '$lib/components/media';
     import ModalTrailerOverlay from '$lib/components/modal/ModalTrailerOverlay.svelte';
     import ArrAdminSection from '$lib/components/modal/ArrAdminSection.svelte';
+    import LanguageWishAdmin from '$lib/components/modal/LanguageWishAdmin.svelte';
     import BrandedPlayIcon from '$lib/icons/BrandedPlayIcon.svelte';
 
     // Composable (data layer)
@@ -1472,6 +1473,9 @@
             mediaType={isSeries ? 'tv' : 'movie'}
             tmdbId={modalValue?.externalIds?.tmdb}
             tvdbId={modalValue?.externalIds?.tvdb} />
+        <LanguageWishAdmin
+            mediaType={isSeries ? 'tv' : 'movie'}
+            tmdbId={modalValue?.externalIds?.tmdb} />
     {/if}
 
     <!-- Extras: file-backed trailers/behind-the-scenes/featurettes belonging to

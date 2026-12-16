@@ -271,6 +271,35 @@ const LANGUAGE_NORMALIZATION_MAP: Record<string, string> = {
     ca: 'ca',
 };
 
+/** Every ISO 639-1 two-letter code (184). */
+export const ISO_639_1_CODES: ReadonlySet<string> = new Set([
+    'aa', 'ab', 'ae', 'af', 'ak', 'am', 'an', 'ar', 'as', 'av', 'ay', 'az', 'ba', 'be',
+    'bg', 'bh', 'bi', 'bm', 'bn', 'bo', 'br', 'bs', 'ca', 'ce', 'ch', 'co', 'cr', 'cs',
+    'cu', 'cv', 'cy', 'da', 'de', 'dv', 'dz', 'ee', 'el', 'en', 'eo', 'es', 'et', 'eu',
+    'fa', 'ff', 'fi', 'fj', 'fo', 'fr', 'fy', 'ga', 'gd', 'gl', 'gn', 'gu', 'gv', 'ha',
+    'he', 'hi', 'ho', 'hr', 'ht', 'hu', 'hy', 'hz', 'ia', 'id', 'ie', 'ig', 'ii', 'ik',
+    'io', 'is', 'it', 'iu', 'ja', 'jv', 'ka', 'kg', 'ki', 'kj', 'kk', 'kl', 'km', 'kn',
+    'ko', 'kr', 'ks', 'ku', 'kv', 'kw', 'ky', 'la', 'lb', 'lg', 'li', 'ln', 'lo', 'lt',
+    'lu', 'lv', 'mg', 'mh', 'mi', 'mk', 'ml', 'mn', 'mr', 'ms', 'mt', 'my', 'na', 'nb',
+    'nd', 'ne', 'ng', 'nl', 'nn', 'no', 'nr', 'nv', 'ny', 'oc', 'oj', 'om', 'or', 'os',
+    'pa', 'pi', 'pl', 'ps', 'pt', 'qu', 'rm', 'rn', 'ro', 'ru', 'rw', 'sa', 'sc', 'sd',
+    'se', 'sg', 'si', 'sk', 'sl', 'sm', 'sn', 'so', 'sq', 'sr', 'ss', 'st', 'su', 'sv',
+    'sw', 'ta', 'te', 'tg', 'th', 'ti', 'tk', 'tl', 'tn', 'to', 'tr', 'ts', 'tt', 'tw',
+    'ty', 'ug', 'uk', 'ur', 'uz', 've', 'vi', 'vo', 'wa', 'wo', 'xh', 'yi', 'yo', 'za',
+    'zh', 'zu',
+]);
+
+/**
+ * Whether a code (or tag such as `pt-br`) names a real language: an ISO 639-1 code,
+ * a 639-2 alias or name the table above maps, with an optional region suffix. Used
+ * to reject typos like `qq` or `abc` where a list of wanted languages is saved;
+ * stream matching keeps accepting unknown tags as they come.
+ */
+export function isKnownLanguageCode(lang: string | undefined | null): boolean {
+    const normalized = normalizeLanguage(lang);
+    return ISO_639_1_CODES.has(normalized.split('-')[0]);
+}
+
 /**
  * Normalize a language code/name to a standard ISO 639-1 code.
  * Handles various formats: ISO 639-1 (de), ISO 639-2/B (ger), ISO 639-2/T (deu), full names (German).

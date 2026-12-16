@@ -24,6 +24,12 @@ import { isCorsOrigin } from '$lib/shared/cors-origins.js';
 import { normalizePublicBaseUrl } from '$lib/shared/public-base-url.js';
 import { safeHttpBase } from '$lib/shared/safe-http-base.js';
 import { normalizeLanguageTag } from '$lib/shared/metadata-language.js';
+import {
+    invalidWantedLanguages,
+    MAX_WANTED_AUDIO,
+    MAX_WANTED_SUBTITLES,
+    normalizeWantedLanguages,
+} from '$lib/shared/wanted-languages.js';
 import { TRAINING_USE_CASE } from './use-case-ids';
 
 // Homepage widget definitions and feature-flag helpers now live in their own
@@ -85,6 +91,12 @@ export interface ValidationRules {
      * `METADATA_ADDITIONAL_LANGUAGES`.
      */
     languageTags?: boolean;
+    /**
+     * Entries of an `array`-type setting must be language codes (ISO 639-1/2 or an
+     * English name; see `normalizeWantedLanguage`). `'audio'` also accepts the
+     * special entry `original` (the title's original language).
+     */
+    wantedLanguages?: 'audio' | 'subtitle';
     /** Entries must be exact HTTP(S) origins or an explicit '*'. */
     corsOrigins?: boolean;
     /** Validate a primary language tag on changed saves, preserving legacy loads. */
@@ -2565,6 +2577,30 @@ export const configSchema: SettingDefinition[] = [
             'Show admins Open-in links and Sonarr/Radarr state on titles, and let them approve or decline requests',
         defaultValue: false,
         section: 'requests',
+    },
+    {
+        key: 'WANTED_AUDIO_LANGUAGES',
+        type: 'array',
+        label: 'Wanted audio languages',
+        description:
+            'Audio languages the library should have, most wanted first, comma-separated (e.g. "original, de"). "original" means the title\'s own original language. The default for the language report and for requests; a title\'s own language wish replaces it.',
+        defaultValue: 'original',
+        section: 'requests',
+        dependsOn: 'FEATURE_ARR_ADMIN_TOOLS',
+        validation: { maxItems: MAX_WANTED_AUDIO, wantedLanguages: 'audio' },
+        uiHints: { placeholder: 'original, de' },
+    },
+    {
+        key: 'WANTED_SUBTITLE_LANGUAGES',
+        type: 'array',
+        label: 'Wanted subtitle languages',
+        description:
+            'Subtitle languages the library should have, comma-separated (e.g. "de, en"). Empty means no subtitle is wanted, so nothing is reported.',
+        defaultValue: '',
+        section: 'requests',
+        dependsOn: 'FEATURE_ARR_ADMIN_TOOLS',
+        validation: { maxItems: MAX_WANTED_SUBTITLES, wantedLanguages: 'subtitle' },
+        uiHints: { placeholder: 'de, en' },
     },
     {
         key: 'FEATURE_PLAYLISTS',
@@ -9740,6 +9776,22 @@ export function validateSettingValue(
                 };
             }
             effectiveLength = new Set(list.map((tag) => normalizeLanguageTag(tag))).size;
+        }
+        if (validation?.wantedLanguages) {
+            const invalid = invalidWantedLanguages(list, {
+                allowOriginal: validation.wantedLanguages === 'audio',
+            });
+            if (invalid.length > 0) {
+                return {
+                    valid: false,
+                    error: `Not a language code: ${invalid.join(', ')}`,
+                };
+            }
+            // Count what would be stored: 'de, ger, German' is one language.
+            effectiveLength = normalizeWantedLanguages(list, {
+                allowOriginal: validation.wantedLanguages === 'audio',
+                max: Number.MAX_SAFE_INTEGER,
+            }).length;
         }
         if (validation?.maxItems !== undefined && effectiveLength > validation.maxItems) {
             return {

@@ -27,6 +27,21 @@ export const ArrPendingRequestSchema = z.object({
     is4k: z.boolean(),
     /** `failed`: Seerr approved it but could not hand it on; it can be tried again. */
     status: z.enum(['pending', 'failed']),
+    /**
+     * The requester's language wish for this title. `custom` false: no wish stored, the
+     * lists are the server default. Codes are ISO 639-1 or `original`. Absent when the
+     * wishes could not be read.
+     */
+    language: z
+        .object({
+            custom: z.boolean(),
+            audio: z.array(z.string()),
+            subtitles: z.array(z.string()),
+            /** Custom wishes only: who set it. `requester` = through this very request. */
+            source: z.enum(['admin', 'requester', 'other']).optional(),
+        })
+        .optional()
+        .describe('Language wish of the title; absent when the wishes could not be read'),
 });
 
 export const ArrPendingRequestsResponseSchema = z.object({
@@ -109,10 +124,26 @@ export const ArrRequestOptionsSchema = z.object({
             /** The server's own default profile and folder, used when the request holds none. */
             defaultProfileId: z.number().int().nullable(),
             defaultRootFolder: z.string().nullable(),
-            profiles: z.array(z.object({ id: z.number().int(), name: z.string() })),
+            profiles: z.array(
+                z.object({
+                    id: z.number().int(),
+                    name: z.string(),
+                    /** `any`, `original` or an ISO 639-1 code; null when Radarr/Sonarr could not say. */
+                    language: z
+                        .string()
+                        .optional()
+                        .describe('`any`, `original` or an ISO 639-1 code; absent when unknown'),
+                }),
+            ),
             rootFolders: z.array(z.string()),
+            /** Profile to preselect for the wished language (null: keep the one in place). */
+            suggestedProfileId: z.number().int().optional().describe('Absent: keep the profile in place'),
+            /** A language is wished, profiles are known, and none targets it. */
+            noProfileForWish: z.boolean().optional().describe('True: a language is wished and no profile targets it'),
         }),
     ),
+    /** First audio language of the wish (or the server default): ISO code or `original`; null if none. */
+    wishLanguage: z.string().optional().describe('Absent: the title has no stored audio wish'),
 });
 
 export type ArrApproveOptions = z.infer<typeof ArrApproveOptionsSchema>;

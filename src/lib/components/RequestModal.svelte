@@ -30,6 +30,7 @@
     import * as m from '$lib/paraglide/messages';
     import * as contentApi from '$lib/api/content';
     import { isMovie, isSeries } from '$lib/shared/media-types';
+    import LanguageWishPicker from '$lib/components/LanguageWishPicker.svelte';
 
     // Props passed from modal-utils openRequestModal()
     interface Props {
@@ -71,6 +72,18 @@
     };
 
     let quota = $state<RequestQuota | null>(null);
+
+    // Language wish (admin *arr tools): the picker exists only while the server offers it.
+    let wishOptions = $state<{ audio: string[]; subtitles: string[] } | null>(null);
+    let wishAudio = $state('');
+    let wishSubtitles = $state<string[]>([]);
+    let wishTouched = $state(false);
+    let wishLocked = $state(false);
+    let hadStoredWish = false;
+    let wishTmdb = $derived.by(() => {
+        const raw = String(externalIds?.tmdb ?? '');
+        return /^[1-9]\d{0,9}$/.test(raw) ? Number(raw) : undefined;
+    });
 
     // Computed
     let currentQuota = $derived(isMovie(mediaType) ? quota?.movie : quota?.tv);
@@ -161,12 +174,71 @@
                 }
             }
 
+            await loadLanguageWish();
+
             viewState = 'ready';
         } catch (err) {
             console.error('Failed to load data:', err);
             quota = null;
             viewState = 'ready';
             toasts.error(m.error_generic());
+        }
+    }
+
+    /** The picker's choices and the caller's own earlier wish; any failure just means no picker. */
+    async function loadLanguageWish() {
+        if (wishTmdb === undefined) return;
+        try {
+            const result = await contentApi.getLanguageWish({
+                mediaType: isSeries(mediaType) ? 'tv' : 'movie',
+                tmdb: wishTmdb,
+            });
+            const data = result.data;
+            if (!data || result.error) return;
+            // Nothing is pinned: an untouched picker keeps the stored value, or the server default.
+            wishAudio = data.wish?.audio[0] ?? '';
+            wishSubtitles = data.wish?.subtitles ?? [];
+            wishLocked = data.locked;
+            hadStoredWish = data.wish !== null;
+            // No choices (no request permission): no picker.
+            wishOptions =
+                data.options.audio.length > 0 || data.options.subtitles.length > 0
+                    ? data.options
+                    : null;
+        } catch {
+            wishOptions = null;
+        }
+    }
+
+    /** Store the wish for the request just made. A failure never undoes the request. */
+    async function saveLanguageWish(requestId: number | undefined) {
+        if (!wishOptions || wishLocked || !wishTouched) return;
+        if (wishTmdb === undefined || requestId === undefined) {
+            // The request went through without an id to tie the wish to.
+            toasts.error(m.request_language_not_stored());
+            return;
+        }
+        const empty = !wishAudio && wishSubtitles.length === 0;
+        // Back on the defaults with nothing stored: there is nothing to save.
+        if (empty && !hadStoredWish) return;
+        const tmdbType = isSeries(mediaType) ? 'tv' : 'movie';
+        try {
+            const result = await contentApi.putLanguageWish({
+                mediaType: tmdbType,
+                tmdbId: wishTmdb,
+                requestId,
+                audio: wishAudio ? [wishAudio] : [],
+                subtitles: wishSubtitles,
+            });
+            if (result.error) {
+                toasts.error(m.request_language_not_saved());
+            } else if (empty) {
+                // A clear is confirmed by reading it back, not assumed.
+                const after = await contentApi.getLanguageWish({ mediaType: tmdbType, tmdb: wishTmdb });
+                if (after.error || after.data?.wish) toasts.error(m.request_language_not_saved());
+            }
+        } catch {
+            toasts.error(m.request_language_not_saved());
         }
     }
 
@@ -202,11 +274,12 @@
             } = await contentApi.submitRequest(requestBody);
 
             const data = isRecord(responseData)
-                ? (responseData as unknown as { requestedAt?: string })
+                ? (responseData as unknown as { requestedAt?: string; id?: number })
                 : {};
             const requestedAt = typeof data.requestedAt === 'string' ? data.requestedAt : undefined;
 
             if (!apiError && !validationError) {
+                await saveLanguageWish(typeof data.id === 'number' ? data.id : undefined);
                 // Add to notification tracker for status updates
                 // Use server timestamp from response to avoid clock skew issues
                 requestNotifications.addRequest(
@@ -222,6 +295,10 @@
                 await modals.close();
                 toasts.success(m.request_submitted_toast({ title }), 4000);
             } else {
+                // The request did not go through, so the chosen languages were not stored either.
+                if (wishOptions && wishTouched && !wishLocked) {
+                    toasts.error(m.request_language_not_stored());
+                }
                 errorMessage =
                     status === 409 && code === 'conflict'
                         ? m.request_nothing_left()
@@ -352,6 +429,22 @@
                             {m.request_limit_reached()}
                         </p>
                     {/if}
+                </div>
+            {/if}
+
+            {#if wishOptions}
+                <div class="mb-4">
+                    <LanguageWishPicker
+                        options={wishOptions}
+                        audio={wishAudio}
+                        subtitles={wishSubtitles}
+                        locked={wishLocked}
+                        idPrefix="request-language"
+                        onchange={(next) => {
+                            wishAudio = next.audio;
+                            wishSubtitles = next.subtitles;
+                            wishTouched = true;
+                        }} />
                 </div>
             {/if}
 

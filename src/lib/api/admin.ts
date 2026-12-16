@@ -9,6 +9,11 @@ import {
 import { ArrTitleResponseSchema } from '$lib/schemas/admin-arr-title.js';
 import { ArrDriftResponseSchema } from '$lib/schemas/admin-arr-drift.js';
 import {
+    LanguageReportResponseSchema,
+    type LanguageReportKind,
+    type LanguageReportType,
+} from '$lib/schemas/admin-language-report.js';
+import {
     ArrPendingRequestsResponseSchema,
     ArrRequestDecisionResponseSchema,
     ArrRequestOptionsSchema,
@@ -1968,6 +1973,31 @@ export function getArrDrift(options: { refresh?: boolean; signal?: AbortSignal }
     return apiGet('/api/admin/arr-drift', ArrDriftResponseSchema, {
         params: options.refresh ? { refresh: '1' } : undefined,
         signal: options.signal,
+    });
+}
+
+// =========================================================================
+// Language report: titles lacking a wanted audio/subtitle language
+// =========================================================================
+
+export function getLanguageReport(options: {
+    kind: LanguageReportKind;
+    type: LanguageReportType;
+    offset: number;
+    limit: number;
+    refresh?: boolean;
+    signal?: AbortSignal;
+}) {
+    const { signal, ...params } = options;
+    return apiGet('/api/admin/language-report', LanguageReportResponseSchema, {
+        params: {
+            kind: params.kind,
+            type: params.type,
+            offset: String(params.offset),
+            limit: String(params.limit),
+            ...(params.refresh ? { refresh: '1' } : {}),
+        },
+        signal,
     });
 }
 

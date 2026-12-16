@@ -146,6 +146,16 @@ describe('visibleNav gating', () => {
         }).find((s) => s.id === 'library');
         expect(shown?.pages.map((p) => p.path)).toContain('/admin/library/drift');
     });
+
+    it('shows the Language report page only while the admin *arr tools flag is on', () => {
+        const hidden = visibleNav(baseCtx).find((s) => s.id === 'library');
+        expect(hidden?.pages.map((p) => p.path)).not.toContain('/admin/library/languages');
+        const shown = visibleNav({
+            ...baseCtx,
+            features: { ...baseCtx.features, arrAdminTools: true },
+        }).find((s) => s.id === 'library');
+        expect(shown?.pages.map((p) => p.path)).toContain('/admin/library/languages');
+    });
 });
 
 describe('findNavPage', () => {

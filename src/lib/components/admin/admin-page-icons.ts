@@ -61,6 +61,7 @@ type AdminRoute =
     | '/admin/library/sources'
     | '/admin/library/upload'
     | '/admin/library/drift'
+    | '/admin/library/languages'
     | '/admin/library/insights'
     | '/admin/library/segment-stats'
     | '/admin/tasks'
@@ -118,6 +119,7 @@ export const adminPageIcons: Record<AdminRoute, IconSource> = {
     '/admin/library/sources': BookOpen,
     '/admin/library/upload': ArrowUpTray,
     '/admin/library/drift': ExclamationTriangle,
+    '/admin/library/languages': GlobeAlt,
     '/admin/library/insights': ChartBar,
     '/admin/library/segment-stats': ChartBar,
     '/admin/tasks': CommandLine,

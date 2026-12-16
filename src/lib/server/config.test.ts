@@ -499,3 +499,64 @@ describe('PLAYBACK_INCIDENT_RETENTION_DAYS / PLAYBACK_INCIDENT_MAX_ROWS_PER_USER
         expect(PLAYBACK_INCIDENT_MAX_ROWS_PER_USER).toBe(500);
     });
 });
+
+// -----------------------------------------------------------------------------
+// WANTED_AUDIO_LANGUAGES / WANTED_SUBTITLE_LANGUAGES (admin *arr tools)
+// -----------------------------------------------------------------------------
+
+describe('wanted language settings', () => {
+    const KEYS = ['WANTED_AUDIO_LANGUAGES', 'WANTED_SUBTITLE_LANGUAGES'] as const;
+    const savedEnv: Record<string, string | undefined> = {};
+
+    beforeEach(() => {
+        for (const key of KEYS) savedEnv[key] = process.env[key];
+    });
+
+    afterEach(() => {
+        for (const key of KEYS) {
+            if (savedEnv[key] === undefined) delete process.env[key];
+            else process.env[key] = savedEnv[key];
+        }
+        vi.resetModules();
+        vi.restoreAllMocks();
+    });
+
+    async function loadConfigWith(overrides: Partial<Record<(typeof KEYS)[number], string>>) {
+        for (const key of KEYS) delete process.env[key];
+        Object.assign(process.env, overrides);
+        vi.resetModules();
+        return import('./config.js');
+    }
+
+    it('wants the original language and no subtitles until an admin says otherwise', async () => {
+        const { config } = await loadConfigWith({});
+        expect(config.WANTED_AUDIO_LANGUAGES).toEqual(['original']);
+        expect(config.WANTED_SUBTITLE_LANGUAGES).toEqual([]);
+    });
+
+    it('normalises an environment value, drops what is not a language and warns once per value', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const { config } = await loadConfigWith({ WANTED_AUDIO_LANGUAGES: ' ger, original ,xx' });
+        expect(config.WANTED_AUDIO_LANGUAGES).toEqual(['de', 'original']);
+        expect(config.WANTED_AUDIO_LANGUAGES).toEqual(['de', 'original']);
+        const mine = warn.mock.calls.filter((c) => String(c[0]).includes('WANTED_AUDIO_LANGUAGES'));
+        expect(mine).toHaveLength(1);
+        expect(String(mine[0][0])).toContain('"xx"');
+    });
+
+    it('keeps the original token out of the subtitle list', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const { config } = await loadConfigWith({ WANTED_SUBTITLE_LANGUAGES: 'original, de, en' });
+        expect(config.WANTED_SUBTITLE_LANGUAGES).toEqual(['de', 'en']);
+    });
+
+    it('a blank value counts as unset; a value with no usable entry means nothing is wanted', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        expect((await loadConfigWith({ WANTED_AUDIO_LANGUAGES: '' })).config.WANTED_AUDIO_LANGUAGES).toEqual(
+            ['original'],
+        );
+        expect(
+            (await loadConfigWith({ WANTED_AUDIO_LANGUAGES: 'xx, qq' })).config.WANTED_AUDIO_LANGUAGES,
+        ).toEqual([]);
+    });
+});

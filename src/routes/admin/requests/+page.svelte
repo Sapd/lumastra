@@ -16,6 +16,7 @@
         type ArrPendingRequest,
     } from '$lib/schemas/admin-arr-requests';
     import RequestOptions from './RequestOptions.svelte';
+    import { wishLine } from './language-labels';
     import { formatDateTime } from '$lib/utils/time-formatting';
     import { getLocale } from '$lib/paraglide/runtime';
     import { toasts } from '$lib/stores/toast.store';
@@ -176,6 +177,11 @@
                 </p>
             {/if}
             <p class="text-sm text-surface-400">{requestedLine(item)}</p>
+            {#if wishLine(item.language, item.requestedBy)}
+                <p class="text-sm text-surface-300" data-testid="request-language">
+                    {wishLine(item.language, item.requestedBy)}
+                </p>
+            {/if}
         </div>
         <div class="flex gap-2">
             {#if item.status === 'failed'}

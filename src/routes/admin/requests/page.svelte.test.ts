@@ -448,3 +448,195 @@ describe('Admin requests page: failed requests and approve options', () => {
         });
     });
 });
+
+describe('Admin requests page: language wish (CAP-13)', () => {
+    const optionsButton = () => screen.getAllByRole('button', { name: /^(Options|Optionen)$/ })[0];
+    const withLanguage = (language: unknown) => ({ ...show, language });
+
+    const annotated = (over: Record<string, unknown> = {}) => ({
+        ...seerrOptions,
+        wishLanguage: 'de',
+        servers: [
+            {
+                ...seerrOptions.servers[0],
+                profiles: [
+                    { id: 10, name: 'HD', language: 'en' },
+                    { id: 11, name: 'Ultra', language: 'de' },
+                    { id: 12, name: 'Flex', language: 'any' },
+                ],
+                suggestedProfileId: 11,
+                noProfileForWish: false,
+                ...over,
+            },
+        ],
+    });
+
+    it('shows the requester wish on the row and "default" when there is none', async () => {
+        api.getPendingArrRequests.mockResolvedValue({
+            data: {
+                items: [
+                    withLanguage({ custom: true, audio: ['de', 'original'], subtitles: ['en'], source: 'requester' }),
+                    { ...film, language: { custom: false, audio: [], subtitles: [] } },
+                ],
+                truncatedPending: false,
+                truncatedFailed: false,
+                failedUnavailable: false,
+                titlesIncomplete: false,
+            },
+            error: null,
+            status: 200,
+        });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        const lines = screen.getAllByTestId('request-language').map((n) => n.textContent?.trim());
+        expect(lines[0]).toMatch(/(German|Deutsch).*(Original language|Originalsprache).*(English|Englisch).*(requested by alice|gewünscht von alice)/);
+        expect(lines[1]).toMatch(/default|Standard/);
+    });
+
+    it('shows no language line when the wishes could not be read', async () => {
+        render(Page);
+        await screen.findByText(/Example Show/);
+        expect(screen.queryByTestId('request-language')).toBeNull();
+    });
+
+    it('labels each profile with its language and preselects the matching one with a note', async () => {
+        api.getArrRequestOptions.mockResolvedValue({ data: annotated(), error: null, status: 200 });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        const select = (await screen.findByLabelText(/Quality profile|Qualitätsprofil/)) as HTMLSelectElement;
+        await waitFor(() => expect(select.value).toBe('11'));
+        const texts = [...select.options].map((o) => o.textContent?.replace(/\s+/g, ' ').trim());
+        expect(texts[0]).toMatch(/HD · (English|Englisch)/);
+        expect(texts[1]).toMatch(/Ultra · (German|Deutsch)/);
+        expect(texts[2]).toMatch(/Flex · (Any language|Beliebige Sprache)/);
+        expect(screen.getByTestId('profile-preselected').textContent).toMatch(
+            /(Preselected for|Vorausgewählt für) (German|Deutsch)/,
+        );
+    });
+
+    it('sends the preselected profile as a change when approving', async () => {
+        api.getArrRequestOptions.mockResolvedValue({ data: annotated(), error: null, status: 200 });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        const select = (await screen.findByLabelText(/Quality profile|Qualitätsprofil/)) as HTMLSelectElement;
+        await waitFor(() => expect(select.value).toBe('11'));
+        await fireEvent.click(
+            screen.getByRole('button', { name: /Approve with these options|Mit diesen Optionen freigeben/ }),
+        );
+        await waitFor(() => expect(api.decideArrRequest).toHaveBeenCalled());
+        expect(api.decideArrRequest).toHaveBeenCalledWith(12, 'approve', { serverId: 1, profileId: 11 });
+    });
+
+    it('drops the note once the admin picks another profile', async () => {
+        api.getArrRequestOptions.mockResolvedValue({ data: annotated(), error: null, status: 200 });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        await screen.findByTestId('profile-preselected');
+        await userEvent
+            .setup()
+            .selectOptions(screen.getByLabelText(/Quality profile|Qualitätsprofil/), '10');
+        expect(screen.queryByTestId('profile-preselected')).toBeNull();
+    });
+
+    it('keeps the request profile and says so when no profile targets the wish', async () => {
+        api.getArrRequestOptions.mockResolvedValue({
+            data: annotated({ suggestedProfileId: null, noProfileForWish: true }),
+            error: null,
+            status: 200,
+        });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        const select = (await screen.findByLabelText(/Quality profile|Qualitätsprofil/)) as HTMLSelectElement;
+        await screen.findByTestId('profile-no-match');
+        expect(select.value).toBe('10');
+        expect(screen.queryByTestId('profile-preselected')).toBeNull();
+    });
+
+    it('shows plain profile names when no language is known', async () => {
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        const select = (await screen.findByLabelText(/Quality profile|Qualitätsprofil/)) as HTMLSelectElement;
+        expect([...select.options].map((o) => o.textContent?.trim())).toEqual(['HD', 'Ultra']);
+        expect(screen.queryByTestId('profile-preselected')).toBeNull();
+    });
+
+    it('says who set an admin wish, a wish with other requests, and shows default for an empty wish', async () => {
+        api.getPendingArrRequests.mockResolvedValue({
+            data: {
+                items: [
+                    withLanguage({ custom: true, audio: ['de'], subtitles: [], source: 'admin' }),
+                    { ...film, language: { custom: true, audio: [], subtitles: ['en'], source: 'other' } },
+                    { ...film, id: 15, title: 'Third', language: { custom: false, audio: [], subtitles: [] } },
+                ],
+                truncatedPending: false,
+                truncatedFailed: false,
+                failedUnavailable: false,
+                titlesIncomplete: false,
+            },
+            error: null,
+            status: 200,
+        });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        const lines = screen.getAllByTestId('request-language').map((n) => n.textContent?.trim() ?? '');
+        expect(lines[0]).toMatch(/(set by an admin|von einem Admin gesetzt)/);
+        expect(lines[1]).toMatch(/(set with another request|mit einer anderen Anfrage gesetzt)/);
+        expect(lines[1]).not.toMatch(/Language: |Sprache: /);
+        expect(lines[2]).toMatch(/^(Language: default|Sprache: Standard)$/);
+    });
+
+    it('applies the suggestion of the server the admin switches to, and restores the request profile on return', async () => {
+        const two = annotated();
+        two.servers.push({
+            id: 2,
+            name: 'Second',
+            isDefault: false,
+            defaultProfileId: 20,
+            defaultRootFolder: '/two',
+            profiles: [
+                { id: 20, name: 'Basic', language: 'en' },
+                { id: 21, name: 'Deutsch', language: 'de' },
+            ],
+            rootFolders: ['/two'],
+            suggestedProfileId: 21,
+            noProfileForWish: false,
+        } as never);
+        api.getArrRequestOptions.mockResolvedValue({ data: two, error: null, status: 200 });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        const profile = (await screen.findByLabelText(/Quality profile|Qualitätsprofil/)) as HTMLSelectElement;
+        await waitFor(() => expect(profile.value).toBe('11'));
+        const user = userEvent.setup();
+        await user.selectOptions(screen.getByLabelText(/^(Server)$/), 'Second');
+        await waitFor(() => expect(profile.value).toBe('21'));
+        expect(screen.getByTestId('profile-preselected')).toBeTruthy();
+        await user.selectOptions(screen.getByLabelText(/^(Server)$/), 'Main');
+        // back on the request's own server: its own profile (10) is restored, then the suggestion applies
+        await waitFor(() => expect(profile.value).toBe('11'));
+    });
+
+    it('preselects nothing and sends no profile change when a server could not be read', async () => {
+        api.getArrRequestOptions.mockResolvedValue({
+            data: { ...annotated(), serversIncomplete: true },
+            error: null,
+            status: 200,
+        });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        const select = (await screen.findByLabelText(/Quality profile|Qualitätsprofil/)) as HTMLSelectElement;
+        await waitFor(() => expect(select.value).toBe('10'));
+        expect(screen.queryByTestId('profile-preselected')).toBeNull();
+        await fireEvent.click(
+            screen.getByRole('button', { name: /Approve with these options|Mit diesen Optionen freigeben/ }),
+        );
+        await waitFor(() => expect(api.decideArrRequest).toHaveBeenCalled());
+        expect(api.decideArrRequest).toHaveBeenCalledWith(12, 'approve', {});
+    });
+});
