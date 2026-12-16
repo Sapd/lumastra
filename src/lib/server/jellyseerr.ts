@@ -371,7 +371,7 @@ class JellyseerrClient {
 
     private async makeRequest<T>(
         endpoint: string,
-        options?: { method?: string; body?: unknown },
+        options?: { method?: string; body?: unknown; actAsUser?: number },
     ): Promise<T> {
         if (!this.configured) {
             throw new Error('Jellyseerr not configured');
@@ -386,6 +386,10 @@ class JellyseerrClient {
                 headers: {
                     'X-Api-Key': this.apiKey,
                     'Content-Type': 'application/json',
+                    // Seerr then acts as this user: their permissions and quota apply.
+                    ...(options?.actAsUser !== undefined
+                        ? { 'X-API-User': String(options.actAsUser) }
+                        : {}),
                 },
                 body: options?.body ? JSON.stringify(options.body) : undefined,
             },
@@ -699,10 +703,13 @@ class JellyseerrClient {
         }
 
         try {
+            // Sent as the user (X-API-User), not as the API key's admin with a
+            // `userId`: Seerr approves a request automatically when the CALLER may
+            // auto-approve, so asking as the admin approved every request and
+            // skipped the user's quota.
             const body: Record<string, unknown> = {
                 mediaType,
                 mediaId: tmdbId,
-                userId,
             };
 
             // For TV shows, include seasons array if specified
@@ -715,6 +722,7 @@ class JellyseerrClient {
             >('/request', {
                 method: 'POST',
                 body,
+                actAsUser: userId,
             });
 
             if (typeof response?.id !== 'number') {

@@ -272,6 +272,17 @@ describe('jellyseerr.ts JellyseerrClient — nothing left to request', () => {
         return loadClient('http://seerr.example');
     }
 
+    it('creates the request as the user (X-API-User), not as the API key admin', async () => {
+        const client = await clientAnswering(201, { id: 9, status: 1 });
+        const result = await client.createRequest(603, 'movie', 7);
+        expect(result.success).toBe(true);
+        const { fetchWithTimeout } = await import('$lib/server/utils/fetch-utils.js');
+        const init = vi.mocked(fetchWithTimeout).mock.calls[0]?.[1];
+        expect((init?.headers as Record<string, string>)['X-API-User']).toBe('7');
+        // A body userId would make Seerr judge auto-approval by the admin's rights.
+        expect(JSON.parse(String(init?.body))).toEqual({ mediaType: 'movie', mediaId: 603 });
+    });
+
     it("reports Seerr's 202 'No seasons available to request' as nothing to request, not a created request", async () => {
         const client = await clientAnswering(202, { message: 'No seasons available to request' });
         const result = await client.createRequest(4242, 'tv', 7, [1, 2]);
