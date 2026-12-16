@@ -17,7 +17,7 @@
 
 import {
     searchTvGuideArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type SearchTvGuideArgs,
 } from '../../../schemas/assistant-tools.js';
 import { searchProgramsByTextGrouped } from '../../database/queries/livetv-programs.queries.js';
@@ -33,7 +33,7 @@ function toIso(ts: string): string {
 }
 
 export const searchTvGuideTool: AssistantTool<SearchTvGuideArgs> = {
-    name: ASSISTANT_TOOL_NAMES.SEARCH_TV_GUIDE,
+    name: ASSISTANT_BACKEND_NAMES.SEARCH_TV_GUIDE,
     description:
         'Search the Live TV guide (EPG) for a show, sports event, team, or topic ("Bundesliga", "Tatort", "Tagesschau"). Returns matching programs with their channel and whether each is live now, later today, or upcoming. Use for "is X on soon", "when is X on TV".',
     argsSchema: searchTvGuideArgsSchema,

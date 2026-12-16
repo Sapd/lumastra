@@ -1305,6 +1305,19 @@ export const CACHE_NAMESPACES = {
         description: 'Proactive assistant chat opener suggestion per user',
     },
 
+    /**
+     * Suggestion chips of the homepage assistant box, per user and access
+     * scope: the history chips (rebuilt every 15 minutes by their own TTL) and
+     * the AI-written ones, which are generated at most a few times a day and
+     * must survive that long.
+     */
+    assistantHomeChips: {
+        name: 'assistant-home-chips',
+        l1TTL: 5 * 60 * 1000, // 5 minutes
+        l2TTL: 24 * 60 * 60 * 1000, // 24 hours
+        description: 'Homepage assistant suggestion chips per user',
+    },
+
     // =========================================================================
     // ID Resolution
     // =========================================================================
@@ -1629,6 +1642,7 @@ export const CACHE_KEY_VERSIONS = {
     // client names merged into "Lumastra Web" (2026-12-04).
     personalStats: 'v6',
     assistantOpener: 'v1',
+    assistantHomeChips: 'v1',
     /**
      * a1: Admin stats keyed in a DISTINCT version namespace from personalStats so
      * the byte-identical `<version>:completion:all` key can never collide between

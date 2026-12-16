@@ -41,7 +41,7 @@
 
 import {
     getUpcomingReleasesArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetUpcomingReleasesArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -187,7 +187,7 @@ function groupBySeries(rows: CalendarRow[], watched: Set<string> | null): Series
 }
 
 export const getUpcomingReleasesTool: AssistantTool<GetUpcomingReleasesArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_UPCOMING_RELEASES,
+    name: ASSISTANT_BACKEND_NAMES.GET_UPCOMING_RELEASES,
     description:
         'Upcoming TV episode air dates from the release calendar: what airs in the next N days, when the next episode of a series airs, and when an announced new season starts. Covers roughly the next 90 days only. It does NOT cover movie release dates — this library has almost no movie release-date data. TEXT-ONLY; returns air dates grouped by series.',
     argsSchema: getUpcomingReleasesArgsSchema,

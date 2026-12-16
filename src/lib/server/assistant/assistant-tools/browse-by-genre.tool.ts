@@ -12,7 +12,7 @@
 
 import {
     browseByGenreArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type BrowseByGenreArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -26,7 +26,7 @@ import { summarizeMediaForModel } from './media-summary.js';
 const DEFAULT_LIMIT = 10;
 
 export const browseByGenreTool: AssistantTool<BrowseByGenreArgs> = {
-    name: ASSISTANT_TOOL_NAMES.BROWSE_BY_GENRE,
+    name: ASSISTANT_BACKEND_NAMES.BROWSE_BY_GENRE,
     description:
         'Find titles in the library by GENRE/category. Pass one or more English TMDB genre names (a title matching ANY is returned) plus the mediaType — e.g. kids series → genres ["Kids","Family","Animation"], mediaType "tv"; horror → genres ["Horror"], mediaType "movie". Returns matching titles as cards.',
     argsSchema: browseByGenreArgsSchema,

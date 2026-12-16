@@ -195,6 +195,28 @@ export const chatMessageBodySchema = z.object({
         .boolean()
         .optional()
         .describe('Stream the reply as Server-Sent Events instead of one JSON response'),
+    /**
+     * The client renders UI blocks (card groups, confirmation cards, follow-up
+     * chips) and lets the user confirm pending actions. Without it the reply
+     * carries text and recommended cards only, and the assistant offers no
+     * actions.
+     */
+    ui: z
+        .boolean()
+        .optional()
+        .describe('Client renders assistant UI blocks and can confirm pending actions'),
+    /**
+     * Where the message text came from: `typed` by the user, or a suggestion
+     * `chip` / follow-up button they clicked. Deliberately a free string: the
+     * server treats everything but the exact value `typed` as a chip, which is
+     * the safe direction (the assistant then changes nothing without a
+     * confirmation card).
+     */
+    origin: z
+        .string()
+        .max(32)
+        .optional()
+        .describe('"typed" or "chip"; anything but "typed" is handled as a chip'),
 });
 
 export type ChatMessageBody = z.infer<typeof chatMessageBodySchema>;

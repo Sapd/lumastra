@@ -13,7 +13,7 @@
 
 import {
     getLibrariesArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetLibrariesArgs,
 } from '../../../schemas/assistant-tools.js';
 import { getLibraryGroupsWithCounts } from '../../database/queries/library-groups.queries.js';
@@ -21,7 +21,7 @@ import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } 
 import { completeResultCounts } from './result-counts.js';
 
 export const getLibrariesTool: AssistantTool<GetLibrariesArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_LIBRARIES,
+    name: ASSISTANT_BACKEND_NAMES.GET_LIBRARIES,
     description:
         'List the media libraries the user can access (name, how many items, and which media types each holds, e.g. movies/tv/music). Use when the user asks what libraries exist or what is in a given library.',
     argsSchema: getLibrariesArgsSchema,

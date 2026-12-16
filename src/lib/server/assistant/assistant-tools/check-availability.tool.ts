@@ -10,7 +10,7 @@
 
 import {
     checkAvailabilityArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type CheckAvailabilityArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -22,7 +22,7 @@ import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } 
 import { summarizeMediaForModel } from './media-summary.js';
 
 export const checkAvailabilityTool: AssistantTool<CheckAvailabilityArgs> = {
-    name: ASSISTANT_TOOL_NAMES.CHECK_AVAILABILITY,
+    name: ASSISTANT_BACKEND_NAMES.CHECK_AVAILABILITY,
     description:
         "Check whether a SPECIFIC named title is in the user's accessible library and whether it can be watched or requested. Returns availability information plus the item as a card. Use when the user asks about a specific title by name (e.g. 'Is The Matrix available?').",
     argsSchema: checkAvailabilityArgsSchema,

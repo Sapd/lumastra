@@ -20,7 +20,7 @@
 
 import {
     getWatchStatsArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetWatchStatsArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -32,7 +32,7 @@ import { unrestrictedAccess } from '../../database/queries/builders/media-access
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
 
 export const getWatchStatsTool: AssistantTool<GetWatchStatsArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_WATCH_STATS,
+    name: ASSISTANT_BACKEND_NAMES.GET_WATCH_STATS,
     description:
         'Returns an ALL-TIME count of how much the user has watched, optionally filtered to movies or tv. Per-period (e.g. "this month") and group-by breakdowns are NOT available.',
     argsSchema: getWatchStatsArgsSchema,

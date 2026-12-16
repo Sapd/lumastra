@@ -101,6 +101,29 @@ export function buildOpenAIParams(
     };
 }
 
+/**
+ * Prefix-cache counters, when the backend reports them. OpenAI reports
+ * `prompt_tokens_details.cached_tokens`; Exoscale on-demand (reached through
+ * OpenWebUI) passes the same field plus `created_cache_tokens`. A backend that
+ * reports neither yields nothing here, which is different from "0 cached".
+ */
+export function cacheUsage(usage: unknown): {
+    cachedInputTokens?: number;
+    cacheCreationTokens?: number;
+} {
+    const details = (usage as { prompt_tokens_details?: Record<string, unknown> } | undefined)
+        ?.prompt_tokens_details;
+    if (!details || typeof details !== 'object') return {};
+    const num = (value: unknown): number | undefined =>
+        typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+    const cached = num(details.cached_tokens);
+    const created = num(details.created_cache_tokens);
+    return {
+        ...(cached !== undefined ? { cachedInputTokens: cached } : {}),
+        ...(created !== undefined ? { cacheCreationTokens: created } : {}),
+    };
+}
+
 export class OpenAIChatProvider implements ChatProvider {
     readonly model: string;
     private readonly client: OpenAI;
@@ -148,6 +171,7 @@ export class OpenAIChatProvider implements ChatProvider {
             usage: {
                 inputTokens: completion.usage?.prompt_tokens ?? 0,
                 outputTokens: completion.usage?.completion_tokens ?? 0,
+                ...cacheUsage(completion.usage),
             },
             usageMissing: !completion.usage,
         };
@@ -218,6 +242,7 @@ export class OpenAIChatProvider implements ChatProvider {
             usage: {
                 inputTokens: usage?.prompt_tokens ?? 0,
                 outputTokens: usage?.completion_tokens ?? 0,
+                ...cacheUsage(usage),
             },
             usageMissing: !usage,
         };

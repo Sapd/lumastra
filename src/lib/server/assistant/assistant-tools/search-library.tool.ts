@@ -20,7 +20,7 @@
 
 import {
     searchLibraryArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type SearchLibraryArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -35,7 +35,7 @@ import { summarizeMediaForModel } from './media-summary.js';
 const DEFAULT_LIMIT = 8;
 
 export const searchLibraryTool: AssistantTool<SearchLibraryArgs> = {
-    name: ASSISTANT_TOOL_NAMES.SEARCH_LIBRARY,
+    name: ASSISTANT_BACKEND_NAMES.SEARCH_LIBRARY,
     description:
         'Search the catalogue the user is allowed to see. Works for taste/theme/vibe queries ("movies like Inception", "cozy mysteries") AND exact titles ("Stromberg") — a lexical title match is merged ahead of semantic results. Returns matching titles with availability — these become the recommended cards. Results are access-scoped; never claim a title exists that this did not return.',
     argsSchema: searchLibraryArgsSchema,

@@ -15,44 +15,28 @@ const N = ASSISTANT_TOOL_NAMES;
 
 /** Tools that read only the access-scoped catalogue. */
 const SHARED_SAFE: string[] = [
-    N.SEARCH_LIBRARY,
-    N.FIND_MEDIA,
-    N.BROWSE_BY_GENRE,
-    N.BROWSE_BY_KEYWORD,
-    N.FIND_BY_PERSON,
-    N.CHECK_AVAILABILITY,
-    N.GET_DETAILS,
-    N.GET_LIBRARIES,
+    N.SEARCH_MEDIA,
     N.SEARCH_MUSIC,
-    N.FIND_MUSIC_BY_VIBE,
-    N.WHATS_ON_TV,
-    N.SEARCH_TV_GUIDE,
-    N.SEARCH_AUDIOBOOKS,
     N.SEARCH_BOOKS,
+    N.GET_DETAILS,
+    N.SIMILAR_TO,
+    N.TV_GUIDE,
+    N.CHECK_AVAILABILITY,
 ];
 
-/** Everything else: personal reads, cross-user reads, operational reads, writes. */
+/** Everything else: personal reads, cross-user reads, operational reads, UI, writes. */
 const NOT_SHARED: string[] = [
     N.BUILD_WATCH_PLAN,
-    N.ANALYZE_VIEWING_HISTORY,
-    N.GET_MY_RATINGS,
-    N.GET_WATCH_HISTORY,
-    N.GET_SHARED_WATCH_HISTORY,
-    N.GET_WATCH_STATS,
-    N.GET_WATCHLIST,
-    N.GET_PLAYLISTS,
-    N.GET_PLAYLIST_ITEMS,
-    N.GET_AUDIOBOOK_PROGRESS,
-    N.GET_MY_REQUESTS,
-    N.GET_SERIES_EPISODES,
-    N.GET_UPCOMING_RELEASES,
     N.GET_RECOMMENDATIONS,
-    N.GET_TOP_MUSIC,
-    N.GET_MUSIC_PICKS,
+    N.GET_HISTORY,
+    N.GET_LISTS,
+    N.LIST_PEOPLE_AND_DEVICES,
     N.GET_ACTIVE_STREAMS,
-    N.GET_MY_STATS,
-    N.ADD_TO_WATCHLIST,
-    N.REMOVE_FROM_WATCHLIST,
+    N.SHOW_CARDS,
+    N.SUGGEST_FOLLOWUPS,
+    N.NAVIGATE,
+    N.PLAY,
+    N.EDIT_WATCHLIST,
     N.SET_RATING,
     N.MARK_WATCHED,
     N.CREATE_REQUEST,
@@ -69,6 +53,8 @@ const ALL_GATES_OPEN = {
     textToSoundEnabled: true,
     writeActionsEnabled: true,
     requestWritesEnabled: true,
+    devicesEnabled: true,
+    cardBuilder: () => [],
 };
 
 describe('shared surface tool set', () => {
@@ -89,5 +75,28 @@ describe('shared surface tool set', () => {
             .map((t) => t.name)
             .sort();
         expect(names).toEqual(Object.values(N).sort());
+    });
+
+    it('switches off the personal branches of the merged catalogue tools', () => {
+        const shared = buildAssistantTools({ ...ALL_GATES_OPEN, sharedSurface: true });
+        const byName = new Map(shared.map((t) => [t.name, t]));
+        // The model is not even told about them …
+        expect(byName.get(N.SEARCH_MUSIC)!.description).not.toMatch(/plays most|personal/i);
+        expect(byName.get(N.GET_DETAILS)!.description).not.toContain('includeEpisodes');
+    });
+
+    it('refuses a personal branch that is called anyway on a shared surface', async () => {
+        const shared = buildAssistantTools({ ...ALL_GATES_OPEN, sharedSurface: true });
+        const music = shared.find((t) => t.name === N.SEARCH_MUSIC)!;
+        const sql = (() => {
+            throw new Error('a personal branch must not reach the database');
+        }) as never;
+        for (const mode of ['top', 'picks']) {
+            const result = await music.execute({ mode }, { sql } as never);
+            expect(JSON.parse(result.summaryForModel)).toMatchObject({
+                ok: false,
+                reason: 'not_available',
+            });
+        }
     });
 });

@@ -1625,6 +1625,50 @@ export const configSchema: SettingDefinition[] = [
         dependsOn: 'FEATURE_ASSISTANT_TOOLS',
     },
     {
+        key: 'FEATURE_HOME_ASSISTANT',
+        type: 'boolean',
+        label: 'Assistant Box on the Homepage',
+        description:
+            'Show a chat box with suggestions under the homepage hero. It is hidden for age-restricted profiles and whenever the chat provider does not answer. "Answers" is checked every minute with GET {base URL}/models (no tokens are used), so the provider must serve that endpoint with the chat API key; a provider without it keeps the box hidden, and the server log says so once. Off by default.',
+        defaultValue: false,
+        section: 'ai-assistant',
+        dependsOn: 'FEATURE_AI_ASSISTANT',
+    },
+    {
+        key: 'ASSISTANT_AI_CHIPS',
+        type: 'boolean',
+        label: 'AI-Written Suggestions on the Homepage',
+        description:
+            'Let the model write a few personal suggestion chips for the homepage box: one small request per user per day (at most three), made in the background. These requests are NOT counted against the user’s daily message or token budget. Off by default; the box then shows fixed suggestions and ones filled from the user’s history, which need no model.',
+        defaultValue: false,
+        section: 'ai-assistant',
+        dependsOn: 'FEATURE_HOME_ASSISTANT',
+    },
+    {
+        key: 'ASSISTANT_MAX_TOOL_RESULTS',
+        type: 'number',
+        label: 'Max Results per Tool Call',
+        description:
+            'Upper bound for how many titles one assistant tool call may return. Raise it only for a model with a large context window.',
+        defaultValue: 20,
+        section: 'ai-assistant',
+        validation: { min: 1, max: 50 },
+        dependsOn: 'FEATURE_AI_ASSISTANT',
+        uiHints: { advanced: true },
+    },
+    {
+        key: 'ASSISTANT_MAX_ROUNDS',
+        type: 'number',
+        label: 'Max Tool Rounds per Message',
+        description:
+            'How many rounds of tool calls one assistant message may take before a final answer is forced. More rounds allow multi-step answers and cost more tokens.',
+        defaultValue: 3,
+        section: 'ai-assistant',
+        validation: { min: 1, max: 8 },
+        dependsOn: 'FEATURE_AI_ASSISTANT',
+        uiHints: { advanced: true },
+    },
+    {
         key: 'FEATURE_ASSISTANT_SHARED_HISTORY',
         type: 'boolean',
         label: 'Shared Watch History in Assistant',
@@ -5814,7 +5858,7 @@ export const configSchema: SettingDefinition[] = [
         type: 'select',
         label: 'Conversation History: Compaction Strategy',
         description:
-            'How dropped older turns are handled. "Truncate" simply drops the oldest turns. "Summarize" makes one cheap LLM call to condense them into a synthetic summary turn (falls back to truncate on failure).',
+            'How dropped older turns are handled. "Truncate" simply drops the oldest turns. "Summarize" makes one cheap LLM call to condense them into a synthetic summary turn (falls back to truncate on failure). Keep "Truncate" when your provider caches prompt prefixes (Exoscale on-demand, OpenAI, Anthropic): a summary rewrites the earlier turns, so nothing after the system prompt can be served from the cache.',
         defaultValue: 'truncate',
         section: 'ai-assistant',
         validation: {

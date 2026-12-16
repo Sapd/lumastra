@@ -9,7 +9,7 @@
  */
 
 import {
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     buildWatchPlanArgsSchema,
     type BuildWatchPlanArgs,
 } from '../../../schemas/assistant-tools.js';
@@ -44,9 +44,9 @@ function genreLabels(row: AssistantMovieRow): string[] {
 }
 
 export const buildWatchPlanTool: AssistantTool<BuildWatchPlanArgs> = {
-    name: ASSISTANT_TOOL_NAMES.BUILD_WATCH_PLAN,
+    name: ASSISTANT_BACKEND_NAMES.BUILD_WATCH_PLAN,
     description:
-        "Build a real watchlist or movie marathon from the caller's unwatched library within a time budget. Use for “a six-hour marathon”, “three films for a flight”, or “what can we finish tonight”. It selects factual candidates only; explain if the available runtimes cannot fill the budget exactly.",
+        'Pick unwatched titles that fit a time budget ("three films for a flight", "a six-hour marathon"). Uses real runtimes: say so if the budget cannot be filled exactly.',
     argsSchema: buildWatchPlanArgsSchema,
     async execute(
         args: BuildWatchPlanArgs,

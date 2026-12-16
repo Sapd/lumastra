@@ -1,0 +1,442 @@
+// SPDX-FileCopyrightText: 2026 Denis Arnst (Sapd)
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * Token budget of one assistant question.
+ *
+ * Every model round resends the system prompt, every tool schema and the
+ * history, so their size is paid two or three times per question. This file
+ * measures that fixed cost without a model (the provider is scripted, tokens
+ * are estimated as characters / 4) and fails when it grows past the budget.
+ *
+ * It runs `runAssistant` with the REAL registry, the real tools and the real
+ * system prompt, in the configuration that has the most of everything: all
+ * optional features on, writes on, a client that renders UI blocks.
+ *
+ * Numbers measured on 2026-12-16 are in
+ * docs/superpowers/specs/2026-12-16-homepage-assistant-token-budget.md.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { UserContext } from '$lib/server/types.js';
+
+vi.mock('$lib/server/config', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('$lib/server/config')>();
+    const configOverrides: Record<string, unknown> = {
+        FEATURE_ASSISTANT_WRITES: true,
+        FEATURE_DEVICE_AUTH: true,
+        FEATURE_ASSISTANT_SHARED_HISTORY: false,
+        ASSISTANT_MAX_TOOL_RESULTS: 20,
+        ASSISTANT_MAX_ROUNDS: 3,
+    };
+    const featureOverrides: Record<string, unknown> = {
+        sessionsPublic: false,
+        audiobooks: true,
+        kavita: true,
+        personalStats: true,
+        textToSound: true,
+    };
+    const overlay = <T extends object>(target: T, overrides: Record<string, unknown>): T =>
+        new Proxy(target, {
+            get: (t, key, receiver) =>
+                typeof key === 'string' && key in overrides
+                    ? overrides[key]
+                    : Reflect.get(t, key, receiver),
+        });
+    return {
+        ...actual,
+        config: overlay(actual.config, configOverrides),
+        features: overlay(actual.features, featureOverrides),
+    };
+});
+vi.mock('$lib/server/config/domains/ai', () => ({
+    getAiConfig: () => ({
+        assistantName: 'Assistant',
+        assistantPersona: '',
+        assistantTone: 'balanced',
+        assistantProactivity: 'off',
+        assistantDailyTokenLimitAdmin: 10_000_000,
+        assistantDailyTokenLimitUser: 10_000_000,
+        assistantHistoryMaxTurns: 20,
+        assistantHistoryMaxChars: 24_000,
+        assistantHistoryCompaction: 'truncate',
+        assistantRequestsPerMinute: 10,
+        assistantMaxConcurrent: 2,
+    }),
+}));
+vi.mock('$lib/server/middleware/valkey-rate-limit', () => ({
+    checkRateLimit: async () => ({
+        allowed: true,
+        remaining: 9,
+        resetAt: 1_900_000_000,
+        total: 10,
+    }),
+    peekRateLimit: async () => ({ allowed: true, resetAt: 1_900_000_000 }),
+}));
+vi.mock('$lib/server/cache/valkey', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('$lib/server/cache/valkey')>()),
+    zAddBoundedExpiring: async () => true,
+    zRem: async () => 1,
+}));
+vi.mock('$lib/server/utils/search-access-context', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('$lib/server/utils/search-access-context')>()),
+    buildSearchAccessContext: async (_sql: unknown, u: { username: string }) => ({
+        username: u.username,
+        deniedGroupIds: null,
+        ageRating: null,
+        liveTvAllowed: true,
+        showUnavailableMedia: true,
+    }),
+}));
+vi.mock('$lib/server/assistant/assistant-tools/capability', () => ({
+    assistantToolsEnabled: () => true,
+}));
+
+/** Invented titles with realistic field sizes (a 300-character overview). */
+const row = (n: number) => ({
+    media_id: `0000000${n % 10}-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`,
+    primary_ext_id: String(157000 + n),
+    title: `The Quiet Meridian ${n}`,
+    media_type: n % 3 === 0 ? 'tv' : 'movie',
+    overview:
+        'A team of explorers travels beyond the edge of the charted sky to find a new home, while those left behind count the years and wonder whether a message sent across such a distance can still mean what it meant when it was written. '
+            .repeat(2)
+            .slice(0, 300),
+    genres: ['Science Fiction', 'Drama', 'Adventure'],
+    imdb_rating: 8.4,
+    rt_rating: 91,
+    rt_audience_score: 88,
+    runtime_minutes: n % 3 === 0 ? 42 : 148,
+    release_date: '2014-01-01',
+    is_available: true,
+    can_request: false,
+    watched: false,
+    similarity: n / 100,
+});
+vi.mock('$lib/server/database/queries/assistant-rag.queries', () => ({
+    getUserRecentRatings: async () =>
+        Array.from({ length: 15 }, (_, i) => ({ title: `Rated Title Number ${i}`, rating: 8 })),
+    getDailyTokenUsage: async () => 0,
+    recordChatTokenUsage: async () => undefined,
+    searchMediaByTitle: async () => [row(1)],
+    findRelevantMediaByVector: async () => Array.from({ length: 12 }, (_, i) => row(i + 2)),
+    findMediaByConstraints: async () => [],
+    findMediaByGenre: async () => [],
+    findMediaByKeyword: async () => [],
+    findMediaByPerson: async () => [],
+    getAllProviderKeywords: async () => [],
+}));
+vi.mock('$lib/server/database/queries/user-watch-history.queries', () => ({
+    getRecentWatchedWithTitles: {
+        all: async (_sql: unknown, args: { limit: number }) =>
+            Array.from({ length: args.limit }, (_, i) => ({ title: `Watched Title Number ${i}` })),
+    },
+}));
+vi.mock('$lib/server/database/queries/assistant.queries', () => ({
+    insertUserMessage: async () => undefined,
+    insertAssistantMessage: async () => undefined,
+}));
+vi.mock('$lib/server/ai/voyage', () => ({
+    generateVoyageQueryEmbedding: async () => [0.1, 0.2, 0.3],
+}));
+vi.mock('$lib/server/services/request-manager.service.js', () => ({
+    requestManager: { canRequest: () => true },
+}));
+vi.mock('openai', () => ({ default: class OpenAI {} }));
+
+const createChat = vi.fn();
+vi.mock('$lib/server/assistant/assistant-provider/index', () => ({
+    getChatProvider: () => ({
+        model: 'test-model',
+        createChat: (...a: unknown[]) => createChat(...a),
+        createChatStream: vi.fn(),
+    }),
+}));
+
+const { runAssistant } = await import('./assistant-service.js');
+const { ASSISTANT_TOOL_NAMES } = await import('$lib/schemas/assistant-tools.js');
+
+/** The merged tool set (2026-12-16) or the one before it: this file measures both. */
+const MERGED = 'SEARCH_MEDIA' in ASSISTANT_TOOL_NAMES;
+
+const user: UserContext = {
+    userId: '11111111-1111-4111-8111-111111111111' as UserContext['userId'],
+    username: 'alice',
+    groups: 'members',
+    userGroups: ['members'],
+    hasWatchPermission: false,
+    hasLiveTvPermission: true,
+    hasRequestPermission: true,
+    ownerIsAdmin: false,
+    maxAgeRating: null,
+    isAgeRestricted: false,
+    isModerator: false,
+    liveTvPriority: 'low',
+};
+
+const tokens = (chars: number): number => Math.round(chars / 4);
+const toolCall = (name: string, args: unknown) => ({
+    text: '',
+    toolCalls: [{ id: `call-${name}`, name, argumentsJson: JSON.stringify(args) }],
+    providerRaw: null,
+    usage: { inputTokens: 0, outputTokens: 0 },
+    usageMissing: false,
+});
+const final = (text: string) => ({
+    text,
+    toolCalls: [],
+    providerRaw: null,
+    usage: { inputTokens: 0, outputTokens: 0 },
+    usageMissing: false,
+});
+
+interface ChatCall {
+    system: string;
+    tools?: unknown[];
+    messages: unknown[];
+}
+interface Measured {
+    rounds: number;
+    toolCount: number;
+    systemTokens: number;
+    toolSchemaTokens: number;
+    /** system + tool schemas: what every round pays before anything else. */
+    fixedPerRound: number;
+    /** Everything sent to the model over all rounds of the question. */
+    totalInput: number;
+}
+
+/**
+ * Run one question against a scripted provider and return what each model
+ * call was sent. The loop appends to ONE messages array across rounds, so each
+ * call is copied at the moment it is made; reading `mock.calls` afterwards
+ * would show every round the final conversation.
+ */
+async function run(
+    input: { message: string; history?: unknown[]; systemHint?: string },
+    script: unknown[],
+    asUser: UserContext = user,
+): Promise<ChatCall[]> {
+    const calls: ChatCall[] = [];
+    const steps = [...script];
+    createChat.mockReset();
+    createChat.mockImplementation(async (req: ChatCall) => {
+        calls.push(JSON.parse(JSON.stringify(req)) as ChatCall);
+        return steps.shift();
+    });
+    await runAssistant(
+        input as never,
+        // `uiCapable` and `turnOrigin` do not exist before the merge and are ignored there.
+        { user: asUser, sql: {} as never, uiCapable: true, turnOrigin: 'typed' } as never,
+    );
+    return calls;
+}
+
+async function measure(
+    message: string,
+    script: unknown[],
+    history: Array<{ role: 'user' | 'assistant'; content: string }> = [],
+): Promise<Measured> {
+    const calls = await run({ message, history }, script);
+    expect(calls).toHaveLength(script.length);
+    if (process.env.TOKEN_BUDGET_DETAIL) {
+        const sizes = ((calls[0].tools ?? []) as Array<{ name: string }>)
+            .map((t) => `${t.name}=${JSON.stringify(t).length}`)
+            .join(' ');
+        console.log(`[token-budget] tool schema chars: ${sizes}`);
+    }
+    lastCalls = calls;
+    const systemTokens = tokens(calls[0].system.length);
+    const toolSchemaTokens = tokens(JSON.stringify(calls[0].tools ?? []).length);
+    const totalInput = calls.reduce(
+        (sum, call) =>
+            sum +
+            tokens(
+                call.system.length +
+                    JSON.stringify(call.tools ?? []).length +
+                    JSON.stringify(call.messages).length,
+            ),
+        0,
+    );
+    return {
+        rounds: calls.length,
+        toolCount: (calls[0].tools ?? []).length,
+        systemTokens,
+        toolSchemaTokens,
+        fixedPerRound: systemTokens + toolSchemaTokens,
+        totalInput,
+    };
+}
+
+/** Ten earlier turns, as a conversation that was left open would carry. */
+const OLD_CONVERSATION = Array.from({ length: 5 }, (_, i) => [
+    {
+        role: 'user' as const,
+        content: `Earlier question number ${i} about something to watch tonight?`,
+    },
+    {
+        role: 'assistant' as const,
+        content:
+            `Earlier answer number ${i}. ` +
+            'Here are a few titles from your library that fit, with a sentence on each about why it matches what you asked for and how long it runs. '.repeat(
+                4,
+            ),
+    },
+]).flat();
+
+const FIND_TITLE = [
+    toolCall('check_availability', { title: 'Interstellar' }),
+    final('Yes, [The Quiet Meridian 1](ref:157001:movie) is in your library.'),
+];
+const LIKE_X = MERGED
+    ? [
+          toolCall('search_media', { query: 'like Severance but lighter', maxRuntimeMinutes: 45 }),
+          toolCall('show_cards', { refs: ['157003:series', '157006:series'] }),
+          final('Two lighter picks are on the cards above.'),
+      ]
+    : [
+          toolCall('search_library', { query: 'like Severance but lighter' }),
+          final('Here are a few lighter picks: The Quiet Meridian 3 and The Quiet Meridian 6.'),
+      ];
+/** The same question when the model writes its answer next to the show_cards call. */
+const LIKE_X_ANSWERED_ALONGSIDE = MERGED
+    ? [
+          toolCall('search_media', { query: 'like Severance but lighter', maxRuntimeMinutes: 45 }),
+          {
+              ...toolCall('show_cards', { refs: ['157003:series', '157006:series'] }),
+              text: 'Two lighter picks are on the cards above.',
+          },
+      ]
+    : [
+          toolCall('search_library', { query: 'like Severance but lighter' }),
+          final('Here are a few lighter picks: The Quiet Meridian 3 and The Quiet Meridian 6.'),
+      ];
+
+const results: Record<string, Measured> = {};
+let lastCalls: ChatCall[] = [];
+
+// Braces matter: `mockReset()` returns the mock, and a function returned from
+// `beforeEach` is called as a cleanup hook.
+beforeEach(() => {
+    createChat.mockReset();
+});
+
+describe('token budget of one question', () => {
+    it('measures three typical questions', async () => {
+        results.findTitle = await measure('find Interstellar', FIND_TITLE);
+        results.findTitleWithOldHistory = await measure(
+            'find Interstellar',
+            FIND_TITLE,
+            OLD_CONVERSATION,
+        );
+        results.likeX = await measure('something like Severance but lighter, under 45 min', LIKE_X);
+        results.likeXAnsweredAlongside = await measure(
+            'something like Severance but lighter, under 45 min',
+            LIKE_X_ANSWERED_ALONGSIDE,
+        );
+        // Printed on purpose: these are the numbers the spec records.
+        console.log(
+            `[token-budget] ${MERGED ? 'merged' : 'before'} tool set\n` +
+                JSON.stringify(results, null, 2),
+        );
+        expect(results.findTitle.rounds).toBe(2);
+    });
+
+    // Before 2026-12-16 the fixed cost was 13,622 tokens per round: 5,918 for
+    // the system prompt and 7,704 for 35 tool schemas. The budget below is 41%
+    // of that, a little above what was measured after the cut, so that a new
+    // sentence fits but a new paragraph does not. Raise it only on purpose.
+    it.runIf(MERGED)('keeps the system prompt plus tool schemas under budget', async () => {
+        const m = await measure('find Interstellar', FIND_TITLE);
+        expect(m.systemTokens).toBeLessThanOrEqual(2_000);
+        expect(m.toolSchemaTokens).toBeLessThanOrEqual(3_700);
+        expect(m.fixedPerRound).toBeLessThanOrEqual(5_600);
+    });
+
+    // "find Interstellar" cost 27,541 input tokens before (two rounds); 11,206 now.
+    it.runIf(MERGED)(
+        'a two-round question on a fresh conversation costs under 12k input tokens',
+        async () => {
+            const m = await measure('find Interstellar', FIND_TITLE);
+            expect(m.totalInput).toBeLessThanOrEqual(12_000);
+        },
+    );
+
+    // --- Prompt caching -------------------------------------------------
+    // Providers cache identical prompt prefixes, and with Qwen's template the
+    // tool schemas sit inside the system block. One byte that differs between
+    // two users, or between today and tomorrow, loses the cache for everyone.
+
+    it.runIf(MERGED)(
+        'sends the same system prompt and tools for different users on different days',
+        async () => {
+            vi.useFakeTimers({ toFake: ['Date'] });
+            try {
+                vi.setSystemTime(new Date('2026-12-16T09:00:00Z'));
+                const first = await run({ message: 'find Interstellar' }, FIND_TITLE);
+
+                vi.setSystemTime(new Date('2027-03-02T21:30:00Z'));
+                const second = await run(
+                    { message: 'was läuft heute Abend?', systemHint: 'a hint' },
+                    FIND_TITLE,
+                    {
+                        ...user,
+                        userId: '22222222-2222-4222-8222-222222222222' as UserContext['userId'],
+                        username: 'bob',
+                    },
+                );
+
+                expect(second[0].system).toBe(first[0].system);
+                expect(JSON.stringify(second[0].tools)).toBe(JSON.stringify(first[0].tools));
+                // Nothing that changes per request is in the cached prefix …
+                expect(first[0].system).not.toMatch(/20\d\d-\d\d-\d\d/);
+                expect(first[0].system).not.toContain('Rated Title Number');
+                expect(first[0].system).not.toContain('Watched Title Number');
+                // … it is in front of the question instead.
+                const turn = String((second[0].messages.at(-1) as { content: string }).content);
+                expect(turn).toContain('2027-03-02');
+                expect(turn).toContain('Rated Title Number 0');
+                expect(turn).toContain('a hint');
+            } finally {
+                vi.useRealTimers();
+            }
+        },
+    );
+
+    it.runIf(MERGED)('keeps the prefix unchanged across the rounds of one question', async () => {
+        await measure('something like Severance but lighter, under 45 min', LIKE_X);
+        const systems = new Set(lastCalls.map((c) => c.system));
+        const tools = new Set(lastCalls.map((c) => JSON.stringify(c.tools)));
+        expect(systems.size).toBe(1);
+        expect(tools.size).toBe(1);
+        // Each round only APPENDS to the conversation of the round before.
+        for (let i = 1; i < lastCalls.length; i++) {
+            const before = JSON.stringify(lastCalls[i - 1].messages).slice(0, -1);
+            expect(JSON.stringify(lastCalls[i].messages).startsWith(before)).toBe(true);
+        }
+    });
+
+    it.runIf(MERGED)('serialises the tool list the same way every time it is built', async () => {
+        const { buildAssistantTools } = await import('./assistant-tools/registry.js');
+        const { buildNeutralToolDefs } = await import('./assistant-tools/to-openai-schema.js');
+        const opts = {
+            liveTvAllowed: true,
+            audiobooksEnabled: true,
+            booksEnabled: true,
+            calendarViewable: true,
+            personalStatsEnabled: true,
+            textToSoundEnabled: true,
+            writeActionsEnabled: true,
+            requestWritesEnabled: true,
+            devicesEnabled: true,
+            cardBuilder: () => [],
+        };
+        const a = JSON.stringify(buildNeutralToolDefs(buildAssistantTools(opts)));
+        const b = JSON.stringify(buildNeutralToolDefs(buildAssistantTools({ ...opts })));
+        expect(a).toBe(b);
+        // The order is the registry's, not an accident of object iteration:
+        expect(buildAssistantTools(opts).map((t) => t.name)).toEqual(
+            buildAssistantTools(opts).map((t) => t.name),
+        );
+        expect(a).not.toMatch(/"(minLength|maxLength|pattern)"/);
+    });
+});

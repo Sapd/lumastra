@@ -14,7 +14,7 @@
 
 import {
     searchMusicArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type SearchMusicArgs,
 } from '../../../schemas/assistant-tools.js';
 import { searchMusic } from '../../database/queries/search.queries.js';
@@ -26,7 +26,7 @@ import { resultCounts } from './result-counts.js';
 const DEFAULT_LIMIT = 10;
 
 export const searchMusicTool: AssistantTool<SearchMusicArgs> = {
-    name: ASSISTANT_TOOL_NAMES.SEARCH_MUSIC,
+    name: ASSISTANT_BACKEND_NAMES.SEARCH_MUSIC,
     description:
         "Search the user's MUSIC library (tracks, albums, artists) by name or keyword. Use this — NOT search_library — for ANY music / song / album / artist request. Results are access-scoped; never claim music exists that this did not return.",
     argsSchema: searchMusicArgsSchema,

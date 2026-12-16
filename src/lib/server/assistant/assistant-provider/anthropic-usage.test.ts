@@ -43,7 +43,13 @@ describe('Anthropic usage accounting', () => {
             cache_read_input_tokens: 9000,
             cache_creation_input_tokens: 300,
         }).createChat(REQ);
-        expect(result.usage).toEqual({ inputTokens: 9320, outputTokens: 7 });
+        expect(result.usage).toEqual({
+            inputTokens: 9320,
+            outputTokens: 7,
+            // Reported separately too, for the admin token breakdown.
+            cachedInputTokens: 9000,
+            cacheCreationTokens: 300,
+        });
     });
 
     it('treats null cache fields (caching off) as zero', async () => {
@@ -53,6 +59,11 @@ describe('Anthropic usage accounting', () => {
             cache_read_input_tokens: null,
             cache_creation_input_tokens: null,
         }).createChat(REQ);
-        expect(result.usage).toEqual({ inputTokens: 20, outputTokens: 7 });
+        expect(result.usage).toEqual({
+            inputTokens: 20,
+            outputTokens: 7,
+            cachedInputTokens: 0,
+            cacheCreationTokens: 0,
+        });
     });
 });

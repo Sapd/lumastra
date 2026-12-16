@@ -46,6 +46,9 @@
     let hasRequestPermission = $derived($page.data?.user?.hasRequestPermission !== false);
     // Sub-components
     import AssistantMessage from './AssistantMessage.svelte';
+    import AssistantUiBlocks from './AssistantUiBlocks.svelte';
+    import { isSafeAssistantHref, toolStatusLabel } from './assistant-ui-text.js';
+    import type { AssistantUiBlock } from '$lib/schemas/assistant-ui.js';
     import AssistantRecommendationCard from './AssistantRecommendationCard.svelte';
     import AssistantWelcome from './AssistantWelcome.svelte';
     import AssistantOpener from './AssistantOpener.svelte';
@@ -75,7 +78,11 @@
     /** localStorage key: ISO cutoff so a "New chat"-cleared conversation stays cleared across reloads. */
     const HISTORY_CUTOFF_KEY = 'assistant:historyCutoff';
 
-    let messages: Message[] = $state([]);
+    /** A message plus what the assistant put on screen next to it. */
+    type ChatMessage = Message & { uiBlocks?: AssistantUiBlock[] };
+    let messages: ChatMessage[] = $state([]);
+    /** UI blocks of the answer that is still streaming. */
+    let streamingBlocks: AssistantUiBlock[] = $state([]);
     let inputMessage = $state('');
     let isLoading = $state(false);
     let rateLimit = $state<RateLimit | null>(null);
@@ -234,7 +241,8 @@
             clearTimeout(welcomeTimer);
             showWelcome = true;
             inputMessage = initialQuestion;
-            setTimeout(() => sendMessage(), 100);
+            // From the URL, not from the keyboard: a link can carry any text.
+            setTimeout(() => sendMessage('chip'), 100);
             return;
         }
 
@@ -349,42 +357,6 @@
         );
     }
 
-    /** Map a backend tool name to a localized, friendly "doing X…" status label. */
-    function toolStatusLabel(tool: string): string {
-        switch (tool) {
-            case 'search_library':
-                return m.assistant_status_search_library();
-            case 'get_recommendations':
-                return m.assistant_status_get_recommendations();
-            case 'check_availability':
-                return m.assistant_status_check_availability();
-            case 'get_details':
-                return m.assistant_status_get_details();
-            case 'whats_on_tv':
-                return m.assistant_status_whats_on_tv();
-            case 'search_music':
-                return m.assistant_status_search_music();
-            case 'get_music_picks':
-                return m.assistant_status_get_music_picks();
-            case 'get_top_music':
-                return m.assistant_status_get_top_music();
-            case 'find_by_person':
-                return m.assistant_status_find_by_person();
-            case 'browse_by_genre':
-                return m.assistant_status_browse_by_genre();
-            case 'browse_by_keyword':
-                return m.assistant_status_browse_by_keyword();
-            case 'get_watch_history':
-                return m.assistant_status_get_watch_history();
-            case 'get_watchlist':
-                return m.assistant_status_get_watchlist();
-            case 'get_my_ratings':
-                return m.assistant_status_get_my_ratings();
-            default:
-                return m.assistant_status_generic();
-        }
-    }
-
     /** Reset all per-send streaming accumulators. */
     function resetStreamingState() {
         streamingText = '';
@@ -392,6 +364,26 @@
         statusLabel = '';
         currentRound = 0;
         activityStarted = false;
+        streamingBlocks = [];
+    }
+
+    /**
+     * A UI block arrived with the stream. A "play" the user asked for directly
+     * opens the player; everything else is shown under the answer. Card groups
+     * are not shown here: this page has its recommendations rail for them.
+     */
+    function handleUiBlock(block: AssistantUiBlock) {
+        if (
+            block.type === 'client_action' &&
+            block.action === 'play' &&
+            block.auto &&
+            isSafeAssistantHref('play', block.href)
+        ) {
+            // navigateToWatch remembers this page as the place to return to.
+            void navigateToWatch(decodeURIComponent(block.href.slice('/watch/'.length)));
+            return;
+        }
+        streamingBlocks = [...streamingBlocks, block];
     }
 
     /**
@@ -418,8 +410,14 @@
         thinking?: string;
         recommendedMovies?: RecommendedMovie[];
         recommendedMusic?: RecommendedMusic[];
+        uiBlocks?: AssistantUiBlock[];
         rateLimit?: RateLimit;
     }) {
+        // Blocks were collected as they streamed in; a non-streaming answer
+        // carries them in the payload instead.
+        if (streamingBlocks.length === 0) {
+            for (const block of data.uiBlocks ?? []) handleUiBlock(block);
+        }
         messages = [
             ...messages,
             {
@@ -429,6 +427,7 @@
                 timestamp: new Date(),
                 recommendedMovies: data.recommendedMovies || [],
                 recommendedMusic: data.recommendedMusic || [],
+                uiBlocks: streamingBlocks,
             },
         ];
         if (data.rateLimit) {
@@ -477,6 +476,7 @@
     async function sendNonStreamingFallback(
         userMessage: string,
         history: Array<{ role: 'user' | 'assistant'; content: string }>,
+        origin: aiApi.AssistantTurnOrigin,
     ) {
         // The fallback request cannot be aborted (plain JSON POST) — drop the
         // streaming state so the Stop button doesn't render as a dead control.
@@ -485,6 +485,7 @@
             const { data, error: chatError } = await aiApi.sendAssistantMessage(
                 userMessage,
                 history,
+                { ui: true, origin },
             );
             if (chatError) throw new Error(chatError);
             if (data) finalizeAssistantResponse(data);
@@ -495,7 +496,13 @@
         }
     }
 
-    async function sendMessage() {
+    /**
+     * @param from `chip` for text the user did not write or see in the input
+     *   before it was sent (a follow-up button, a link's `?q=`, a retry).
+     *   Anything else, including the event a form passes, counts as typed.
+     */
+    async function sendMessage(from?: unknown) {
+        const origin: aiApi.AssistantTurnOrigin = from === 'chip' ? 'chip' : 'typed';
         if (!inputMessage.trim() || isLoading) return;
         if (inputMessage.length > MAX_MESSAGE_LENGTH) return;
 
@@ -506,11 +513,11 @@
         announceReplies = true;
 
         // Recent conversation context (the turns BEFORE this new message), so
-        // the assistant can follow up on "yes!", "the first one", etc. Capped.
-        const history = messages.slice(-10).map((msg) => ({
-            role: msg.role,
-            content: msg.content,
-        }));
+        // the assistant can follow up on "the first one", etc. Capped, and
+        // dropped entirely once the conversation sat idle for 30 minutes: an
+        // old conversation is paid for again with every round of every new
+        // question. The messages stay on screen and in the database.
+        const history = aiApi.assistantHistoryToSend(messages, 10);
 
         messages = [
             ...messages,
@@ -540,8 +547,12 @@
 
         try {
             await aiApi.sendAssistantMessageStream(
-                { message: userMessage, history },
+                { message: userMessage, history, ui: true, origin },
                 {
+                    onUi: (block) => {
+                        sawFrame = true;
+                        handleUiBlock(block);
+                    },
                     onStatus: (status) => {
                         sawFrame = true;
                         handleStreamStatus(status);
@@ -597,7 +608,7 @@
                     'Assistant stream failed pre-frame; falling back to non-streaming',
                     err,
                 );
-                await sendNonStreamingFallback(userMessage, history);
+                await sendNonStreamingFallback(userMessage, history, origin);
             } else {
                 // Transport dropped mid-stream after frames arrived — surface as error.
                 const errorMessage = err instanceof Error ? err.message : 'Unknown error';
@@ -621,7 +632,7 @@
     function retryLastMessage() {
         if (!lastFailedMessage || isLoading) return;
         inputMessage = lastFailedMessage;
-        void sendMessage();
+        void sendMessage('chip');
     }
 
     function handleKeyPress(e: KeyboardEvent) {
@@ -842,8 +853,9 @@
             {#if rateLimit}
                 <div class="flex items-center gap-2 text-sm">
                     {#if rateLimit.isAdmin}
-                        <span class="badge variant-filled-success"
-                            >{m.assistant_admin_badge()}</span>
+                        <span class="badge variant-filled-success">
+                            {m.assistant_admin_badge()}
+                        </span>
                     {/if}
                     <span class="text-surface-400">
                         {m.assistant_tokens_left_ratio({
@@ -910,6 +922,20 @@
                             onjellyfinLink={handleJellyfinLink}
                             onjellyseerrLink={handleJellyseerrLink}
                             onmovieClick={handleMovieClick} />
+                        {#if message.uiBlocks?.length}
+                            <!-- Actions to confirm or undo, a play button and
+                                 follow-up chips. Cards live in the rail below. -->
+                            <div class="flex flex-col gap-2 pl-12">
+                                <AssistantUiBlocks
+                                    blocks={message.uiBlocks}
+                                    showCards={false}
+                                    interactive={!isLoading && messageIdx === messages.length - 1}
+                                    onfollowup={(text) => {
+                                        inputMessage = text;
+                                        void sendMessage('chip');
+                                    }} />
+                            </div>
+                        {/if}
                     {/each}
 
                     <!-- Streaming bubble: progressively renders the assistant reply.
@@ -941,14 +967,16 @@
                                     <Icon
                                         src={Sparkles}
                                         class="w-5 h-5 text-primary-500 shrink-0 mt-0.5" />
-                                    <span class="font-semibold text-primary-400"
-                                        >{chatbotName}</span>
+                                    <span class="font-semibold text-primary-400">
+                                        {chatbotName}
+                                    </span>
                                 </div>
                                 {#if streamingThinking}
                                     <details class="reasoning mb-2" open>
                                         <summary
-                                            class="text-xs text-surface-400 cursor-pointer select-none"
-                                            >{m.assistant_reasoning()}</summary>
+                                            class="text-xs text-surface-400 cursor-pointer select-none">
+                                            {m.assistant_reasoning()}
+                                        </summary>
                                         <p
                                             class="reasoning-text whitespace-pre-wrap text-xs text-surface-300 mt-1">
                                             {streamingThinking}

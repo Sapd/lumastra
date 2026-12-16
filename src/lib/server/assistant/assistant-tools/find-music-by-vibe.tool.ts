@@ -38,7 +38,7 @@
 
 import {
     findMusicByVibeArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type FindMusicByVibeArgs,
 } from '../../../schemas/assistant-tools.js';
 import { embedTextQuery } from '../../services/sonic-embedding.service.js';
@@ -130,7 +130,7 @@ const SCOPE_NOTE =
     'This search matched SOUND only. It is not filtered by decade, era or genre, and this library has no reliable release-year data for music — never state or imply a release year, decade or era for these tracks.';
 
 export const findMusicByVibeTool: AssistantTool<FindMusicByVibeArgs> = {
-    name: ASSISTANT_TOOL_NAMES.FIND_MUSIC_BY_VIBE,
+    name: ASSISTANT_BACKEND_NAMES.FIND_MUSIC_BY_VIBE,
     description:
         'Search music by how it SOUNDS: timbre, instrumentation, voice, energy, tempo, production — "calm solo piano", "distorted aggressive guitar", "sparse acoustic folk with a soft male voice", "upbeat electronic dance beat". It matches the audio itself, not metadata, so restate the user\'s mood/activity as AUDIBLE QUALITIES in ENGLISH before calling ("music for cooking" -> "warm relaxed acoustic background music"; "workout" -> "fast driving high-energy beat"). It CANNOT filter by decade, era or genre name, and a bare activity or situation will not match anything. When nothing is close enough it returns no_confident_match — relay that plainly instead of guessing.',
     argsSchema: findMusicByVibeArgsSchema,

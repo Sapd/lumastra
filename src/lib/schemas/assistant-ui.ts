@@ -1,0 +1,142 @@
+// SPDX-FileCopyrightText: 2026 Denis Arnst (Sapd)
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * What the assistant can put on screen besides text, shared by server and
+ * client: card groups, pending actions the user must confirm, client actions
+ * (play, navigate), follow-up chips, and the homepage suggestion chips.
+ *
+ * The model never writes any of this. A tool returns a block; the server
+ * builds its content from rows it read through the caller's access context.
+ *
+ * @module schemas/assistant-ui
+ */
+
+import { z } from 'zod';
+import { RecommendedMovieSchema } from './assistant-types.js';
+
+export const PENDING_ACTION_KINDS = [
+    'create_request',
+    'play_on_device',
+    'watchlist',
+    'mark_watched',
+    'set_rating',
+] as const;
+export type PendingActionKind = (typeof PENDING_ACTION_KINDS)[number];
+
+export const AssistantCardsBlockSchema = z.object({
+    type: z.literal('cards'),
+    layout: z.enum(['carousel', 'list']),
+    title: z.string().max(80).optional(),
+    items: z.array(RecommendedMovieSchema).max(50),
+});
+
+/**
+ * What a card needs to say what the action is, in the user's language. The
+ * client composes the sentence from these fields; `summary` is the English
+ * fallback. Titles and names are library data and are rendered as text only.
+ */
+export const AssistantActionDisplaySchema = z.object({
+    titles: z.array(z.string().max(200)).max(20),
+    /** watchlist: add | remove */
+    op: z.enum(['add', 'remove']).optional(),
+    /** mark_watched */
+    watched: z.boolean().optional(),
+    /** set_rating: 1-10, or null for "remove the rating" */
+    rating: z.number().nullable().optional(),
+    /** play_on_device */
+    device: z.string().max(80).optional(),
+});
+export type AssistantActionDisplay = z.infer<typeof AssistantActionDisplaySchema>;
+
+/** An action that runs only when the user clicks its confirm button. */
+export const AssistantPendingActionBlockSchema = z.object({
+    type: z.literal('pending_action'),
+    id: z.string(),
+    kind: z.enum(PENDING_ACTION_KINDS),
+    summary: z.string().max(200),
+    display: AssistantActionDisplaySchema,
+    expiresAt: z.number().describe('Epoch milliseconds'),
+});
+
+/** A change that already happened, with an optional Undo (a pending action). */
+export const AssistantChangeBlockSchema = z.object({
+    type: z.literal('change'),
+    kind: z.enum(['watchlist', 'mark_watched', 'set_rating']),
+    summary: z.string().max(200),
+    display: AssistantActionDisplaySchema,
+    undoActionId: z.string().optional(),
+    undoExpiresAt: z.number().optional(),
+});
+
+export const AssistantClientActionBlockSchema = z.discriminatedUnion('action', [
+    z.object({
+        type: z.literal('client_action'),
+        action: z.literal('play'),
+        href: z.string(),
+        title: z.string().max(200),
+        /** Navigate without a click. Only set when no tool result preceded the call. */
+        auto: z.boolean(),
+    }),
+    z.object({
+        type: z.literal('client_action'),
+        action: z.literal('navigate'),
+        href: z.string(),
+    }),
+]);
+
+export const AssistantFollowupsBlockSchema = z.object({
+    type: z.literal('followups'),
+    chips: z.array(z.string().max(60)).max(4),
+});
+
+export const AssistantUiBlockSchema = z.union([
+    AssistantCardsBlockSchema,
+    AssistantPendingActionBlockSchema,
+    AssistantChangeBlockSchema,
+    AssistantClientActionBlockSchema,
+    AssistantFollowupsBlockSchema,
+]);
+export type AssistantUiBlock = z.infer<typeof AssistantUiBlockSchema>;
+export type AssistantCardsBlock = z.infer<typeof AssistantCardsBlockSchema>;
+export type AssistantPendingActionBlock = z.infer<typeof AssistantPendingActionBlockSchema>;
+export type AssistantChangeBlock = z.infer<typeof AssistantChangeBlockSchema>;
+export type AssistantClientActionBlock = z.infer<typeof AssistantClientActionBlockSchema>;
+
+/** Answer of `POST /api/assistant/actions/{id}/confirm`. */
+export const AssistantActionOutcomeSchema = z.object({
+    ok: z.boolean(),
+    code: z.string(),
+    message: z.string(),
+    effect: z.object({ type: z.literal('navigate'), href: z.string() }).optional(),
+});
+export type AssistantActionOutcome = z.infer<typeof AssistantActionOutcomeSchema>;
+
+// ---------------------------------------------------------------------------
+// Homepage chips
+// ---------------------------------------------------------------------------
+
+export const HOME_CHIP_FIXED_KEYS = [
+    'tv_tonight',
+    'surprise_me',
+    'request_something',
+    'what_to_watch',
+] as const;
+export type HomeChipFixedKey = (typeof HOME_CHIP_FIXED_KEYS)[number];
+
+export const HOME_CHIP_HISTORY_TEMPLATES = ['continue', 'similar', 'new_this_week'] as const;
+export type HomeChipHistoryTemplate = (typeof HOME_CHIP_HISTORY_TEMPLATES)[number];
+
+/**
+ * A suggestion under the homepage box. Fixed and history chips carry a key
+ * the client renders in the user's language; only AI chips carry free text.
+ */
+export type HomeChip =
+    | { kind: 'fixed'; key: HomeChipFixedKey }
+    | { kind: 'history'; template: HomeChipHistoryTemplate; title?: string }
+    | { kind: 'ai'; text: string };
+
+export interface HomeAssistantData {
+    chatbotName: string;
+    chips: HomeChip[];
+}

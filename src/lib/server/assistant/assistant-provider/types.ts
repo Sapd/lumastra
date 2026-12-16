@@ -74,6 +74,18 @@ export interface ChatRequest {
 export interface ChatUsage {
     readonly inputTokens: number;
     readonly outputTokens: number;
+    /**
+     * Prompt tokens the provider served from its prefix cache, when it says so
+     * (OpenAI-compatible `prompt_tokens_details.cached_tokens`, Anthropic
+     * `cache_read_input_tokens`). Part of `inputTokens`, not in addition to it.
+     */
+    readonly cachedInputTokens?: number;
+    /**
+     * Prompt tokens written to the prefix cache by this call
+     * (`prompt_tokens_details.created_cache_tokens`, Anthropic
+     * `cache_creation_input_tokens`).
+     */
+    readonly cacheCreationTokens?: number;
 }
 
 export interface ChatResult {

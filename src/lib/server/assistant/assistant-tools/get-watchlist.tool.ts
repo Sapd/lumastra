@@ -11,7 +11,7 @@
 
 import {
     getWatchlistArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetWatchlistArgs,
 } from '../../../schemas/assistant-tools.js';
 import { getUserWatchlistMedia } from '../../database/queries/watchlist-media.queries.js';
@@ -22,7 +22,7 @@ import { summarizeMediaForModel } from './media-summary.js';
 const DEFAULT_LIMIT = 30;
 
 export const getWatchlistTool: AssistantTool<GetWatchlistArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_WATCHLIST,
+    name: ASSISTANT_BACKEND_NAMES.GET_WATCHLIST,
     description:
         'Return the movies and shows the user has saved to their watchlist (to watch later). Use for questions like "what\'s on my watchlist" or "what did I save". Returns the saved titles as cards.',
     argsSchema: getWatchlistArgsSchema,

@@ -1,0 +1,102 @@
+<!--
+  SPDX-FileCopyrightText: 2026 Denis Arnst (Sapd)
+  SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+<!--
+  Renders what the assistant put on screen next to its text: card groups,
+  actions to confirm or undo, a play or page button, and follow-up chips.
+
+  Everything here comes from the server as structured, validated blocks
+  (`AssistantUiBlockSchema`); the model's own text never reaches this
+  component. Links are checked again before they are followed.
+-->
+<script lang="ts">
+    import * as m from '$lib/paraglide/messages.js';
+    import { resolve } from '$lib/paths';
+    import type { AssistantUiBlock } from '$lib/schemas/assistant-ui.js';
+    import type { RecommendedMovie } from '$lib/types/assistant';
+    import AssistantActionCard from './AssistantActionCard.svelte';
+    import AssistantRecommendationCard from './AssistantRecommendationCard.svelte';
+    import { isSafeAssistantHref } from './assistant-ui-text.js';
+
+    interface Props {
+        blocks: readonly AssistantUiBlock[];
+        /** Card groups are shown here; pass false where a rail already shows them. */
+        showCards?: boolean;
+        hasRequestPermission?: boolean;
+        /** Whether follow-up chips can be clicked (not while an answer is streaming). */
+        interactive?: boolean;
+        onfollowup?: (text: string) => void;
+        onplay?: (detail: { movie: RecommendedMovie }) => void;
+        onrequest?: (detail: { movie: RecommendedMovie }) => void;
+        onmovieclick?: (detail: { movie: RecommendedMovie }) => void;
+    }
+    let {
+        blocks,
+        showCards = true,
+        hasRequestPermission = true,
+        interactive = true,
+        onfollowup,
+        onplay,
+        onrequest,
+        onmovieclick,
+    }: Props = $props();
+
+    const cardKey = (movie: RecommendedMovie, index: number): string =>
+        `${movie.externalIds?.internal ?? movie.title}-${movie.mediaType}-${index}`;
+</script>
+
+{#each blocks as block, blockIndex (blockIndex)}
+    {#if block.type === 'cards'}
+        {#if showCards && block.items.length > 0}
+            <section class="assistant-cards" data-testid="assistant-card-group">
+                {#if block.title}
+                    <h3 class="text-sm font-semibold text-surface-200 mb-2">{block.title}</h3>
+                {/if}
+                <div
+                    class={block.layout === 'list'
+                        ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2'
+                        : 'flex gap-2 overflow-x-auto pb-2'}>
+                    {#each block.items as movie, movieIndex (cardKey(movie, movieIndex))}
+                        <AssistantRecommendationCard
+                            {movie}
+                            {hasRequestPermission}
+                            {onplay}
+                            {onrequest}
+                            onclick={onmovieclick} />
+                    {/each}
+                </div>
+            </section>
+        {/if}
+    {:else if block.type === 'pending_action' || block.type === 'change'}
+        <AssistantActionCard {block} />
+    {:else if block.type === 'client_action'}
+        {#if isSafeAssistantHref(block.action, block.href)}
+            <a
+                href={resolve(block.href)}
+                class="btn btn-sm variant-filled-primary w-fit"
+                data-testid="assistant-client-action">
+                {block.action === 'play'
+                    ? m.assistant_play_title({ title: block.title })
+                    : m.assistant_open_page({ page: block.href })}
+            </a>
+        {/if}
+    {:else if block.type === 'followups'}
+        <div
+            class="flex flex-wrap gap-2"
+            role="group"
+            aria-label={m.assistant_followups_label()}
+            data-testid="assistant-followups">
+            {#each block.chips as chip (chip)}
+                <button
+                    type="button"
+                    class="btn btn-sm variant-ghost-surface rounded-full"
+                    disabled={!interactive}
+                    onclick={() => onfollowup?.(chip)}>
+                    {chip}
+                </button>
+            {/each}
+        </div>
+    {/if}
+{/each}

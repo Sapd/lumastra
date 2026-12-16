@@ -25,6 +25,7 @@
     import UserMenuPopover from '$lib/components/user-menu/UserMenuPopover.svelte';
     import LibrarySetupNotice from '$lib/components/LibrarySetupNotice.svelte';
     import PinnedAnnouncementsBanner from '$lib/components/PinnedAnnouncementsBanner.svelte';
+    import HomeAssistantBox from '$lib/components/home-assistant/HomeAssistantBox.svelte';
     import YearInReviewLauncher from '$lib/components/year-in-review/YearInReviewLauncher.svelte';
     import Search from '$lib/Search.svelte';
     import UpcomingEpisodes from '$lib/UpcomingEpisodes.svelte';
@@ -1061,8 +1062,9 @@
                         <button class="hero-btn" onclick={openSearch} aria-label={btn.label}>
                             {@render heroIcon()}
                             <span class="hidden sm:inline">{btn.label}</span>
-                            <span class="hero-btn__hint hidden sm:inline"
-                                >{usesCommandKey ? '(⌘F)' : m.shortcut_ctrl_f()}</span>
+                            <span class="hero-btn__hint hidden sm:inline">
+                                {usesCommandKey ? '(⌘F)' : m.shortcut_ctrl_f()}
+                            </span>
                         </button>
                     {:else if btn.action === 'browse'}
                         <a class="hero-btn" href={resolve('/browse')} aria-label={btn.label}>
@@ -1106,8 +1108,9 @@
                 <button class="hero-btn" onclick={openSearch} aria-label={m.search()}>
                     <Icon src={MagnifyingGlass} class="hero-btn__icon" />
                     <span class="hidden sm:inline">{m.search()}</span>
-                    <span class="hero-btn__hint hidden sm:inline"
-                        >{usesCommandKey ? '(⌘F)' : m.shortcut_ctrl_f()}</span>
+                    <span class="hero-btn__hint hidden sm:inline">
+                        {usesCommandKey ? '(⌘F)' : m.shortcut_ctrl_f()}
+                    </span>
                 </button>
                 <a class="hero-btn" href={resolve('/browse')} aria-label={m.browse()}>
                     <Icon src={RectangleGroup} class="hero-btn__icon" />
@@ -1119,8 +1122,9 @@
                         href={resolve(JELLYFIN_CONNECT_URL)}
                         aria-label={m.settings_connections_connect_client()}>
                         <Icon src={ServerStack} class="hero-btn__icon" />
-                        <span class="hidden sm:inline"
-                            >{m.settings_connections_connect_client()}</span>
+                        <span class="hidden sm:inline">
+                            {m.settings_connections_connect_client()}
+                        </span>
                     </a>
                 {/if}
                 {#if showMoviesAndShows}
@@ -1225,6 +1229,18 @@
             {/if}
         </div>
 
+        <!-- Assistant box: directly under the hero controls, above the pinned
+             announcements. Rendered only when the server says this user gets it
+             (feature on, not an age-restricted profile, chat provider
+             answering); otherwise there is no slot at all, not an empty one.
+             Its slot has a fixed height and its panel is an overlay, so
+             opening it never moves the content below. -->
+        {#if data.homeAssistant}
+            <div class="ml-8 mr-4 mt-3">
+                <HomeAssistantBox data={data.homeAssistant} />
+            </div>
+        {/if}
+
         <!-- Pinned admin announcements: same "below-hero" content band as the
              plugin banner slot just below (directly under the hero + nav
              buttons, above the widget grid — so above Active Streams and
@@ -1264,12 +1280,15 @@
                     {m.home_tmdb_nudge_text()}
                     <a
                         href={url('/admin/settings/providers')}
-                        class="text-primary-400 hover:text-primary-300 ml-1"
-                        >{m.home_tmdb_nudge_link()}</a>
+                        class="text-primary-400 hover:text-primary-300 ml-1">
+                        {m.home_tmdb_nudge_link()}
+                    </a>
                 </p>
                 <button
                     class="text-xs text-surface-500 hover:text-surface-300"
-                    onclick={handleDismissTmdbNudge}>{m.a11y_dismiss()}</button>
+                    onclick={handleDismissTmdbNudge}>
+                    {m.a11y_dismiss()}
+                </button>
             </div>
         {/if}
     </div>

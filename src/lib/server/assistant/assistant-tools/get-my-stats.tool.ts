@@ -17,7 +17,7 @@
 
 import {
     getMyStatsArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetMyStatsArgs,
 } from '../../../schemas/assistant-tools.js';
 import { personalStatsService } from '../../services/personal-stats.service.js';
@@ -72,7 +72,7 @@ function relabelOverview(overview: unknown): unknown {
 }
 
 export const getMyStatsTool: AssistantTool<GetMyStatsArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_MY_STATS,
+    name: ASSISTANT_BACKEND_NAMES.GET_MY_STATS,
     description:
         'The user\'s personal viewing-statistics dashboard: total watch time, peak viewing hours, completion rate, top genres & keywords, devices, streaming quality, rating breakdown, taste profile, and fun records. Use for "my stats", "my viewing habits", "what genres do I watch most", "when do I watch", "my taste", "fun facts about my watching". Optionally scope to a period: 7d/30d/90d are rolling windows, year:YYYY is a calendar year (use it for "this year"), all is all-time. For a plain "how many have I watched" count, prefer get_watch_stats.',
     argsSchema: getMyStatsArgsSchema,

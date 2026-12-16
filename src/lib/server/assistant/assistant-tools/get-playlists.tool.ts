@@ -21,7 +21,7 @@
 
 import {
     getPlaylistsArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetPlaylistsArgs,
 } from '../../../schemas/assistant-tools.js';
 import { getOwnedPlaylists, getSharedPlaylists } from '../../database/queries/playlists.queries.js';
@@ -30,7 +30,7 @@ import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } 
 import { completeResultCounts } from './result-counts.js';
 
 export const getPlaylistsTool: AssistantTool<GetPlaylistsArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_PLAYLISTS,
+    name: ASSISTANT_BACKEND_NAMES.GET_PLAYLISTS,
     description:
         "List the playlists the user owns or has been invited to (shared with them). Returns each playlist's name, type, visibility, item count, and the user's role. Does NOT include other users' playlists.",
     argsSchema: getPlaylistsArgsSchema,

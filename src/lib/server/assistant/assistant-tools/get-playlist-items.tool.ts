@@ -23,7 +23,7 @@
 
 import {
     getPlaylistItemsArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetPlaylistItemsArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -39,7 +39,7 @@ import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } 
 const DEFAULT_LIMIT = 25;
 
 export const getPlaylistItemsTool: AssistantTool<GetPlaylistItemsArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_PLAYLIST_ITEMS,
+    name: ASSISTANT_BACKEND_NAMES.GET_PLAYLIST_ITEMS,
     description:
         "List what is ON a playlist — the actual titles/tracks, not just its name. Use whenever the user asks what a playlist contains, how long it is, or whether something is on it. get_playlists gives names and counts only; NEVER describe a playlist's contents without calling this first.",
     argsSchema: getPlaylistItemsArgsSchema,

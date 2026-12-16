@@ -337,6 +337,8 @@
 /api-docs GET user  <- /api-docs/**
 /api/(modules)/assistant GET user  <- /api/assistant/**
 /api/(modules)/assistant POST user  <- /api/assistant/**
+/api/(modules)/assistant/actions/[id]/cancel POST user  <- /api/assistant/**
+/api/(modules)/assistant/actions/[id]/confirm POST user  <- /api/assistant/**
 /api/(modules)/assistant/history GET user  <- /api/assistant/**
 /api/(modules)/assistant/opener GET user  <- /api/assistant/**
 /api/(modules)/jellyfin-connect/admin/[username]/password DELETE admin-scoped  <- /api/jellyfin-connect/admin/**

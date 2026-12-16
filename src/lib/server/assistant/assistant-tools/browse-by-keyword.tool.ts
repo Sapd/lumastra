@@ -12,7 +12,7 @@
 
 import {
     browseByKeywordArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type BrowseByKeywordArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -26,7 +26,7 @@ import { summarizeMediaForModel } from './media-summary.js';
 const DEFAULT_LIMIT = 10;
 
 export const browseByKeywordTool: AssistantTool<BrowseByKeywordArgs> = {
-    name: ASSISTANT_TOOL_NAMES.BROWSE_BY_KEYWORD,
+    name: ASSISTANT_BACKEND_NAMES.BROWSE_BY_KEYWORD,
     description:
         'Find titles in the library tagged with keyword(s)/tag(s) such as "whodunit", "heist", "time travel". Pass close synonyms together (e.g. ["whodunit","murder mystery","detective"]) to widen recall — tag coverage varies per title. Exact tag match; for broad themes also consider search_library. Returns matching titles as cards.',
     argsSchema: browseByKeywordArgsSchema,

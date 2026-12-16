@@ -1,0 +1,139 @@
+// SPDX-FileCopyrightText: 2026 Denis Arnst (Sapd)
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * Decides whether a user gets the assistant box on the homepage, and with
+ * which suggestion chips.
+ *
+ * The homepage must never wait for this and never show an error for it:
+ * - nothing here waits for the model or the provider. The provider verdict
+ *   comes from a cache that refreshes in the background. With
+ *   `ASSISTANT_AI_CHIPS` on, a visit may QUEUE one background model call for
+ *   the user's suggestion chips (at most three a day); the load does not wait
+ *   for it and that render does not use its result;
+ * - chips come from caches; a miss starts a background rebuild and this
+ *   render gets the fixed chips;
+ * - anything that goes wrong means "no box", never a thrown load.
+ *
+ * Age-restricted profiles do not get the feature at all.
+ *
+ * @module server/assistant/home-assistant.service
+ */
+
+import type postgres from 'postgres';
+import type { HomeAssistantData, HomeChip } from '$lib/schemas/assistant-ui.js';
+import { cacheManager, CACHE_NAMESPACES } from '$lib/server/cache';
+import { config, features } from '$lib/server/config';
+import { getAiConfig } from '$lib/server/config/domains/ai.js';
+import type { UserContext } from '$lib/server/types.js';
+import { Logger } from '$lib/server/utils/logger';
+import {
+    buildSearchAccessContext,
+    scopedCacheKey,
+    type SearchAccessContext,
+} from '$lib/server/utils/search-access-context.js';
+import { getCachedAiChips, scheduleAiChips } from './ai-chips.service.js';
+import { getProviderHealth } from './assistant-health.js';
+import { buildHistoryChips, lastFinishedSeriesKey, mixChips } from './home-chips.service.js';
+
+const logger = Logger.for('HomeAssistant');
+
+const HISTORY_CHIPS_TTL_SECONDS = 15 * 60;
+
+interface CachedHistoryChips {
+    chips: HomeChip[];
+    /** Identifies the series finished most recently; drives AI chip regeneration. */
+    fingerprint: string;
+}
+
+const refreshing = new Set<string>();
+
+/** Rebuild the history chips in the background; at most one rebuild per key. */
+function refreshHistoryChips(
+    key: string,
+    args: { sql: postgres.Sql; user: UserContext; accessCtx: SearchAccessContext },
+): void {
+    if (refreshing.has(key)) return;
+    refreshing.add(key);
+    void (async () => {
+        try {
+            const chipArgs = { sql: args.sql, userId: args.user.userId, accessCtx: args.accessCtx };
+            const [chips, fingerprint] = await Promise.all([
+                buildHistoryChips(chipArgs),
+                lastFinishedSeriesKey(chipArgs),
+            ]);
+            await cacheManager
+                .for(CACHE_NAMESPACES.assistantHomeChips)
+                .set(
+                    key,
+                    { chips, fingerprint } satisfies CachedHistoryChips,
+                    HISTORY_CHIPS_TTL_SECONDS,
+                );
+        } catch (err) {
+            logger.debug('History chips could not be rebuilt', {
+                error: err instanceof Error ? err.message : String(err),
+            });
+        } finally {
+            refreshing.delete(key);
+        }
+    })();
+}
+
+export interface LoadHomeAssistantArgs {
+    user: UserContext | null | undefined;
+    sql: postgres.Sql | null;
+    /** UI locale of the request, for the AI-written chips. */
+    locale?: string;
+}
+
+/** The box's data, or null when this user must not see a box on this render. */
+export async function loadHomeAssistant(
+    args: LoadHomeAssistantArgs,
+): Promise<HomeAssistantData | null> {
+    try {
+        const { user, sql } = args;
+        if (!config.FEATURE_HOME_ASSISTANT || !features.aiAssistant) return null;
+        if (!user?.userId || !sql) return null;
+        if (user.isAgeRestricted) return null;
+        // Read (and, when stale, refresh in the background) only for users who
+        // could get the box. 'unknown' counts as not green.
+        if (getProviderHealth() !== 'ok') return null;
+
+        const accessCtx = await buildSearchAccessContext(sql, user);
+        const key = scopedCacheKey(`v1:history-chips:${user.userId}`, accessCtx);
+        const cached = await cacheManager
+            .for(CACHE_NAMESPACES.assistantHomeChips)
+            .get<CachedHistoryChips>(key)
+            .catch(() => null);
+        if (!cached) refreshHistoryChips(key, { sql, user, accessCtx });
+
+        // AI-written chips are an opt-in of their own: they cost model calls
+        // that no user budget accounts for.
+        const aiChipsEnabled = config.ASSISTANT_AI_CHIPS === true;
+        const aiChips = aiChipsEnabled ? await getCachedAiChips(user.userId, accessCtx) : [];
+        if (aiChipsEnabled && cached) {
+            // Only once the fingerprint is known: scheduling with a guess would
+            // spend a generation on a set that is thrown away a moment later.
+            scheduleAiChips({
+                sql,
+                userId: user.userId,
+                accessCtx,
+                fingerprint: cached.fingerprint,
+                locale: args.locale,
+            });
+        }
+
+        return {
+            chatbotName: getAiConfig().assistantName || 'Assistant',
+            chips: mixChips(cached?.chips ?? [], aiChips, {
+                liveTv: accessCtx.liveTvAllowed,
+                requests: Boolean(user.hasRequestPermission) && config.FEATURE_ASSISTANT_WRITES,
+            }),
+        };
+    } catch (err) {
+        logger.warn('Homepage assistant box unavailable', {
+            error: err instanceof Error ? err.message : String(err),
+        });
+        return null;
+    }
+}

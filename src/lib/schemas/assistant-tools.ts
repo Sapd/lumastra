@@ -35,10 +35,47 @@ const toolMediaTypeSchema = z.enum(['movie', 'tv']);
 // ============================================================================
 
 /**
- * Canonical tool names. The dispatch loop, registry, and OpenAI tool
- * definitions all key off these exact strings.
+ * Canonical names of the tools the model is offered. The dispatch loop, the
+ * registry and the tool definitions all key off these exact strings.
+ *
+ * The set was merged on 2026-12-16 (homepage assistant): fewer tools with
+ * clearer borders, because a small model picks badly among many overlapping
+ * ones. The former tools still exist as unregistered backends, see
+ * {@link ASSISTANT_BACKEND_NAMES}.
  */
 export const ASSISTANT_TOOL_NAMES = {
+    // Read
+    SEARCH_MEDIA: 'search_media',
+    SEARCH_MUSIC: 'search_music',
+    SEARCH_BOOKS: 'search_books',
+    GET_DETAILS: 'get_details',
+    SIMILAR_TO: 'similar_to',
+    GET_RECOMMENDATIONS: 'get_recommendations',
+    GET_HISTORY: 'get_history',
+    GET_LISTS: 'get_lists',
+    TV_GUIDE: 'tv_guide',
+    CHECK_AVAILABILITY: 'check_availability',
+    BUILD_WATCH_PLAN: 'build_watch_plan',
+    LIST_PEOPLE_AND_DEVICES: 'list_people_and_devices',
+    GET_ACTIVE_STREAMS: 'get_active_streams',
+    // UI
+    SHOW_CARDS: 'show_cards',
+    SUGGEST_FOLLOWUPS: 'suggest_followups',
+    NAVIGATE: 'navigate',
+    // Actions (all behind FEATURE_ASSISTANT_WRITES)
+    PLAY: 'play',
+    EDIT_WATCHLIST: 'edit_watchlist',
+    MARK_WATCHED: 'mark_watched',
+    SET_RATING: 'set_rating',
+    CREATE_REQUEST: 'create_request',
+} as const;
+
+/**
+ * Names of the former, finer-grained tools. They are no longer offered to the
+ * model: each is the implementation behind one branch of a merged tool and
+ * keeps its own unit test. The strings are labels for logs only.
+ */
+export const ASSISTANT_BACKEND_NAMES = {
     SEARCH_LIBRARY: 'search_library',
     FIND_MEDIA: 'find_media',
     BUILD_WATCH_PLAN: 'build_watch_plan',
@@ -229,36 +266,25 @@ export type FindMediaArgs = z.infer<typeof findMediaArgsSchema>;
 /** A bounded, server-built watchlist/marathon from real library candidates. */
 export const buildWatchPlanArgsSchema = z.object({
     targetMinutes: z.number().int().min(20).max(1440).describe('Total time budget in minutes.'),
-    itemCount: z
-        .number()
-        .int()
-        .min(1)
-        .max(12)
-        .optional()
-        .describe('Maximum titles to include (default 3).'),
-    mediaType: toolMediaTypeSchema.optional().describe('Restrict to movies or TV shows.'),
+    itemCount: z.number().int().min(1).max(12).optional().describe('Default 3.'),
+    mediaType: toolMediaTypeSchema.optional(),
     genres: z
         .array(z.string().min(2).max(40))
         .max(6)
         .optional()
-        .describe('Optional English TMDB genres; titles may match any one.'),
+        .describe('English genres; any match counts.'),
     minRtRating: z
         .number()
         .int()
         .min(0)
         .max(100)
         .optional()
-        .describe('Optional minimum Rotten Tomatoes critic score, 0-100.'),
-    minImdbRating: z
-        .number()
-        .min(0)
-        .max(10)
-        .optional()
-        .describe('Optional minimum IMDb rating, 0-10.'),
+        .describe('Rotten Tomatoes critics, percent 0-100.'),
+    minImdbRating: z.number().min(0).max(10).optional().describe('IMDb, 0-10.'),
     selectionMode: z
         .enum(['best_rated', 'diverse'])
         .optional()
-        .describe('Use diverse to avoid repeating the same genre mix.'),
+        .describe('diverse = deliberately different picks.'),
 });
 export type BuildWatchPlanArgs = z.infer<typeof buildWatchPlanArgsSchema>;
 
@@ -525,6 +551,13 @@ export type FindByPersonArgs = z.infer<typeof findByPersonArgsSchema>;
  */
 export const getSeriesEpisodesArgsSchema = z.object({
     title: z.string().min(1).max(200).describe('Title of the series.'),
+    year: z
+        .number()
+        .int()
+        .min(1880)
+        .max(2100)
+        .optional()
+        .describe('Release year, to tell a remake from the original.'),
     season: z
         .number()
         .int()
@@ -730,25 +763,10 @@ export const getRecommendationsArgsSchema = z.object({
         .string()
         .max(120)
         .optional()
-        .describe(
-            'Optional mood/vibe/theme to steer the picks, e.g. "cozy", "intense thriller", "feel-good". Omit to base it purely on the user\'s taste.',
-        ),
-    mediaType: toolMediaTypeSchema
-        .optional()
-        .describe('Restrict to "movie" or "tv". Omit for both.'),
-    includeWatched: z
-        .boolean()
-        .optional()
-        .describe(
-            'Set true ONLY when the user explicitly wants rewatch suggestions or titles they have already seen. Omit (default) to recommend only unwatched titles.',
-        ),
-    limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(12)
-        .optional()
-        .describe('Maximum number of recommendations (default 8).'),
+        .describe('Optional mood or theme, e.g. "cozy", "intense thriller".'),
+    mediaType: toolMediaTypeSchema.optional(),
+    includeWatched: z.boolean().optional().describe('true ONLY for rewatch ideas.'),
+    limit: z.number().int().min(1).max(12).optional().describe('Default 8.'),
 });
 export type GetRecommendationsArgs = z.infer<typeof getRecommendationsArgsSchema>;
 

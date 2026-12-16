@@ -14,7 +14,7 @@
 
 import {
     getMyRequestsArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetMyRequestsArgs,
 } from '../../../schemas/assistant-tools.js';
 import { jellyseerrClient } from '../../jellyseerr.js';
@@ -28,7 +28,7 @@ import { resultCounts } from './result-counts.js';
 const JELLYSEERR_PAGE_SIZE = 100;
 
 export const getMyRequestsTool: AssistantTool<GetMyRequestsArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_MY_REQUESTS,
+    name: ASSISTANT_BACKEND_NAMES.GET_MY_REQUESTS,
     description:
         'List the user\'s OWN media requests that have become available to watch ("are my requests ready?"). Returns the titles the user requested that are now available. If request management is not configured, this returns nothing.',
     argsSchema: getMyRequestsArgsSchema,

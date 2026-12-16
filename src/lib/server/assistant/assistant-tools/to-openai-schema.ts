@@ -25,6 +25,27 @@ const isObject = (v: unknown): v is JsonObject =>
     typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
+ * Bounds that are validated on our side but not sent to the model.
+ *
+ * Every tool schema is resent with every model round. The length and range
+ * keywords are a large share of that text and tell the model little: where a
+ * bound matters ("1 to 10", "24-hour HH:MM") the argument's description says
+ * so in words. The Zod schema still enforces all of them when the call comes
+ * back, and a violation is returned to the model as a validation error.
+ */
+const SIZE_KEYWORDS = [
+    'minLength',
+    'maxLength',
+    'minimum',
+    'maximum',
+    'exclusiveMinimum',
+    'exclusiveMaximum',
+    'minItems',
+    'maxItems',
+    'pattern',
+] as const;
+
+/**
  * Recursively replace `{ $ref: '#/$defs/X' }` nodes with the inlined
  * definition body (dropping the non-standard `id` keyword), then remove the
  * top-level `$defs` and `$schema`. Defensive: our first-party tool schemas
@@ -51,8 +72,14 @@ function inlineDefs(root: JsonObject): JsonObject {
         const out: JsonObject = {};
         for (const [k, v] of Object.entries(node)) {
             if (k === '$defs' || k === '$schema') continue;
-            out[k] = walk(v);
+            // `properties` maps argument NAMES to schemas: an argument may be
+            // called `pattern` or `maximum`, so its keys are never keywords.
+            out[k] =
+                k === 'properties' && isObject(v)
+                    ? Object.fromEntries(Object.entries(v).map(([name, sub]) => [name, walk(sub)]))
+                    : walk(v);
         }
+        for (const keyword of SIZE_KEYWORDS) delete out[keyword];
         return out;
     };
 

@@ -4,7 +4,7 @@
 /** Consent-gated household watch history for the AI assistant. */
 
 import {
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     getSharedWatchHistoryArgsSchema,
     type GetSharedWatchHistoryArgs,
 } from '../../../schemas/assistant-tools.js';
@@ -14,7 +14,7 @@ import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } 
 import { resultCounts } from './result-counts.js';
 
 export const getSharedWatchHistoryTool: AssistantTool<GetSharedWatchHistoryArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_SHARED_WATCH_HISTORY,
+    name: ASSISTANT_BACKEND_NAMES.GET_SHARED_WATCH_HISTORY,
     description:
         "Returns one other household member's watched titles, but only when that person has opted into the server's social-sharing audience. Use for requests such as 'what has Alex watched?' or 'find something neither Alex nor I have seen'. Never use it to probe users who were not named by the user.",
     argsSchema: getSharedWatchHistoryArgsSchema,

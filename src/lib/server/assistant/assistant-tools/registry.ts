@@ -14,42 +14,26 @@
 
 import type { AssistantTool } from './types.js';
 import { ASSISTANT_TOOL_NAMES as N } from '../../../schemas/assistant-tools.js';
-import { searchLibraryTool } from './search-library.tool.js';
-import { findMediaTool } from './find-media.tool.js';
-import { buildWatchPlanTool } from './build-watch-plan.tool.js';
-import { analyzeViewingHistoryTool } from './analyze-viewing-history.tool.js';
-import { checkAvailabilityTool } from './check-availability.tool.js';
-import { getMyRatingsTool } from './get-my-ratings.tool.js';
-import { getWatchHistoryTool } from './get-watch-history.tool.js';
-import { getSharedWatchHistoryTool } from './get-shared-watch-history.tool.js';
-import { getWatchStatsTool } from './get-watch-stats.tool.js';
-import { getWatchlistTool } from './get-watchlist.tool.js';
-import { searchMusicTool } from './search-music.tool.js';
-import { getDetailsTool } from './get-details.tool.js';
-import { getLibrariesTool } from './get-libraries.tool.js';
-import { getPlaylistsTool } from './get-playlists.tool.js';
-import { getPlaylistItemsTool } from './get-playlist-items.tool.js';
-import { getMyRequestsTool } from './get-my-requests.tool.js';
-import { browseByKeywordTool } from './browse-by-keyword.tool.js';
-import { browseByGenreTool } from './browse-by-genre.tool.js';
-import { findByPersonTool } from './find-by-person.tool.js';
-import { getSeriesEpisodesTool } from './get-series-episodes.tool.js';
-import { getUpcomingReleasesTool } from './get-upcoming-releases.tool.js';
+import { searchMediaTool } from './search-media.tool.js';
+import { buildSearchMusicTool } from './music.tool.js';
+import { buildSearchBooksTool } from './books.tool.js';
+import { buildGetDetailsTool } from './details.tool.js';
+import { similarToTool } from './similar-to.tool.js';
 import { getRecommendationsTool } from './get-recommendations.tool.js';
-import { getTopMusicTool } from './get-top-music.tool.js';
-import { getMusicPicksTool } from './get-music-picks.tool.js';
-import { findMusicByVibeTool } from './find-music-by-vibe.tool.js';
-import { whatsOnTvTool } from './whats-on-tv.tool.js';
-import { searchTvGuideTool } from './search-tv-guide.tool.js';
-import { searchAudiobooksTool } from './search-audiobooks.tool.js';
-import { getAudiobookProgressTool } from './get-audiobook-progress.tool.js';
-import { searchBooksTool } from './search-books.tool.js';
+import { buildGetHistoryTool } from './history.tool.js';
+import { getListsTool } from './lists.tool.js';
+import { tvGuideTool } from './tv-guide.tool.js';
+import { buildCheckAvailabilityTool } from './availability.tool.js';
+import { buildWatchPlanTool } from './build-watch-plan.tool.js';
+import { listPeopleAndDevicesTool } from './people-devices.tool.js';
 import { getActiveStreamsTool } from './get-active-streams.tool.js';
-import { getMyStatsTool } from './get-my-stats.tool.js';
-import { addToWatchlistTool } from './add-to-watchlist.tool.js';
-import { removeFromWatchlistTool } from './remove-from-watchlist.tool.js';
-import { setRatingTool } from './set-rating.tool.js';
-import { markWatchedTool } from './mark-watched.tool.js';
+import { buildShowCardsTool, type CardBuilder } from './show-cards.tool.js';
+import { suggestFollowupsTool } from './suggest-followups.tool.js';
+import { navigateTool } from './navigate.tool.js';
+import { buildPlayTool } from './play.tool.js';
+import { editWatchlistTool } from './edit-watchlist.tool.js';
+import { markWatchedItemsTool } from './mark-watched-items.tool.js';
+import { setRatingMergedTool } from './rate.tool.js';
 import { createRequestTool } from './create-request.tool.js';
 
 /**
@@ -57,28 +41,26 @@ import { createRequestTool } from './create-request.tool.js';
  * asking. These are the ONLY tools offered on a shared surface (the plugin
  * `ctx.ai` bridge, whose answer is published to a room other people read and
  * whose prompt includes text other people wrote). Everything else — personal
- * reads (ratings, history, watchlist, playlists, requests, progress, stats,
- * taste-based picks), cross-user reads, operational reads and every write — is
- * deliberately absent, and a tool missing from this set is excluded, so a new
- * tool is private until someone lists it here.
+ * reads (history, lists, taste-based picks), cross-user reads, operational
+ * reads, the UI tools and every write — is deliberately absent, and a tool
+ * missing from this set is excluded, so a new tool is private until someone
+ * lists it here.
+ *
+ * Several of these are merged tools with a personal branch (`search_music`
+ * top/picks, `get_details` episode progress, `check_availability` "my shows").
+ * On a shared surface they are BUILT with that branch switched off, see
+ * `buildAssistantTools`; being in this set does not expose the branch.
  *
  * `shared-surface.test.ts` enumerates every tool name against this set.
  */
 export const SHARED_SURFACE_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
-    N.SEARCH_LIBRARY,
-    N.FIND_MEDIA,
-    N.BROWSE_BY_GENRE,
-    N.BROWSE_BY_KEYWORD,
-    N.FIND_BY_PERSON,
-    N.CHECK_AVAILABILITY,
-    N.GET_DETAILS,
-    N.GET_LIBRARIES,
+    N.SEARCH_MEDIA,
     N.SEARCH_MUSIC,
-    N.FIND_MUSIC_BY_VIBE,
-    N.WHATS_ON_TV,
-    N.SEARCH_TV_GUIDE,
-    N.SEARCH_AUDIOBOOKS,
     N.SEARCH_BOOKS,
+    N.GET_DETAILS,
+    N.SIMILAR_TO,
+    N.TV_GUIDE,
+    N.CHECK_AVAILABILITY,
 ]);
 
 /**
@@ -88,16 +70,17 @@ export const SHARED_SURFACE_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
  * sees — and therefore cannot call — a tool that would return "not available".
  */
 export interface BuildAssistantToolsOptions {
-    /** Caller may view Live TV — gates `whats_on_tv` + `search_tv_guide`. */
+    /** Caller may view Live TV — gates `tv_guide`. */
     liveTvAllowed?: boolean;
-    /** Audiobookshelf configured — gates `search_audiobooks`. */
+    /** Audiobookshelf configured — audiobook branch of `search_books` and `get_history`. */
     audiobooksEnabled?: boolean;
-    /** Kavita configured — gates `search_books`. */
+    /** Kavita configured — book branch of `search_books`. */
     booksEnabled?: boolean;
     /** Caller may view active streams — gates `get_active_streams`. */
     streamsViewable?: boolean;
     /**
-     * Caller may view the release calendar — gates `get_upcoming_releases`.
+     * Caller may view the release calendar — the `upcoming` branch of
+     * `check_availability`.
      *
      * Mirrors `GET /api/calendar`, which 403s age-restricted profiles outright.
      * That refusal is the ACTUAL age control on this data, not the access
@@ -114,14 +97,13 @@ export interface BuildAssistantToolsOptions {
     calendarViewable?: boolean;
     /** Operator enabled social sharing and caller may use social assistant data. */
     socialWatchHistoryViewable?: boolean;
-    /** Personal stats enabled — gates `get_my_stats`. */
+    /** Personal stats enabled — the dashboard behind `get_history` kind "stats". */
     personalStatsEnabled?: boolean;
-    /** CLAP text-to-sound search configured (`features.textToSound`) — gates `find_music_by_vibe`. */
+    /** CLAP text-to-sound search configured (`features.textToSound`) — `search_music` mode "vibe". */
     textToSoundEnabled?: boolean;
     /**
      * Operator enabled `FEATURE_ASSISTANT_WRITES` AND this run may mutate user
-     * state — gates `add_to_watchlist`, `remove_from_watchlist`, `set_rating`
-     * and `mark_watched`.
+     * state — gates `edit_watchlist`, `mark_watched`, `set_rating` and `play`.
      *
      * False for the plugin `ctx.ai` bridge, and the tools are then ABSENT rather
      * than refusing: nothing stops a plugin's prompt from steering the model
@@ -145,69 +127,73 @@ export interface BuildAssistantToolsOptions {
      * {@link SHARED_SURFACE_TOOL_NAMES}, whatever the other gates say.
      */
     sharedSurface?: boolean;
+    /**
+     * Device remote control is enabled — gates `list_people_and_devices` and
+     * the device branch of `play` (both also need `writeActionsEnabled`).
+     */
+    devicesEnabled?: boolean;
+    /**
+     * Turns scoped rows into client cards. When given (and the surface is not
+     * shared), the UI tools `show_cards`, `suggest_followups` and `navigate`
+     * are offered. The plugin bridge has no client to render them.
+     */
+    cardBuilder?: CardBuilder;
 }
 
 /**
  * Build the ordered list of tools the assistant may call. Order is the order
  * the model sees them in the `tools` array (search first — it's primary).
  *
- * Capability-gated tools are appended only when their gate in `opts` is set, so
- * a user without Live TV access is not offered the Live TV tools at all.
+ * A tool, or one branch of a merged tool, that the caller may not use is
+ * absent rather than refusing: the model never sees — and therefore cannot
+ * call — something that would only answer "not available".
  */
 export function buildAssistantTools(opts: BuildAssistantToolsOptions = {}): AssistantTool[] {
+    const personal = !opts.sharedSurface;
     const tools: AssistantTool[] = [
+        searchMediaTool,
+        similarToTool,
+        buildGetDetailsTool({ personal }),
+        buildCheckAvailabilityTool({ calendar: Boolean(opts.calendarViewable), personal }),
         getRecommendationsTool,
-        searchLibraryTool,
-        findMediaTool,
         buildWatchPlanTool,
-        analyzeViewingHistoryTool,
-        browseByGenreTool,
-        browseByKeywordTool,
-        findByPersonTool,
-        checkAvailabilityTool,
-        getDetailsTool,
-        getSeriesEpisodesTool,
-        getWatchlistTool,
-        getMyRatingsTool,
-        getWatchHistoryTool,
-        getWatchStatsTool,
-        getLibrariesTool,
-        getPlaylistsTool,
-        getPlaylistItemsTool,
-        getMyRequestsTool,
-        searchMusicTool,
-        getTopMusicTool,
-        getMusicPicksTool,
+        buildGetHistoryTool({
+            audiobooks: Boolean(opts.audiobooksEnabled),
+            personalStats: Boolean(opts.personalStatsEnabled),
+            shared: Boolean(opts.socialWatchHistoryViewable),
+        }),
+        getListsTool,
+        buildSearchMusicTool({ vibe: Boolean(opts.textToSoundEnabled), personal }),
     ];
 
+    if (opts.audiobooksEnabled || opts.booksEnabled) {
+        tools.push(
+            buildSearchBooksTool({
+                audiobooks: Boolean(opts.audiobooksEnabled),
+                books: Boolean(opts.booksEnabled),
+            }),
+        );
+    }
     if (opts.liveTvAllowed) {
-        tools.push(whatsOnTvTool, searchTvGuideTool);
-    }
-    if (opts.audiobooksEnabled) {
-        tools.push(searchAudiobooksTool, getAudiobookProgressTool);
-    }
-    if (opts.booksEnabled) {
-        tools.push(searchBooksTool);
+        tools.push(tvGuideTool);
     }
     if (opts.streamsViewable) {
         tools.push(getActiveStreamsTool);
     }
-    if (opts.calendarViewable) {
-        tools.push(getUpcomingReleasesTool);
+    if (opts.cardBuilder) {
+        tools.push(buildShowCardsTool(opts.cardBuilder), suggestFollowupsTool, navigateTool);
     }
-    if (opts.socialWatchHistoryViewable) {
-        tools.push(getSharedWatchHistoryTool);
-    }
-    if (opts.personalStatsEnabled) {
-        tools.push(getMyStatsTool);
-    }
-    if (opts.textToSoundEnabled) {
-        tools.push(findMusicByVibeTool);
-    }
-    // WRITE ACTIONS last: they are the least-used tools and the ones the model
-    // should reach for only on an explicit instruction.
+    // WRITE-CLASS TOOLS last: they are the least-used tools and the ones the
+    // model should reach for only on an explicit instruction.
     if (opts.writeActionsEnabled) {
-        tools.push(addToWatchlistTool, removeFromWatchlistTool, setRatingTool, markWatchedTool);
+        const devices = Boolean(opts.devicesEnabled);
+        if (devices) tools.push(listPeopleAndDevicesTool);
+        tools.push(
+            buildPlayTool({ devices }),
+            editWatchlistTool,
+            markWatchedItemsTool,
+            setRatingMergedTool,
+        );
     }
     if (opts.writeActionsEnabled && opts.requestWritesEnabled) {
         tools.push(createRequestTool);

@@ -18,6 +18,7 @@
 
 import { toUserId } from '$lib/shared/user-id.js';
 import type { UserContext } from '../../types.js';
+import type { AssistantToolContext } from './types.js';
 
 /**
  * A plain, non-admin, unrestricted caller. Override individual fields for
@@ -37,6 +38,32 @@ export function assistantTestUser(overrides: Partial<UserContext> = {}): UserCon
         isAgeRestricted: false,
         isModerator: false,
         liveTvPriority: 'low',
+        ...overrides,
+    };
+}
+
+/**
+ * A complete tool context for a plain caller who may write. Tools under test
+ * get their rows from mocked queries, so `sql` is a placeholder.
+ */
+export function assistantTestCtx(
+    overrides: Partial<AssistantToolContext> = {},
+): AssistantToolContext {
+    const user = overrides.user ?? assistantTestUser();
+    return {
+        sql: {} as never,
+        userId: user.userId,
+        userIsAdmin: false,
+        user,
+        writesAllowed: true,
+        accessCtx: {
+            username: user.username,
+            deniedGroupIds: null,
+            ageRating: null,
+            liveTvAllowed: true,
+            showUnavailableMedia: true,
+        },
+        embedQuery: async () => '[0]',
         ...overrides,
     };
 }

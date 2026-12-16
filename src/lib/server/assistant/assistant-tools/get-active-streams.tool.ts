@@ -18,7 +18,7 @@
 
 import {
     getActiveStreamsArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetActiveStreamsArgs,
 } from '../../../schemas/assistant-tools.js';
 import { searchAccessBoundary } from '../../utils/search-access-context.js';
@@ -84,9 +84,9 @@ function describeTiming(s: {
 }
 
 export const getActiveStreamsTool: AssistantTool<GetActiveStreamsArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_ACTIVE_STREAMS,
+    name: ASSISTANT_BACKEND_NAMES.GET_ACTIVE_STREAMS,
     description:
-        'Show what is being streamed right now (who is watching/listening, what, and how far in). Use for "who is watching", "what\'s being streamed", "current streams", "is anyone online", and "when will <user> finish their movie/episode" (each stream includes remainingMinutes + an estimated finish time). Respects each user\'s privacy settings.',
+        'What is being streamed right now: who, what, how far in, remaining minutes and estimated finish. Already hides private users; report only what it returns.',
     argsSchema: getActiveStreamsArgsSchema,
 
     async execute(

@@ -24,6 +24,7 @@ import { publicMovieSeriesSchema } from './common';
 import { ExternalIdsResponseSchema } from './api-responses';
 import { MediaRatingsSchema } from './api-media-responses';
 import { RecommendedMovieSchema, RecommendedMusicSchema } from './assistant-types';
+import { AssistantUiBlockSchema } from './assistant-ui';
 import { BullMQTaskStatusSchema } from './bullmq-task-types';
 import { EmbeddingSampleSchema, EmbeddingLookupResultSchema } from './admin-types';
 import { PageBlockSchema } from './api-for-you-responses';
@@ -497,6 +498,27 @@ export const ChatMessageResponseSchema = z
         recommendedMovies: z.array(RecommendedMovieSchema).describe('Recommended movies'),
         /** Recommended music (tracks/albums/artists) */
         recommendedMusic: z.array(RecommendedMusicSchema).optional().describe('Recommended music'),
+        /** Card groups, pending actions, client actions and follow-up chips (only when requested with `ui`) */
+        uiBlocks: z
+            .array(AssistantUiBlockSchema)
+            .optional()
+            .describe('UI blocks for clients that asked for them'),
+        /** Estimated size of each part of the question's input (admins only) */
+        tokenBreakdown: z
+            .object({
+                rounds: z.number(),
+                systemPrompt: z.number(),
+                toolSchemas: z.number(),
+                history: z.number(),
+                userMessage: z.number(),
+                toolResults: z.number(),
+                output: z.number(),
+                estimatedInput: z.number(),
+                cachedPromptTokens: z.number().optional(),
+                cacheCreationTokens: z.number().optional(),
+            })
+            .optional()
+            .describe('Estimated tokens per part of the request (characters / 4); admins only'),
         /** Token usage */
         usage: z
             .object({

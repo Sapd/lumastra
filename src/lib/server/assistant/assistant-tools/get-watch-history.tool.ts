@@ -7,7 +7,7 @@
 
 import {
     getWatchHistoryArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetWatchHistoryArgs,
 } from '../../../schemas/assistant-tools.js';
 import { getRecentWatchedWithTitles } from '../../database/queries/user-watch-history.queries.js';
@@ -25,7 +25,7 @@ import { resultCounts } from './result-counts.js';
  * used to be pinned open and why that was wrong.
  */
 export const getWatchHistoryTool: AssistantTool<GetWatchHistoryArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_WATCH_HISTORY,
+    name: ASSISTANT_BACKEND_NAMES.GET_WATCH_HISTORY,
     description:
         "Returns the titles the user has actually WATCHED (most recent first). Use this for questions like 'what have I watched recently?' or any personal watch-history query.",
     argsSchema: getWatchHistoryArgsSchema,

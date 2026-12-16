@@ -8,7 +8,7 @@
  */
 
 import {
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     findMediaArgsSchema,
     type FindMediaArgs,
 } from '../../../schemas/assistant-tools.js';
@@ -36,7 +36,7 @@ function requestedRatingSources(args: FindMediaArgs): string[] {
 }
 
 export const findMediaTool: AssistantTool<FindMediaArgs> = {
-    name: ASSISTANT_TOOL_NAMES.FIND_MEDIA,
+    name: ASSISTANT_BACKEND_NAMES.FIND_MEDIA,
     description:
         'Find accessible movie/TV candidates using objective filters: genre, release years, runtime, critic/audience ratings, and the CALLING user\'s watched/unwatched state. Ratings use DIFFERENT scales — Rotten Tomatoes critic and audience scores are percentages (0-100), IMDb is 0-10. Use for "a 90 minute comedy from the 2000s I have not watched" or "well-reviewed films I have not seen". Any rating this returns as null is one the library genuinely does not have — say so, never supply it from your own knowledge. Combine with get_shared_watch_history for a named peer.',
     argsSchema: findMediaArgsSchema,

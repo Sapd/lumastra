@@ -34,6 +34,10 @@ const TOOL_CAPABLE_MODEL_PATTERNS: readonly RegExp[] = [
     /^o4/i,
     // Anthropic Claude — all current models do native tool use.
     /^claude-/i,
+    // Qwen 3 and 4 do native tool calling (e.g. "Qwen4-35B-A3B", "Qwen3.8-27B").
+    // Older Qwen generations are not listed: set ASSISTANT_TOOLS_FORCE for them
+    // if the serving stack supports function calling.
+    /^qwen[34]/i,
 ];
 
 /**

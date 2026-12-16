@@ -11,7 +11,7 @@
 
 import {
     getMyRatingsArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetMyRatingsArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -25,7 +25,7 @@ import { resultCounts } from './result-counts.js';
 const DEFAULT_LIMIT = 20;
 
 export const getMyRatingsTool: AssistantTool<GetMyRatingsArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_MY_RATINGS,
+    name: ASSISTANT_BACKEND_NAMES.GET_MY_RATINGS,
     description:
         "Return the user's OWN star ratings (their taste profile). Use this to understand what the user likes or dislikes so you can tailor recommendations. This is NOT a search tool — it only surfaces titles the user has already rated.",
     argsSchema: getMyRatingsArgsSchema,

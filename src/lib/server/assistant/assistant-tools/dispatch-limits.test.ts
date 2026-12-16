@@ -25,11 +25,16 @@ function result(toolCalls: ChatResult['toolCalls'], text = ''): ChatResult {
     };
 }
 
-function makeTool(name: string, execute: () => void): AssistantTool {
+function makeTool(
+    name: string,
+    execute: () => void,
+    writeClass?: AssistantTool['writeClass'],
+): AssistantTool {
     return {
         name,
         description: name,
         argsSchema: z.object({}),
+        ...(writeClass ? { writeClass } : {}),
         execute: async () => {
             execute();
             return { summaryForModel: '{"ok":true}' };
@@ -103,7 +108,21 @@ describe('tool-call caps', () => {
 
     it('executes at most 3 write calls in one invocation', async () => {
         const execute = vi.fn();
-        await run(makeTool('mark_watched', execute), [result(calls('mark_watched', 6))]);
+        await run(makeTool('mark_watched', execute, 'direct'), [result(calls('mark_watched', 6))]);
         expect(execute).toHaveBeenCalledTimes(3);
+    });
+
+    it('counts proposals of confirmed-class tools against the same cap', async () => {
+        const execute = vi.fn();
+        await run(makeTool('create_request', execute, 'confirmed'), [
+            result(calls('create_request', 6)),
+        ]);
+        expect(execute).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not apply the write cap to a tool without a write class', async () => {
+        const execute = vi.fn();
+        await run(makeTool('search_media', execute), [result(calls('search_media', 6))]);
+        expect(execute).toHaveBeenCalledTimes(6);
     });
 });

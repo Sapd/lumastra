@@ -9,6 +9,7 @@
  * - Loads "What's On Now" LiveTV section for permitted users.
  */
 
+import { loadHomeAssistant } from '$lib/server/assistant/home-assistant.service.js';
 import type { PageServerLoad } from './$types';
 import { redirect } from '@sveltejs/kit';
 import { Logger } from '$lib/server/utils/logger.js';
@@ -529,6 +530,17 @@ export const load: PageServerLoad = async ({ locals, request, depends, url }) =>
         })();
 
     // Await parallel promises
+    // The assistant box under the hero: null (no slot rendered) unless the
+    // feature is on, the user may use it and the chat provider answers. It
+    // reads caches only: no model call, no provider request, and a cold chip
+    // cache is rebuilt in the background. Per-user, never part of a shared
+    // cache entry. loadHomeAssistant never throws.
+    const homeAssistantPromise = loadHomeAssistant({
+        user: locals.user,
+        sql: getDb(),
+        locale: getLocale(),
+    });
+
     const [
         liveTvSection,
         heroStateResult,
@@ -536,6 +548,7 @@ export const load: PageServerLoad = async ({ locals, request, depends, url }) =>
         sessionsResult,
         widgetOrderResult,
         pinnedAnnouncements,
+        homeAssistant,
     ] = await Promise.all([
         liveTvPromise,
         heroStatePromise,
@@ -543,6 +556,7 @@ export const load: PageServerLoad = async ({ locals, request, depends, url }) =>
         sessionsPromise,
         widgetOrderPromise,
         pinnedAnnouncementsPromise,
+        homeAssistantPromise,
     ]);
 
     return {
@@ -613,5 +627,6 @@ export const load: PageServerLoad = async ({ locals, request, depends, url }) =>
         // Empty array (never null) — the banner component renders nothing on
         // empty, so callers don't need to distinguish "no data" from "no pins".
         pinnedAnnouncements,
+        homeAssistant,
     };
 };

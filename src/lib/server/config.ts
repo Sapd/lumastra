@@ -1326,6 +1326,30 @@ export const config = {
     get FEATURE_ASSISTANT_WRITES(): boolean {
         return getBool('FEATURE_ASSISTANT_WRITES', env.FEATURE_ASSISTANT_WRITES, false);
     },
+    // The chat box under the homepage hero. Off by default: it is tuned for a
+    // server with a free, fast model, and an operator should opt into putting
+    // the assistant on the landing page.
+    get FEATURE_HOME_ASSISTANT(): boolean {
+        return getBool('FEATURE_HOME_ASSISTANT', env.FEATURE_HOME_ASSISTANT, false);
+    },
+    // AI-written suggestion chips for the homepage box: one small model call
+    // per user per day, made in the background. These calls are NOT counted
+    // against the user's message or token budget, which is why they are a
+    // separate, deliberate opt-in. Without it the box shows the fixed chips
+    // and the ones filled from the user's history (no model involved).
+    get ASSISTANT_AI_CHIPS(): boolean {
+        return getBool('ASSISTANT_AI_CHIPS', env.ASSISTANT_AI_CHIPS, false);
+    },
+    // Upper bound for how many rows one assistant media tool call may return.
+    // Raise it only for a model with a large context window.
+    get ASSISTANT_MAX_TOOL_RESULTS(): number {
+        return getNumber('ASSISTANT_MAX_TOOL_RESULTS', env.ASSISTANT_MAX_TOOL_RESULTS, 20);
+    },
+    // How many model round-trips with tool calls one assistant message may take
+    // before a final answer is forced.
+    get ASSISTANT_MAX_ROUNDS(): number {
+        return getNumber('ASSISTANT_MAX_ROUNDS', env.ASSISTANT_MAX_ROUNDS, 3);
+    },
     // Cross-user watch history is deliberately a separate, opt-in assistant
     // capability. FEATURE_SOCIAL controls existing social UI; this controls
     // whether the AI may read consented peer history at all.

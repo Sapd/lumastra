@@ -18,6 +18,11 @@ import {
     type WatchlistItem,
 } from '$lib/schemas/api-watchlist-responses';
 import { monitoredFetch } from '$lib/auth-monitor.js';
+import {
+    AssistantActionOutcomeSchema,
+    AssistantUiBlockSchema,
+    type AssistantUiBlock,
+} from '$lib/schemas/assistant-ui.js';
 import type { ExternalIds, ApiMediaTypeInput } from '$lib/types/api-common';
 import {
     RateQueueResponseSchema,
@@ -231,11 +236,64 @@ export function getAssistantRateLimit() {
 export function sendAssistantMessage(
     message: string,
     history?: Array<{ role: 'user' | 'assistant'; content: string }>,
+    options: { ui?: boolean; origin?: AssistantTurnOrigin } = {},
 ) {
     return apiPost('/api/assistant', ChatMessageResponseSchema, {
         message,
         history,
+        ...(options.ui ? { ui: true } : {}),
+        ...(options.origin ? { origin: options.origin } : {}),
     });
+}
+
+/**
+ * Where a message came from. `typed`: the user wrote it (or sent text they
+ * could read and edit in the input). `chip`: a suggestion or follow-up button,
+ * a link's `?q=`, a retry. Chip text can be written by a model, so for a chip
+ * turn the assistant changes nothing without a confirmation card. The server
+ * treats a missing or unknown value as `chip`.
+ */
+export type AssistantTurnOrigin = 'typed' | 'chip';
+
+/**
+ * Run a pending assistant action: the user clicked Confirm (or Undo) on its
+ * card. Only ever call this from that click.
+ */
+export function confirmAssistantAction(id: string) {
+    return apiPost(
+        `/api/assistant/actions/${encodeURIComponent(id)}/confirm`,
+        AssistantActionOutcomeSchema,
+    );
+}
+
+/** Drop a pending assistant action the user decided against. */
+export function cancelAssistantAction(id: string) {
+    return apiPost(
+        `/api/assistant/actions/${encodeURIComponent(id)}/cancel`,
+        z.object({ cancelled: z.boolean() }),
+    );
+}
+
+/**
+ * How long a conversation may sit idle before the next question starts fresh
+ * (sends no earlier turns). An old conversation is paid for again with every
+ * model round of every later question; the stored messages are not touched.
+ */
+export const ASSISTANT_IDLE_RESET_MS = 30 * 60 * 1000;
+
+/**
+ * The earlier turns to send with a new question: the last `maxTurns`, or none
+ * when the most recent one is older than {@link ASSISTANT_IDLE_RESET_MS}.
+ */
+export function assistantHistoryToSend(
+    turns: ReadonlyArray<{ role: 'user' | 'assistant'; content: string; timestamp?: Date }>,
+    maxTurns: number,
+    now: number = Date.now(),
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+    const last = turns[turns.length - 1];
+    if (!last) return [];
+    if (last.timestamp && now - last.timestamp.getTime() > ASSISTANT_IDLE_RESET_MS) return [];
+    return turns.slice(-maxTurns).map((turn) => ({ role: turn.role, content: turn.content }));
 }
 
 /**
@@ -261,6 +319,9 @@ export function getAssistantHistory(limit = 50, after?: string) {
 export interface AssistantStreamPayload {
     message: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    /** This client renders UI blocks and lets the user confirm pending actions. */
+    ui?: boolean;
+    origin?: AssistantTurnOrigin;
 }
 
 /** `status` frame payload — either a model round or a tool invocation. */
@@ -282,6 +343,8 @@ export interface AssistantStreamHandlers {
     onStatus?: (status: AssistantStreamStatus) => void;
     onText?: (delta: string) => void;
     onThinking?: (delta: string) => void;
+    /** A card group, pending action, client action or follow-up chips to render. */
+    onUi?: (block: AssistantUiBlock) => void;
     /** Terminal success — the authoritative, schema-validated response. */
     onDone?: (data: ChatMessageResponse) => void;
     /** Terminal failure delivered in-band (HTTP-status rejection or `error` frame). */
@@ -354,6 +417,12 @@ function dispatchAssistantFrame(frame: string, handlers: AssistantStreamHandlers
         case 'thinking':
             handlers.onThinking?.(typeof record.delta === 'string' ? record.delta : '');
             break;
+        case 'ui': {
+            // Validated here: nothing reaches a component that is not a known block.
+            const block = AssistantUiBlockSchema.safeParse(data);
+            if (block.success) handlers.onUi?.(block.data);
+            break;
+        }
         case 'done': {
             // Validate the terminal payload with the SAME schema sendAssistantMessage
             // uses. Fail-open (mirrors the shared client) so a schema drift doesn't

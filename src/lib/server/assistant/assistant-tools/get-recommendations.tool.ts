@@ -14,7 +14,7 @@
 
 import {
     getRecommendationsArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetRecommendationsArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -30,9 +30,9 @@ const DEFAULT_LIMIT = 8;
 const LIKED_RATING_MIN = 7;
 
 export const getRecommendationsTool: AssistantTool<GetRecommendationsArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_RECOMMENDATIONS,
+    name: ASSISTANT_BACKEND_NAMES.GET_RECOMMENDATIONS,
     description:
-        'Personalized recommendations for open-ended requests like "what should I watch today" or "surprise me", when the user has NOT named a specific title or theme to search. Uses the user\'s own ratings to tailor picks (an optional mood steers the vibe). Returns available titles as cards.',
+        'Personal picks for an open request ("what should I watch", "surprise me", a mood) when no title or theme was named. Unwatched titles by default.',
     argsSchema: getRecommendationsArgsSchema,
 
     async execute(

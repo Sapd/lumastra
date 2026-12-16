@@ -18,7 +18,7 @@
 
 import {
     whatsOnTvArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type WhatsOnTvArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -82,7 +82,7 @@ function fmtProgram(p: ProgramRow): {
 }
 
 export const whatsOnTvTool: AssistantTool<WhatsOnTvArgs> = {
-    name: ASSISTANT_TOOL_NAMES.WHATS_ON_TV,
+    name: ASSISTANT_BACKEND_NAMES.WHATS_ON_TV,
     description:
         'Live TV: what is on now (and next). Pass a channel name ("ZDF", "Das Erste") to get that channel\'s current + upcoming programs; omit it to list what is airing right now across the user\'s channels. Use for "what\'s on ZDF", "what\'s on TV right now".',
     argsSchema: whatsOnTvArgsSchema,

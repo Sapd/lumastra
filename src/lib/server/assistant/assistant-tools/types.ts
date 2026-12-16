@@ -21,6 +21,7 @@ import type { SearchAccessContext } from '../../utils/search-access-context.js';
 import type { UserContext } from '../../types.js';
 import type { AssistantMovieRow } from '../../database/queries/assistant-rag.queries.js';
 import type { RecommendedMusic } from '../../../schemas/assistant-types.js';
+import type { AssistantUiBlock } from '../../../schemas/assistant-ui.js';
 
 /**
  * Minimal logger surface tools may use. Optional so tools stay unit-testable
@@ -89,18 +90,30 @@ export interface AssistantToolContext {
      * Identifies ONE call to `runAssistantToolLoop` (i.e. one HTTP request /
      * user turn) — minted once by `dispatch.ts` and threaded onto every
      * tool's `ctx` for that invocation, so every round of the SAME loop call
-     * shares the same value. `create_request`'s hard confirm gate
-     * (`confirm-gate.ts`) uses it to tell "the user confirmed in a genuinely
-     * LATER turn" apart from "the model called confirmed:false then
-     * confirmed:true inside one turn" (P5).
-     *
-     * Optional because it only exists when a tool runs through the real
-     * dispatch loop — absent when a test calls `tool.execute()` directly, in
-     * which case gates keyed on it are inapplicable (there is no round/turn
-     * to compare against) and treat that as "gate does not apply here", not
-     * as an automatic pass on identity.
+     * shares the same value. Nothing gates on it any more (the two-turn
+     * confirm gate it served was replaced by pending actions the user
+     * confirms with a click); it remains for correlating a request's tool
+     * calls in logs. Absent when a test calls `tool.execute()` directly.
      */
     readonly invocationId?: string;
+    /**
+     * Set by the dispatch loop when this call was made AFTER a tool result
+     * entered the conversation (round 2 or later). Text from the library may
+     * then be steering the model, so a write-class tool must not change
+     * anything on its own: it proposes a pending action the user confirms with
+     * a click. Absent/false in round 1 and when a test calls `execute()`
+     * directly.
+     */
+    readonly confirmRequired?: boolean;
+    /**
+     * The media rows tools have returned so far in THIS request, keyed by their
+     * ref (`<primary_ext_id>:<movie|series>`). Every row came out of a query
+     * scoped by this request's access context, which is why `show_cards` may
+     * render exactly these and nothing else.
+     */
+    readonly surfaced?: ReadonlyMap<string, AssistantMovieRow>;
+    /** Upper bound for rows one media tool call may return (`ASSISTANT_MAX_TOOL_RESULTS`). */
+    readonly maxResults?: number;
 }
 
 /**
@@ -121,6 +134,12 @@ export interface AssistantToolExecuteResult {
      * from `media` (movie/tv) and returned as `recommendedMusic`.
      */
     readonly music?: RecommendedMusic[];
+    /**
+     * Things for the client to render next to the answer: card groups, pending
+     * actions, client actions, follow-up chips. Built by the tool from data it
+     * read itself; the model only ever sees `summaryForModel`.
+     */
+    readonly ui?: AssistantUiBlock[];
 }
 
 /**
@@ -129,12 +148,35 @@ export interface AssistantToolExecuteResult {
  * validator the dispatch loop applies to the model's `tool_calls.arguments`.
  */
 export interface AssistantTool<TArgs = unknown> {
-    /** Canonical tool name (see `ASSISTANT_TOOL_NAMES`). */
+    /** Canonical tool name (see `ASSISTANT_BACKEND_NAMES`). */
     readonly name: string;
     /** Human/model-facing description of when to use the tool. */
     readonly description: string;
     /** Zod schema for the tool's arguments (SSOT). */
     readonly argsSchema: z.ZodType<TArgs>;
+    /**
+     * Set on every tool that can change something for the user.
+     *
+     * - `direct`: a small, reversible edit of the caller's own data. Runs in
+     *   the turn when called in round 1; with `ctx.confirmRequired` it must
+     *   propose a pending action instead.
+     * - `confirmed`: never changes anything in the turn. It only ever
+     *   proposes a pending action, with one exception that writes nothing:
+     *   `play` without a device opens the player in the user's own browser
+     *   when they typed the request and no tool result preceded the call
+     *   (`ctx.confirmRequired` unset); otherwise it shows a Play button.
+     *
+     * The loop counts both against its per-request write cap.
+     */
+    readonly writeClass?: 'direct' | 'confirmed';
+    /**
+     * The tool only puts something on screen (cards, follow-up buttons): its
+     * result holds nothing the model needs in order to write its answer. When
+     * a round consists of such calls only AND the model wrote its answer next
+     * to them, the loop takes that text as final instead of paying another
+     * full round (system prompt, every tool schema, the history) to get it.
+     */
+    readonly uiOnly?: boolean;
     /** Execute the tool with validated args against the request context. */
     execute(args: TArgs, ctx: AssistantToolContext): Promise<AssistantToolExecuteResult>;
 }

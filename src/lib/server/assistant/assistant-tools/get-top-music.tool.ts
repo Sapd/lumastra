@@ -10,7 +10,7 @@
 
 import {
     getTopMusicArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetTopMusicArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -27,7 +27,7 @@ const DEFAULT_LIMIT = 15;
 const PERIOD_DAYS: Record<string, number> = { '7d': 7, '30d': 30, '90d': 90, '1y': 365 };
 
 export const getTopMusicTool: AssistantTool<GetTopMusicArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_TOP_MUSIC,
+    name: ASSISTANT_BACKEND_NAMES.GET_TOP_MUSIC,
     description:
         'Return the user\'s most-played MUSIC tracks (their top songs / listening history). Pass a period for "top songs this year / month / week" — 7d, 30d, 90d, 1y, or all (default, all-time). Use for "what are my top songs" or "what music do I listen to most".',
     argsSchema: getTopMusicArgsSchema,

@@ -30,7 +30,7 @@
 
 import {
     searchAudiobooksArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type SearchAudiobooksArgs,
 } from '../../../schemas/assistant-tools.js';
 import { getAudiobookEntries } from '../../database/queries/audiobook-browse.queries.js';
@@ -42,7 +42,7 @@ import { resultCounts } from './result-counts.js';
 const MAX_RESULTS = 15;
 
 export const searchAudiobooksTool: AssistantTool<SearchAudiobooksArgs> = {
-    name: ASSISTANT_TOOL_NAMES.SEARCH_AUDIOBOOKS,
+    name: ASSISTANT_BACKEND_NAMES.SEARCH_AUDIOBOOKS,
     description:
         'Search the audiobook library by title, author, or series ("do we have the Dune audiobook", "audiobooks by Brandon Sanderson"). Returns matching audiobooks. Use only for audiobooks, not e-books or movies.',
     argsSchema: searchAudiobooksArgsSchema,

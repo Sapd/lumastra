@@ -57,16 +57,32 @@ const rainTrack: TextSoundSearchRow = {
 };
 
 describe('find_music_by_vibe registry gating', () => {
-    it('is registered when textToSoundEnabled is set', () => {
-        const tools = buildAssistantTools({ textToSoundEnabled: true });
-        expect(tools.some((t) => t.name === 'find_music_by_vibe')).toBe(true);
+    const musicTool = (opts: Parameters<typeof buildAssistantTools>[0]) =>
+        buildAssistantTools(opts).find((t) => t.name === 'search_music')!;
+
+    it('is reachable as search_music mode "vibe" when textToSoundEnabled is set', () => {
+        expect(musicTool({ textToSoundEnabled: true }).description).toContain('vibe: match');
+        // It is no longer a tool of its own.
+        expect(
+            buildAssistantTools({ textToSoundEnabled: true }).some(
+                (t) => t.name === 'find_music_by_vibe',
+            ),
+        ).toBe(false);
     });
 
-    it('is absent when textToSoundEnabled is false/omitted (model cannot call it)', () => {
-        const toolsOff = buildAssistantTools({ textToSoundEnabled: false });
-        const toolsOmitted = buildAssistantTools({});
-        expect(toolsOff.some((t) => t.name === 'find_music_by_vibe')).toBe(false);
-        expect(toolsOmitted.some((t) => t.name === 'find_music_by_vibe')).toBe(false);
+    it('is not offered, and refuses without searching, when textToSoundEnabled is off', async () => {
+        for (const opts of [{ textToSoundEnabled: false }, {}]) {
+            const tool = musicTool(opts);
+            expect(tool.description).not.toContain('vibe: match');
+            const sql = (() => {
+                throw new Error('must not search');
+            }) as never;
+            const res = await tool.execute({ mode: 'vibe', query: 'calm piano' }, { sql } as never);
+            expect(JSON.parse(res.summaryForModel)).toMatchObject({
+                ok: false,
+                reason: 'not_available',
+            });
+        }
     });
 });
 

@@ -31,7 +31,8 @@ import type { RecommendedMusic } from '../../../schemas/assistant-types.js';
 import type { AssistantTool, AssistantToolContext, AssistantToolLogger } from './types.js';
 import { buildNeutralToolDefs } from './to-openai-schema.js';
 import { escapeFenceDelimiters, fenceUntrusted } from './untrusted-text.js';
-import { ASSISTANT_TOOL_NAMES } from '../../../schemas/assistant-tools.js';
+import type { AssistantUiBlock } from '../../../schemas/assistant-ui.js';
+import { mediaRef } from './write-result.js';
 import type {
     ChatProvider,
     ChatRequest,
@@ -39,23 +40,8 @@ import type {
     NeutralMessage,
 } from '../assistant-provider/types.js';
 
-/**
- * Tools that mutate the caller's own state (registry.ts's "WRITE ACTIONS").
- * `resolveToolCall` refuses any of these once at least one tool result has
- * already entered the model's context (round > 1) — see P5 in the round-gate
- * comment below. `create_request` is included even though it is deliberately
- * two-phase: its own confirm gate (confirm-gate.ts) is designed around a
- * genuinely LATER user turn (a new call to this loop, a new invocationId),
- * never a later ROUND of the same turn, so refusing it here too is not a
- * regression on any legitimate flow.
- */
-const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
-    ASSISTANT_TOOL_NAMES.ADD_TO_WATCHLIST,
-    ASSISTANT_TOOL_NAMES.REMOVE_FROM_WATCHLIST,
-    ASSISTANT_TOOL_NAMES.SET_RATING,
-    ASSISTANT_TOOL_NAMES.MARK_WATCHED,
-    ASSISTANT_TOOL_NAMES.CREATE_REQUEST,
-]);
+/** Upper bound for UI blocks one request may put on screen. */
+const MAX_UI_BLOCKS_PER_INVOCATION = 12;
 
 // Implemented in `untrusted-text.ts` (dependency-free, shared with
 // `assistant-service.ts`); re-exported because callers and tests import it here.
@@ -83,6 +69,7 @@ export type AssistantLoopEvent =
     | { readonly type: 'text'; readonly delta: string }
     | { readonly type: 'thinking'; readonly delta: string }
     | { readonly type: 'tool_start'; readonly name: string; readonly round: number }
+    | { readonly type: 'ui'; readonly block: AssistantUiBlock }
     | {
           readonly type: 'tool_end';
           readonly name: string;
@@ -101,6 +88,19 @@ export interface AssistantToolLoopOptions {
      * always the asker's own and keeps its fence.
      */
     readonly untrustedHistory?: boolean;
+    /**
+     * Text that belongs to THIS request only: today's date, the user's taste
+     * snippet, a caller's hint. Placed in a `<context>` fence at the start of
+     * the current user turn. It is not stored and not replayed as history.
+     */
+    readonly contextBlock?: string;
+    /**
+     * Treat the whole turn as if a tool result had already entered it: every
+     * write-class tool gets `confirmRequired` from round 1. Set for turns the
+     * user did not type themselves (a suggestion chip, whose text may have
+     * been written by a model).
+     */
+    readonly forceConfirm?: boolean;
     /** Recent prior turns (most recent last) for multi-turn context. */
     readonly history?: ReadonlyArray<{
         role: 'user' | 'assistant';
@@ -132,6 +132,41 @@ export interface AssistantToolLoopOptions {
     readonly onEvent?: (event: AssistantLoopEvent) => void;
 }
 
+/**
+ * Where the tokens of one question went. Estimates (characters / 4): the
+ * point is the proportion between the parts, and which of them is paid again
+ * with every round, not the provider's exact count.
+ */
+export interface AssistantTokenBreakdown {
+    /** Model round-trips. The system prompt and tool schemas are sent in each. */
+    readonly rounds: number;
+    /** One copy of the system prompt (includes the user's taste snippet). */
+    readonly systemPrompt: number;
+    /** One copy of all tool schemas. */
+    readonly toolSchemas: number;
+    /** Earlier turns sent with this question. */
+    readonly history: number;
+    /** The question itself, with the per-request context block in front of it. */
+    readonly userMessage: number;
+    /** All tool results of this question, once. */
+    readonly toolResults: number;
+    /** Everything the model wrote: answers and tool-call arguments. */
+    readonly output: number;
+    /** Sum of what was sent over all rounds. */
+    readonly estimatedInput: number;
+    /**
+     * Prompt tokens the provider read from its prefix cache, summed over the
+     * rounds. A real count from the provider, not an estimate; absent when the
+     * provider reports no cache figures. On a warm cache this approaches
+     * `rounds × (systemPrompt + toolSchemas)`.
+     */
+    readonly cachedPromptTokens?: number;
+    /** Prompt tokens the provider wrote to its prefix cache (same source). */
+    readonly cacheCreationTokens?: number;
+}
+
+const estimateTokens = (chars: number): number => Math.round(chars / 4);
+
 export interface AssistantToolLoopUsage {
     readonly inputTokens: number;
     readonly outputTokens: number;
@@ -147,6 +182,10 @@ export interface AssistantToolLoopResult {
     readonly mediaForCards: AssistantMovieRow[];
     /** De-duplicated music cards surfaced across all tool calls. */
     readonly musicForCards: RecommendedMusic[];
+    /** UI blocks the tools produced (cards, pending actions, …), in call order. */
+    readonly uiBlocks: AssistantUiBlock[];
+    /** Where this request's input went, estimated without a tokenizer. */
+    readonly breakdown: AssistantTokenBreakdown;
     /** Summed token usage across every round. */
     readonly usage: AssistantToolLoopUsage;
     /** Number of model round-trips performed. */
@@ -218,6 +257,8 @@ export async function runAssistantToolLoop(
         userMessage,
         history,
         untrustedHistory = false,
+        contextBlock,
+        forceConfirm = false,
         tools,
         ctx,
         maxCompletionTokens = DEFAULT_MAX_COMPLETION_TOKENS,
@@ -230,10 +271,13 @@ export async function runAssistantToolLoop(
     const chatOpts = signal ? { signal } : undefined;
 
     // One id per call to runAssistantToolLoop (one HTTP request / user turn),
-    // threaded onto every tool's ctx for this invocation — see P5's confirm
-    // gate (confirm-gate.ts) and AssistantToolContext.invocationId's docstring.
+    // threaded onto every tool's ctx for this invocation.
     const invocationId = randomUUID();
-    const toolCtx: AssistantToolContext = { ...ctx, invocationId };
+    // Rows tools returned so far in this request, by ref. One live map shared
+    // by every call: a tool in round N sees what rounds 1..N-1 surfaced.
+    const surfacedByRef = new Map<string, AssistantMovieRow>();
+    const uiBlocks: AssistantUiBlock[] = [];
+    const toolCtx: AssistantToolContext = { ...ctx, invocationId, surfaced: surfacedByRef };
 
     // One model round-trip. When a progress sink is attached we stream (so text
     // and thinking deltas surface live) — the resolved ChatResult is identical
@@ -291,9 +335,41 @@ export async function runAssistantToolLoop(
             // instructions (prompt-injection defense, finding F5). Escaped
             // so a message containing the literal string `</user_message>`
             // can't break out of the fence (final fix wave, 2026-09-13).
-            content: `<user_message>\n${escapeFenceDelimiters(userMessage, 'user_message')}\n</user_message>`,
+            //
+            // Per-request context goes HERE, in front of the question, and
+            // never into the system prompt: the system prompt and the tool
+            // schemas are the prefix a provider caches, and one changed byte
+            // there (a date, a user's ratings) loses the cache for everyone.
+            // The context holds library titles, so both fences are escaped
+            // in it: a title can neither close <context> nor open a second
+            // <user_message>.
+            content: `${contextBlock ? `${fenceUntrusted('context', escapeFenceDelimiters(contextBlock, 'user_message'))}\n` : ''}<user_message>\n${escapeFenceDelimiters(userMessage, 'user_message')}\n</user_message>`,
         },
     ];
+
+    // Size accounting for the per-request breakdown (characters).
+    const systemChars = systemPrompt.length;
+    const toolSchemaChars = JSON.stringify(toolDefs).length;
+    const contentChars = (list: readonly NeutralMessage[]): number =>
+        list.reduce((sum, m) => sum + ('content' in m && m.content ? m.content.length : 0), 0);
+    const historyChars = contentChars(messages.slice(0, -1));
+    const userMessageChars = contentChars(messages.slice(-1));
+    let toolResultChars = 0;
+    let outputChars = 0;
+    let cachedPromptTokens: number | undefined;
+    let cacheCreationTokens: number | undefined;
+    let inputCharsAllRounds = 0;
+    const noteModelCall = (result: ChatResult): void => {
+        if (result.usage.cachedInputTokens !== undefined) {
+            cachedPromptTokens = (cachedPromptTokens ?? 0) + result.usage.cachedInputTokens;
+        }
+        if (result.usage.cacheCreationTokens !== undefined) {
+            cacheCreationTokens = (cacheCreationTokens ?? 0) + result.usage.cacheCreationTokens;
+        }
+        outputChars +=
+            result.text.length +
+            result.toolCalls.reduce((sum, c) => sum + c.name.length + c.argumentsJson.length, 0);
+    };
 
     const mediaByKey = new Map<string, AssistantMovieRow>();
     const musicByKey = new Map<string, RecommendedMusic>();
@@ -349,6 +425,19 @@ export async function runAssistantToolLoop(
         thinking: thinkingParts.length > 0 ? thinkingParts.join('\n\n') : undefined,
         mediaForCards: orderCardsByMention(finalText),
         musicForCards: [...musicByKey.values()],
+        uiBlocks,
+        breakdown: {
+            rounds,
+            systemPrompt: estimateTokens(systemChars),
+            toolSchemas: estimateTokens(toolSchemaChars),
+            history: estimateTokens(historyChars),
+            userMessage: estimateTokens(userMessageChars),
+            toolResults: estimateTokens(toolResultChars),
+            output: estimateTokens(outputChars),
+            estimatedInput: estimateTokens(inputCharsAllRounds),
+            ...(cachedPromptTokens !== undefined ? { cachedPromptTokens } : {}),
+            ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
+        },
         usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens },
         rounds,
         toolCallCount,
@@ -368,6 +457,7 @@ export async function runAssistantToolLoop(
         readonly content: string;
         readonly media?: readonly AssistantMovieRow[];
         readonly music?: readonly RecommendedMusic[];
+        readonly ui?: readonly AssistantUiBlock[];
         /** Whether tool.execute actually ran (validation/JSON failures don't). */
         readonly executed: boolean;
     }
@@ -388,27 +478,19 @@ export async function runAssistantToolLoop(
             };
         }
 
-        // P5 (3): refuse a write tool once at least one tool result has
-        // already entered the model's context (round > 1, i.e. this is not
-        // the FIRST model round-trip of this invocation). Round 1 is the only
-        // round guaranteed to run before any tool-sourced text (which can
-        // carry an injected instruction — a hostile guide listing, overview,
-        // or an earlier round's own tool result) exists in the conversation,
-        // so it is the only round a write tool may fire from. `create_request`
-        // is a WRITE_TOOL_NAMES member too — see that set's docstring for why
-        // that does not affect its own legitimate two-turn confirm flow.
-        if (rounds > 1 && WRITE_TOOL_NAMES.has(name)) {
-            return {
-                toolCallId: toolCall.id,
-                name,
-                content: JSON.stringify({
-                    ok: false,
-                    reason: 'confirmation_required',
-                    note: `"${name}" was refused: a write tool cannot be called after a tool result has already entered this conversation. Ask the user to confirm this action, then call "${name}" again in their NEXT message.`,
-                }),
-                executed: false,
-            };
-        }
+        // P5 (3): a write-class tool may only act on its own in round 1.
+        // Round 1 is the only round guaranteed to run before any tool-sourced
+        // text exists in the conversation (a hostile guide listing, an
+        // overview, an earlier round's tool result: any of them can carry an
+        // injected instruction). From round 2 on the call still runs, but with
+        // `confirmRequired`, which obliges the tool to PROPOSE a pending action
+        // the user confirms with a click instead of changing anything.
+        // (Before 2026-12-16 the call was refused outright and the user had to
+        // repeat the request in a new message.)
+        const callCtx: AssistantToolContext = {
+            ...toolCtx,
+            confirmRequired: forceConfirm || rounds > 1,
+        };
 
         let parsedArgs: unknown;
         try {
@@ -437,7 +519,7 @@ export async function runAssistantToolLoop(
         onEvent?.({ type: 'tool_start', name, round: rounds });
         const startedAt = Date.now();
         try {
-            const toolResult = await tool.execute(validation.data, toolCtx);
+            const toolResult = await tool.execute(validation.data, callCtx);
             const ms = Date.now() - startedAt;
             onEvent?.({ type: 'tool_end', name, ok: true, ms });
             logger?.info('Assistant tool call', {
@@ -454,6 +536,7 @@ export async function runAssistantToolLoop(
                 content: toolResult.summaryForModel,
                 media: toolResult.media,
                 music: toolResult.music,
+                ui: toolResult.ui,
                 executed: true,
             };
         } catch (err) {
@@ -475,6 +558,7 @@ export async function runAssistantToolLoop(
     for (let round = 0; round < maxRounds; round++) {
         rounds = round + 1;
         onEvent?.({ type: 'round', round: rounds });
+        inputCharsAllRounds += systemChars + toolSchemaChars + JSON.stringify(messages).length;
         const result = await runModel({
             system: systemPrompt,
             messages,
@@ -484,6 +568,7 @@ export async function runAssistantToolLoop(
             suppressThinking,
         });
 
+        noteModelCall(result);
         warnIfNoUsage(result.usageMissing);
         inputTokens += result.usage.inputTokens;
         outputTokens += result.usage.outputTokens;
@@ -508,7 +593,7 @@ export async function runAssistantToolLoop(
             result.toolCalls.map((tc, index) => {
                 const overRound = index >= MAX_TOOL_CALLS_PER_ROUND;
                 const overInvocation = admittedCalls >= MAX_TOOL_CALLS_PER_INVOCATION;
-                const isWrite = WRITE_TOOL_NAMES.has(tc.name);
+                const isWrite = toolsByName.get(tc.name)?.writeClass !== undefined;
                 const overWrites = isWrite && admittedWrites >= MAX_WRITE_CALLS_PER_INVOCATION;
                 if (overRound || overInvocation || overWrites) {
                     return Promise.resolve<ToolOutcome>({
@@ -532,6 +617,13 @@ export async function runAssistantToolLoop(
             }
             for (const row of outcome.media ?? []) {
                 mediaByKey.set(mediaKey(row), row);
+                const ref = mediaRef(row);
+                if (ref) surfacedByRef.set(ref, row);
+            }
+            for (const block of outcome.ui ?? []) {
+                if (uiBlocks.length >= MAX_UI_BLOCKS_PER_INVOCATION) break;
+                uiBlocks.push(block);
+                onEvent?.({ type: 'ui', block });
             }
             for (const row of outcome.music ?? []) {
                 musicByKey.set(musicKey(row), row);
@@ -544,13 +636,31 @@ export async function runAssistantToolLoop(
                 // text (an EPG/book/guide entry, a hostile overview).
                 content: fenceToolResult(outcome.name, outcome.content),
             });
+            toolResultChars += outcome.content.length;
         }
+
+        // A round of UI-only calls next to which the model already wrote its
+        // answer: that text is the answer. Asking again would resend the whole
+        // prompt to learn nothing new (see `AssistantTool.uiOnly`).
+        const answeredAlongside =
+            result.text.trim() !== '' &&
+            outcomes.length > 0 &&
+            outcomes.every(
+                (o) =>
+                    o.executed &&
+                    toolsByName.get(o.name)?.uiOnly === true &&
+                    // …and each one really put something on screen. After a
+                    // refusal ("unknown refs") the model has to get another turn.
+                    (o.ui?.length ?? 0) > 0,
+            );
+        if (answeredAlongside) return finalize(result.text);
     }
 
     // Round cap hit while still wanting tools — force a final textual answer.
     logger?.info('Assistant tool loop hit round cap; forcing final answer', { maxRounds });
     rounds += 1;
     onEvent?.({ type: 'round', round: rounds });
+    inputCharsAllRounds += systemChars + toolSchemaChars + JSON.stringify(messages).length;
     const forced = await runModel({
         system: systemPrompt,
         messages,
@@ -561,6 +671,7 @@ export async function runAssistantToolLoop(
         maxOutputTokens: maxCompletionTokens,
         suppressThinking,
     });
+    noteModelCall(forced);
     warnIfNoUsage(forced.usageMissing);
     inputTokens += forced.usage.inputTokens;
     outputTokens += forced.usage.outputTokens;

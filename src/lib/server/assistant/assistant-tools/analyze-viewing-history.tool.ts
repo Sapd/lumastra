@@ -9,7 +9,7 @@
  */
 
 import {
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     analyzeViewingHistoryArgsSchema,
     type AnalyzeViewingHistoryArgs,
 } from '../../../schemas/assistant-tools.js';
@@ -20,7 +20,7 @@ import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } 
 import { resultCounts } from './result-counts.js';
 
 export const analyzeViewingHistoryTool: AssistantTool<AnalyzeViewingHistoryArgs> = {
-    name: ASSISTANT_TOOL_NAMES.ANALYZE_VIEWING_HISTORY,
+    name: ASSISTANT_BACKEND_NAMES.ANALYZE_VIEWING_HISTORY,
     description:
         "Analyze the caller's recorded viewing sessions. Use abandoned for titles stopped before 60%, nearly_finished for incomplete titles at 75–98%, and recent for recent sessions.",
     argsSchema: analyzeViewingHistoryArgsSchema,

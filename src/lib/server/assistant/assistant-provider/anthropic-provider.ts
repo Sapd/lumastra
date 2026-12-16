@@ -282,6 +282,8 @@ function resultFromContent(
         usage: {
             inputTokens: anthropicInputTokens(usage),
             outputTokens: usage.output_tokens,
+            cachedInputTokens: usage.cache_read_input_tokens ?? 0,
+            cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
         },
         usageMissing: false,
     };

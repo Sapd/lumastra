@@ -12,7 +12,7 @@
 
 import {
     getSeriesEpisodesArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetSeriesEpisodesArgs,
 } from '../../../schemas/assistant-tools.js';
 import { searchMediaByTitle } from '../../database/queries/assistant-rag.queries.js';
@@ -23,7 +23,7 @@ import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } 
 const MAX_LISTED = 80;
 
 export const getSeriesEpisodesTool: AssistantTool<GetSeriesEpisodesArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_SERIES_EPISODES,
+    name: ASSISTANT_BACKEND_NAMES.GET_SERIES_EPISODES,
     description:
         'List a series\' episodes with the user\'s watched/unwatched status. Use for "which episodes of X haven\'t I watched", "what\'s left to watch in X", or per-season progress. Returns the unwatched episodes plus watched/total counts.',
     argsSchema: getSeriesEpisodesArgsSchema,
@@ -35,6 +35,7 @@ export const getSeriesEpisodesTool: AssistantTool<GetSeriesEpisodesArgs> = {
         // Resolve the series via the access-scoped title search.
         const matches = await searchMediaByTitle(ctx.sql, {
             title: args.title,
+            year: args.year,
             mediaTypes: ['tv'],
             access: searchAccessBoundary(ctx.accessCtx),
         });

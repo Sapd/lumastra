@@ -4,10 +4,11 @@
 /**
  * Unit tests for the `create_request` WRITE tool.
  *
- * `requestManager` is mocked, so these cover the two-phase confirmation, the
- * refusal surface, and the duplicate guard — NOT Jellyseerr behaviour. The one
- * thing they are designed to make impossible is a submission on a call the
- * user never confirmed.
+ * The tool never submits: it checks everything that could refuse the request
+ * and stores a pending action. These tests are designed to make one thing
+ * impossible: a submission caused by anything the model does. The submission
+ * itself (dedupe, quota, request-manager outcomes) is covered in
+ * `action-executors.test.ts`.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { toUserId } from '$lib/shared/user-id.js';
@@ -35,25 +36,7 @@ vi.mock('$lib/server/middleware/valkey-rate-limit.js', () => ({
     checkRateLimit: vi.fn(),
 }));
 
-// Backs confirm-gate.ts's hard two-phase confirm (P5) — a tiny in-memory
-// stand-in for Valkey so markPendingConfirmation/isConfirmedFromEarlierInvocation
-// exercise real read/write behaviour instead of being mocked away themselves.
-// importOriginal: other modules pulled in transitively (e.g.
-// search-access-context.ts → library-group-permissions-cache.ts) call
-// subscribeToChannel() at import time, so a full replacement mock breaks them.
-const confirmStore = new Map<string, string>();
-vi.mock('$lib/server/cache/valkey.js', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('$lib/server/cache/valkey.js')>();
-    return {
-        ...actual,
-        isCoordinationValkeyReady: () => true,
-        cacheGet: vi.fn(async (key: string) => confirmStore.get(key) ?? null),
-        setEx: vi.fn(async (key: string, _seconds: number, value: string) => {
-            confirmStore.set(key, value);
-            return true;
-        }),
-    };
-});
+vi.mock('../pending-actions.js', () => ({ proposePendingAction: vi.fn() }));
 
 /**
  * `checkRateLimit` doubles as the per-title duplicate guard here. Its result
@@ -73,7 +56,8 @@ import { getExternalIdsByMediaId } from '../../database/queries/media-lookup.que
 import { requestManager } from '$lib/server/services/request-manager.service.js';
 import { checkRateLimit, peekRateLimit } from '$lib/server/middleware/valkey-rate-limit.js';
 import { createRequestTool } from './create-request.tool.js';
-import { createRequestArgsSchema } from '../../../schemas/assistant-tools.js';
+import { createRequestMergedArgsSchema } from '../../../schemas/assistant-merged-tools.js';
+import { proposePendingAction } from '../pending-actions.js';
 import { assistantTestUser } from './test-context.js';
 
 const ALICE = toUserId('a1ce0000-0000-4000-a000-000000000000');
@@ -114,7 +98,6 @@ function body(res: { summaryForModel: string }): Record<string, unknown> {
 describe('createRequestTool', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        confirmStore.clear();
         vi.mocked(requestManager.canRequest).mockReturnValue(true);
         vi.mocked(requestManager.findExistingRequest).mockResolvedValue(null);
         vi.mocked(requestManager.getRemainingQuota).mockResolvedValue(null);
@@ -124,253 +107,156 @@ describe('createRequestTool', () => {
         vi.mocked(getExternalIdsByMediaId).mockResolvedValue([
             { provider: 'tmdb', external_id: '693134' },
         ] as never);
+        vi.mocked(proposePendingAction).mockImplementation(
+            async (userId, kind, payload, summary) => ({
+                id: 'action-1',
+                userId,
+                kind,
+                payload,
+                summary,
+                createdAt: 1_000,
+                expiresAt: 301_000,
+            }),
+        );
     });
 
-    it('requires an explicit confirmed flag and rejects a model-supplied mediaId', () => {
-        expect(createRequestArgsSchema.safeParse({ title: 'Dawn' }).success).toBe(false);
-        expect(
-            createRequestArgsSchema.safeParse({ title: 'Dawn', confirmed: true, mediaId: 'x' })
-                .success,
-        ).toBe(false);
-        expect(createRequestArgsSchema.safeParse({ title: 'Dawn', confirmed: false }).success).toBe(
+    it('has no confirmed flag and rejects a model-supplied mediaId', () => {
+        expect(createRequestMergedArgsSchema.safeParse({ title: 'Dawn: Part Two' }).success).toBe(
             true,
         );
+        expect(
+            createRequestMergedArgsSchema.safeParse({ title: 'Dawn: Part Two', confirmed: true })
+                .success,
+        ).toBe(false);
+        expect(
+            createRequestMergedArgsSchema.safeParse({
+                title: 'Dawn: Part Two',
+                mediaId: ghost.media_id,
+            }).success,
+        ).toBe(false);
+        expect(createRequestTool.writeClass).toBe('confirmed');
     });
 
-    it('submits NOTHING on the unconfirmed call and names the resolved title', async () => {
-        const res = await createRequestTool.execute(
-            { title: 'Dawn Part Two', confirmed: false },
-            makeCtx(),
-        );
+    it('submits NOTHING, proposes the resolved title and tells the model nothing happened', async () => {
+        const ctx = makeCtx();
+        const res = await createRequestTool.execute({ title: 'Dawn: Part Two' }, ctx);
         const b = body(res);
+
         expect(requestManager.createRequest).not.toHaveBeenCalled();
         expect(b.ok).toBe(false);
-        expect(b.reason).toBe('confirmation_required');
+        expect(b.reason).toBe('awaiting_user_confirmation');
         expect(b.title).toBe('Dawn: Part Two');
         expect(b.year).toBe(2024);
-        expect(b.note).toContain('NOTHING was requested.');
-    });
+        expect(String(b.note)).toContain('NOTHING was requested');
+        expect(String(b.note)).toContain('only their click runs it');
 
-    it('submits on the confirmed call and never calls it available', async () => {
-        vi.mocked(requestManager.createRequest).mockResolvedValue({
-            kind: 'created',
-            requestId: 812,
-            requestedAt: '2026-08-20T00:00:00.000Z',
-        });
-
-        const b = body(
-            await createRequestTool.execute({ title: 'Dawn Part Two', confirmed: true }, makeCtx()),
+        expect(proposePendingAction).toHaveBeenCalledWith(
+            ctx.user.userId,
+            'create_request',
+            { item: { mediaId: ghost.media_id, mediaType: 'movie', title: 'Dawn: Part Two' } },
+            'Request Dawn: Part Two (2024)',
         );
-        expect(b.ok).toBe(true);
-        expect(b.action).toBe('requested');
-        expect(b.requestId).toBe(812);
-        expect(b.note).toContain('NOT available yet');
-
-        const params = vi.mocked(requestManager.createRequest).mock.calls[0][0];
-        // IDs come from the row we resolved, never from the model.
-        expect(params.externalIds).toEqual({ tmdb: '693134' });
-        expect(params.mediaType).toBe('movie');
-        expect(params.effectiveUsername).toBe('alice');
+        expect(res.ui).toEqual([
+            {
+                type: 'pending_action',
+                id: 'action-1',
+                kind: 'create_request',
+                summary: 'Request Dawn: Part Two (2024)',
+                display: { titles: ['Dawn: Part Two (2024)'] },
+                expiresAt: 301_000,
+            },
+        ]);
     });
 
-    // The peek/consume split is the fix for a real incident, and nothing
-    // asserted on the CONSUME half: reintroducing the bug — calling
-    // checkRateLimit before the switch, or on every outcome — left the whole
-    // suite green. These two pin both directions.
-    it('consumes the dedupe token once something was actually submitted', async () => {
-        vi.mocked(requestManager.createRequest).mockResolvedValue({
-            kind: 'created',
-            requestId: 812,
-            requestedAt: '2026-08-20T00:00:00.000Z',
-        });
-
-        await createRequestTool.execute({ title: 'Dawn Part Two', confirmed: true }, makeCtx());
-
-        expect(checkRateLimit).toHaveBeenCalledTimes(1);
-        // Same key the peek gated on, or the two halves guard different things.
-        expect(vi.mocked(checkRateLimit).mock.calls[0][0]).toBe(
-            vi.mocked(peekRateLimit).mock.calls[0][0],
-        );
-    });
-
-    it('leaves the token unspent when the submission failed', async () => {
-        // Jellyseerr unreachable means NOTHING was requested. Burning the token
-        // here made the user's immediate "try again" hit `duplicate_call`,
-        // whose note tells the model to say it is already on its way — the one
-        // payload whose prose asserts an action that did not happen.
-        vi.mocked(requestManager.createRequest).mockResolvedValue({
-            kind: 'create_failed',
-        } as never);
-
-        await createRequestTool.execute({ title: 'Dawn Part Two', confirmed: true }, makeCtx());
-
-        expect(checkRateLimit).not.toHaveBeenCalled();
-    });
-
-    it('says the title is already tracked, and does not spend the token, when Seerr had nothing left to request', async () => {
-        vi.mocked(requestManager.createRequest).mockResolvedValue({ kind: 'already_requested' });
-        const b = body(
-            await createRequestTool.execute({ title: 'Dawn Part Two', confirmed: true }, makeCtx()),
-        );
-        expect(b.ok).toBe(false);
-        expect(b.reason).toBe('already_requested');
-        expect(String(b.note)).toMatch(/Do not retry/);
-        expect(checkRateLimit).not.toHaveBeenCalled();
-    });
-
-    it('does not submit twice for the same title in one round', async () => {
-        // The dedupe GATE is the peek — a spent token means "already submitted".
-        vi.mocked(peekRateLimit).mockResolvedValue(rateLimit(false));
-        const b = body(
-            await createRequestTool.execute({ title: 'Dawn Part Two', confirmed: true }, makeCtx()),
-        );
+    // The former confirm-gate tests: no sequence of calls the MODEL can make
+    // ever submits. There is no second call that would.
+    it('never submits, however often and in whatever turn or round it is called', async () => {
+        for (const over of [
+            {},
+            { invocationId: 'turn-1' },
+            { invocationId: 'turn-2' },
+            { confirmRequired: true },
+            { confirmRequired: false, invocationId: 'turn-3' },
+        ]) {
+            await createRequestTool.execute({ title: 'Dawn: Part Two' }, makeCtx(over));
+            await createRequestTool.execute(
+                { title: 'Dawn: Part Two', confirmed: true } as never,
+                makeCtx(over),
+            );
+        }
         expect(requestManager.createRequest).not.toHaveBeenCalled();
-        expect(b.reason).toBe('duplicate_call');
+        expect(checkRateLimit).not.toHaveBeenCalled();
     });
 
-    it('reports an existing request instead of firing a duplicate', async () => {
+    it('reports a plain failure, and no card, when the action cannot be stored', async () => {
+        vi.mocked(proposePendingAction).mockResolvedValue(null);
+        const res = await createRequestTool.execute({ title: 'Dawn: Part Two' }, makeCtx());
+        expect(body(res)).toMatchObject({ ok: false, reason: 'failed' });
+        expect(res.ui).toBeUndefined();
+    });
+
+    it('reports an existing request instead of proposing a duplicate', async () => {
         vi.mocked(requestManager.findExistingRequest).mockResolvedValue({
-            requestId: 5,
+            requestId: 7,
             status: 'pending',
         });
-        const b = body(
-            await createRequestTool.execute({ title: 'Dawn Part Two', confirmed: true }, makeCtx()),
-        );
-        expect(requestManager.createRequest).not.toHaveBeenCalled();
-        expect(b.ok).toBe(true);
-        expect(b.action).toBe('noop');
-        expect(b.alreadyRequested).toBe(true);
-        expect(b.status).toBe('pending');
+        const res = await createRequestTool.execute({ title: 'Dawn: Part Two' }, makeCtx());
+        expect(body(res)).toMatchObject({ ok: true, action: 'noop', alreadyRequested: true });
+        expect(proposePendingAction).not.toHaveBeenCalled();
     });
 
     it('refuses a title that is already in the library', async () => {
-        vi.mocked(searchMediaByTitle).mockResolvedValue([
-            { ...ghost, is_available: true } as AssistantMovieRow,
-        ]);
-        const b = body(
-            await createRequestTool.execute({ title: 'Dawn Part Two', confirmed: true }, makeCtx()),
-        );
-        expect(b.reason).toBe('already_available');
-        expect(requestManager.createRequest).not.toHaveBeenCalled();
+        vi.mocked(searchMediaByTitle).mockResolvedValue([{ ...ghost, is_available: true }]);
+        const res = await createRequestTool.execute({ title: 'Dawn: Part Two' }, makeCtx());
+        expect(body(res).reason).toBe('already_available');
+        expect(proposePendingAction).not.toHaveBeenCalled();
+    });
+
+    it('refuses a title that cannot be requested', async () => {
+        vi.mocked(searchMediaByTitle).mockResolvedValue([{ ...ghost, can_request: false }]);
+        const res = await createRequestTool.execute({ title: 'Dawn: Part Two' }, makeCtx());
+        expect(body(res).reason).toBe('not_requestable');
+        expect(proposePendingAction).not.toHaveBeenCalled();
     });
 
     it('refuses a title with no resolvable provider id', async () => {
-        vi.mocked(getExternalIdsByMediaId).mockResolvedValue([
-            { provider: 'jellyfin', external_id: 'abc' },
-        ] as never);
-        const b = body(
-            await createRequestTool.execute({ title: 'Dawn Part Two', confirmed: true }, makeCtx()),
-        );
-        expect(b.reason).toBe('no_tmdb_id');
-        expect(requestManager.createRequest).not.toHaveBeenCalled();
+        vi.mocked(getExternalIdsByMediaId).mockResolvedValue([] as never);
+        const res = await createRequestTool.execute({ title: 'Dawn: Part Two' }, makeCtx());
+        expect(body(res).reason).toBe('no_tmdb_id');
+        expect(proposePendingAction).not.toHaveBeenCalled();
     });
 
-    it('reports an exhausted quota with the numbers, and that nothing was requested', async () => {
-        vi.mocked(requestManager.createRequest).mockResolvedValue({
-            kind: 'quota_exceeded',
-            bucket: 'movie',
+    it('shows the remaining quota with the proposal', async () => {
+        vi.mocked(requestManager.getRemainingQuota).mockResolvedValue({
             limit: 5,
-            used: 5,
+            used: 4,
+            remaining: 1,
             days: 7,
         });
-        const b = body(
-            await createRequestTool.execute({ title: 'Dawn Part Two', confirmed: true }, makeCtx()),
-        );
-        expect(b.reason).toBe('quota_exceeded');
-        expect(b.limit).toBe(5);
-        expect(b.resetsInDays).toBe(7);
-        expect(b.note).toContain('NOTHING was requested.');
+        const res = await createRequestTool.execute({ title: 'Dawn: Part Two' }, makeCtx());
+        expect(body(res).quota).toEqual({ limit: 5, used: 4, remaining: 1, days: 7 });
     });
 
     it('refuses a caller without request permission', async () => {
         vi.mocked(requestManager.canRequest).mockReturnValue(false);
-        const b = body(
-            await createRequestTool.execute({ title: 'Dawn Part Two', confirmed: true }, makeCtx()),
-        );
-        expect(b.reason).toBe('not_permitted');
-        expect(searchMediaByTitle).not.toHaveBeenCalled();
+        const res = await createRequestTool.execute({ title: 'Dawn: Part Two' }, makeCtx());
+        expect(body(res).reason).toBe('not_permitted');
+        expect(proposePendingAction).not.toHaveBeenCalled();
     });
 
     it('refuses when this run may not write', async () => {
-        const b = body(
-            await createRequestTool.execute(
-                { title: 'Dawn', confirmed: true },
-                makeCtx({ writesAllowed: false }),
-            ),
+        const res = await createRequestTool.execute(
+            { title: 'Dawn: Part Two' },
+            makeCtx({ writesAllowed: false }),
         );
-        expect(b.reason).toBe('not_allowed');
-        expect(requestManager.createRequest).not.toHaveBeenCalled();
+        expect(body(res).reason).toBe('not_allowed');
+        expect(searchMediaByTitle).not.toHaveBeenCalled();
     });
 
     it('never reveals whether an inaccessible title exists', async () => {
         vi.mocked(searchMediaByTitle).mockResolvedValue([]);
-        const b = body(
-            await createRequestTool.execute({ title: 'Secret', confirmed: true }, makeCtx()),
-        );
-        expect(b.reason).toBe('not_found');
-        expect(b.note).toContain('NOTHING was requested.');
-    });
-
-    // -------------------------------------------------------------------------
-    // P5: hard two-phase confirm gate (confirm-gate.ts)
-    // -------------------------------------------------------------------------
-    //
-    // These use an explicit invocationId (the dispatch loop always sets one —
-    // see dispatch.ts / AssistantToolContext.invocationId). Every test ABOVE
-    // this block omits invocationId, exercising the "no real loop invocation"
-    // bypass (confirm-gate.ts) unchanged.
-    describe('P5: hard confirm gate', () => {
-        it('confirmed:true in the SAME invocation as the confirmed:false call is refused — createRequest never called', async () => {
-            await createRequestTool.execute(
-                { title: 'Dawn Part Two', confirmed: false },
-                makeCtx({ invocationId: 'inv-A' }),
-            );
-
-            const b = body(
-                await createRequestTool.execute(
-                    { title: 'Dawn Part Two', confirmed: true },
-                    makeCtx({ invocationId: 'inv-A' }),
-                ),
-            );
-
-            expect(requestManager.createRequest).not.toHaveBeenCalled();
-            expect(b.ok).toBe(false);
-            expect(b.reason).toBe('confirmation_required');
-        });
-
-        it('confirmed:true with NO prior confirmed:false call at all is refused', async () => {
-            const b = body(
-                await createRequestTool.execute(
-                    { title: 'Dawn Part Two', confirmed: true },
-                    makeCtx({ invocationId: 'inv-A' }),
-                ),
-            );
-            expect(requestManager.createRequest).not.toHaveBeenCalled();
-            expect(b.reason).toBe('confirmation_required');
-        });
-
-        it('confirmed:true from a DIFFERENT (later) invocation than the confirmed:false call SUCCEEDS', async () => {
-            vi.mocked(requestManager.createRequest).mockResolvedValue({
-                kind: 'created',
-                requestId: 812,
-                requestedAt: '2026-08-20T00:00:00.000Z',
-            });
-
-            await createRequestTool.execute(
-                { title: 'Dawn Part Two', confirmed: false },
-                makeCtx({ invocationId: 'inv-A' }),
-            );
-
-            const b = body(
-                await createRequestTool.execute(
-                    { title: 'Dawn Part Two', confirmed: true },
-                    makeCtx({ invocationId: 'inv-B' }),
-                ),
-            );
-
-            expect(requestManager.createRequest).toHaveBeenCalledTimes(1);
-            expect(b.ok).toBe(true);
-            expect(b.action).toBe('requested');
-        });
+        const res = await createRequestTool.execute({ title: 'Hidden Film' }, makeCtx());
+        expect(body(res).reason).toBe('not_found');
+        expect(proposePendingAction).not.toHaveBeenCalled();
     });
 });

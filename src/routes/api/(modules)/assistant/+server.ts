@@ -70,12 +70,16 @@ function isAbortError(err: unknown): boolean {
 }
 
 /** Build the JSON/`done`-event payload from a runAssistant result. */
-function buildChatPayload(result: Awaited<ReturnType<typeof runAssistant>>) {
+function buildChatPayload(result: Awaited<ReturnType<typeof runAssistant>>, isAdmin: boolean) {
     return {
         response: result.text,
         thinking: result.thinking,
         recommendedMovies: result.recommendedMovies,
         recommendedMusic: result.recommendedMusic,
+        ...(result.uiBlocks.length > 0 ? { uiBlocks: result.uiBlocks } : {}),
+        // Where the tokens went. Admins only: it describes the prompt's size
+        // and structure, which is operator information.
+        ...(isAdmin && result.tokenBreakdown ? { tokenBreakdown: result.tokenBreakdown } : {}),
         usage: {
             tokens: result.usage.tokens,
             costUsd: result.usage.costUsd,
@@ -105,7 +109,16 @@ export const POST: RequestHandler = withErrorHandler(
             const sql = sqlDb; // Non-nullable after check
 
             // 2. Get validated message + streaming preference
-            const { message, history, stream } = validated.body;
+            const { message, history, stream, ui, origin } = validated.body;
+            // Only the exact value counts as typed; missing or unknown is a chip.
+            const turnOrigin = origin === 'typed' ? 'typed' : 'chip';
+            // UI blocks (cards, confirmation cards) only for a client that
+            // renders them AND can confirm: an interactive browser session.
+            const uiCapable =
+                ui === true &&
+                (locals.authMethod === 'session' ||
+                    locals.authMethod === 'forward_auth' ||
+                    locals.authMethod === 'oidc');
             const acceptsSse = (request.headers.get('accept') || '').includes('text/event-stream');
             const wantsStream = stream === true || acceptsSse;
 
@@ -186,6 +199,8 @@ export const POST: RequestHandler = withErrorHandler(
                                     sql,
                                     signal,
                                     admission: slot,
+                                    uiCapable,
+                                    turnOrigin,
                                     onEvent: (ev: AssistantLoopEvent) => {
                                         switch (ev.type) {
                                             case 'round':
@@ -207,6 +222,9 @@ export const POST: RequestHandler = withErrorHandler(
                                             case 'thinking':
                                                 send('thinking', { delta: ev.delta });
                                                 break;
+                                            case 'ui':
+                                                send('ui', ev.block);
+                                                break;
                                             // tool_end carries no protocol event.
                                         }
                                     },
@@ -219,7 +237,7 @@ export const POST: RequestHandler = withErrorHandler(
                             // over schema drift would fail the user over a
                             // payload the JSON path would have served. Log it
                             // loudly and send the unvalidated payload instead.
-                            const raw = buildChatPayload(result);
+                            const raw = buildChatPayload(result, isAdmin);
                             const parsed = ChatMessageResponseSchema.safeParse(raw);
                             if (!parsed.success) {
                                 logger.error(
@@ -272,9 +290,9 @@ export const POST: RequestHandler = withErrorHandler(
             try {
                 const result = await runAssistant(
                     { message, history },
-                    { user, isAdmin, sql, signal, admission: slot },
+                    { user, isAdmin, sql, signal, admission: slot, uiCapable, turnOrigin },
                 );
-                return typedJson(ChatMessageResponseSchema, buildChatPayload(result));
+                return typedJson(ChatMessageResponseSchema, buildChatPayload(result, isAdmin));
             } catch (err) {
                 // Age-restricted / unlicensed → 403 (same as before).
                 if (err instanceof AiUnavailableError) {

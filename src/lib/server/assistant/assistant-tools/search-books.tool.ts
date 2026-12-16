@@ -15,7 +15,7 @@
 
 import {
     searchBooksArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type SearchBooksArgs,
 } from '../../../schemas/assistant-tools.js';
 import * as kavita from '../../plugins/kavita/index.js';
@@ -26,7 +26,7 @@ import { resultCounts } from './result-counts.js';
 const MAX_RESULTS = 15;
 
 export const searchBooksTool: AssistantTool<SearchBooksArgs> = {
-    name: ASSISTANT_TOOL_NAMES.SEARCH_BOOKS,
+    name: ASSISTANT_BACKEND_NAMES.SEARCH_BOOKS,
     description:
         'Search the Kavita library (e-books, manga, comics) by title or series ("do we have Berserk", "the Mistborn books"). Returns matching series. Use only for books/manga/comics, not audiobooks or movies.',
     argsSchema: searchBooksArgsSchema,

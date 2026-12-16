@@ -12,7 +12,7 @@
 
 import {
     findByPersonArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type FindByPersonArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -26,7 +26,7 @@ import { summarizeMediaForModel } from './media-summary.js';
 const DEFAULT_LIMIT = 10;
 
 export const findByPersonTool: AssistantTool<FindByPersonArgs> = {
-    name: ASSISTANT_TOOL_NAMES.FIND_BY_PERSON,
+    name: ASSISTANT_BACKEND_NAMES.FIND_BY_PERSON,
     description:
         'Find titles in the library that feature a specific ACTOR or DIRECTOR (by name). Use for "what else is <actor> in", "other movies by <director>", or "what else have the cast of X been in" (first get_details on X to read its cast, then call this per actor). Only returns real matches from the library — never guess a person\'s filmography.',
     argsSchema: findByPersonArgsSchema,

@@ -28,7 +28,7 @@ function yearOf(row: AssistantMovieRow): number | null {
  * boundary with an ellipsis. The full overview still reaches the UI cards via
  * the separate card path.
  */
-const OVERVIEW_MAX_CHARS = 200;
+const OVERVIEW_MAX_CHARS = 140;
 function trimOverview(overview: string | null | undefined): string | null {
     if (!overview) return null;
     if (overview.length <= OVERVIEW_MAX_CHARS) return overview;
@@ -96,6 +96,40 @@ export function toMediaSummary(row: AssistantMovieRow): AssistantToolMediaSummar
  * `tool` message. Includes a short note when empty so the model phrases the
  * "nothing found" case correctly instead of inventing results.
  */
+/**
+ * A summary as the model receives it: fields without a value are left out.
+ *
+ * A page of ten titles is resent with every later round of the question, and
+ * `"rtRating":null,"userRating":null,"genres":[]` on each row is text that
+ * says nothing. The system prompt tells the model that a missing field means
+ * "this library has no value for it", exactly as null did.
+ *
+ * Two exceptions stay explicit. The three scores and the runtime keep their `null`: "this
+ * title has no Rotten Tomatoes score" is the fact the model most often has to
+ * state, and an explicit null next to another title's 96 is harder to paper
+ * over with a remembered number than an absent key. And the booleans
+ * (`isAvailable`, `canRequest`, `watched`) are always present: `false` is a
+ * value there.
+ */
+const ALWAYS_EXPLICIT: ReadonlySet<string> = new Set([
+    'imdbRating',
+    'rtRating',
+    'rtAudienceScore',
+    // "Under 45 minutes" is asked constantly; a title with no runtime on record
+    // must read as "unknown", not as if the question did not apply to it.
+    'runtimeMinutes',
+]);
+
+export function compactMediaSummary(row: AssistantMovieRow): Partial<AssistantToolMediaSummary> {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(toMediaSummary(row))) {
+        if ((value === null || value === undefined) && !ALWAYS_EXPLICIT.has(key)) continue;
+        if (Array.isArray(value) && value.length === 0) continue;
+        out[key] = value;
+    }
+    return out as Partial<AssistantToolMediaSummary>;
+}
+
 export function summarizeMediaForModel(rows: AssistantMovieRow[], limit?: number): string {
     if (rows.length === 0) {
         return JSON.stringify({
@@ -111,6 +145,6 @@ export function summarizeMediaForModel(rows: AssistantMovieRow[], limit?: number
     // unconditional and why the field is no longer called `count`.
     return JSON.stringify({
         ...resultCounts(rows.length, limit),
-        results: rows.map(toMediaSummary),
+        results: rows.map(compactMediaSummary),
     });
 }

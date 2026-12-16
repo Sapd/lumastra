@@ -21,7 +21,7 @@
 
 import {
     getAudiobookProgressArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetAudiobookProgressArgs,
 } from '../../../schemas/assistant-tools.js';
 import { getAudiobooksInProgress } from '../../database/queries/audiobook-browse.queries.js';
@@ -40,7 +40,7 @@ function humanDuration(ms: number): string {
 }
 
 export const getAudiobookProgressTool: AssistantTool<GetAudiobookProgressArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_AUDIOBOOK_PROGRESS,
+    name: ASSISTANT_BACKEND_NAMES.GET_AUDIOBOOK_PROGRESS,
     description:
         'Where the user left off in the audiobooks they have started: resume position, time remaining, and percent complete. Use for "wo bin ich stehen geblieben", "where did I leave off", "which audiobooks am I in the middle of", "how much is left of X". This is the ONLY source of listening positions — never state one without calling it.',
     argsSchema: getAudiobookProgressArgsSchema,

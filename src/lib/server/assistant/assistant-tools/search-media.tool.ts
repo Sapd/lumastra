@@ -1,0 +1,252 @@
+// SPDX-FileCopyrightText: 2026 Denis Arnst (Sapd)
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * `search_media`: the one way to find movies and series.
+ *
+ * Merges the former search_library, find_media, browse_by_genre,
+ * browse_by_keyword and find_by_person. Those are still the implementations;
+ * this tool only decides which one answers the call:
+ *
+ * 1. `person`   → find_by_person   ┐ candidate searches: the filters a row
+ * 2. `keywords` → browse_by_keyword ├ can decide are applied to the returned
+ * 3. `query`    → search_library    ┘ candidates, the rest is reported
+ * 4. only `genres` → browse_by_genre
+ * 5. otherwise  → find_media (filters and sorting in SQL)
+ *
+ * `query` together with sortBy / addedWithinDays / maxAgeRating goes to 5 and
+ * the result says the text was not used. No argument is ever dropped silently.
+ *
+ * @module server/assistant/assistant-tools/search-media.tool
+ */
+
+import { ASSISTANT_TOOL_NAMES } from '../../../schemas/assistant-tools.js';
+import {
+    searchMediaArgsSchema,
+    type SearchMediaArgs,
+} from '../../../schemas/assistant-merged-tools.js';
+import type { AssistantMovieRow } from '../../database/queries/assistant-rag.queries.js';
+import { browseByGenreTool } from './browse-by-genre.tool.js';
+import { browseByKeywordTool } from './browse-by-keyword.tool.js';
+import { findByPersonTool } from './find-by-person.tool.js';
+import { findMediaTool } from './find-media.tool.js';
+import { searchLibraryTool } from './search-library.tool.js';
+import { compactMediaSummary, toMediaSummary } from './media-summary.js';
+import { clampLimit, maxResults, parseSummary } from './merged-helpers.js';
+import { resultCounts } from './result-counts.js';
+import { untrustedInline } from './untrusted-text.js';
+import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
+
+const DEFAULT_LIMIT = 10;
+/** How many candidates to fetch before filtering them down. */
+const CANDIDATE_POOL = 40;
+
+type PageFilter = { name: string; keep: (row: AssistantMovieRow) => boolean };
+
+function yearOf(row: AssistantMovieRow): number | null {
+    return toMediaSummary(row).year ?? null;
+}
+
+/** The filters that can be decided from a returned row. */
+function pageFilters(args: SearchMediaArgs): PageFilter[] {
+    const filters: PageFilter[] = [];
+    const num = (value: unknown): number | null =>
+        value === null || value === undefined ? null : Number(value);
+    if (args.minYear !== undefined) {
+        const min = args.minYear;
+        filters.push({ name: 'minYear', keep: (r) => (yearOf(r) ?? -Infinity) >= min });
+    }
+    if (args.maxYear !== undefined) {
+        const max = args.maxYear;
+        filters.push({ name: 'maxYear', keep: (r) => (yearOf(r) ?? Infinity) <= max });
+    }
+    if (args.minRuntimeMinutes !== undefined) {
+        const min = args.minRuntimeMinutes;
+        filters.push({
+            name: 'minRuntimeMinutes',
+            keep: (r) => (num(r.runtime_minutes) ?? -Infinity) >= min,
+        });
+    }
+    if (args.maxRuntimeMinutes !== undefined) {
+        const max = args.maxRuntimeMinutes;
+        filters.push({
+            name: 'maxRuntimeMinutes',
+            keep: (r) => (num(r.runtime_minutes) ?? Infinity) <= max,
+        });
+    }
+    if (args.minImdbRating !== undefined) {
+        const min = args.minImdbRating;
+        filters.push({
+            name: 'minImdbRating',
+            keep: (r) => (num(r.imdb_rating) ?? -Infinity) >= min,
+        });
+    }
+    if (args.minRtRating !== undefined) {
+        const min = args.minRtRating;
+        filters.push({ name: 'minRtRating', keep: (r) => (num(r.rt_rating) ?? -Infinity) >= min });
+    }
+    if (args.minRtAudienceScore !== undefined) {
+        const min = args.minRtAudienceScore;
+        filters.push({
+            name: 'minRtAudienceScore',
+            keep: (r) => (num(r.rt_audience_score) ?? -Infinity) >= min,
+        });
+    }
+    if (args.watched !== undefined) {
+        const want = args.watched;
+        filters.push({ name: 'watched', keep: (r) => Boolean(r.watched) === want });
+    }
+    const lower = (list: string[] | undefined): string[] =>
+        (list ?? []).map((g) => g.toLowerCase());
+    const wanted = lower(args.genres);
+    const excluded = lower(args.excludeGenres);
+    if (wanted.length > 0 || excluded.length > 0) {
+        const genresOf = (r: AssistantMovieRow): string[] => lower(toMediaSummary(r).genres);
+        if (wanted.length > 0) {
+            filters.push({
+                name: 'genres',
+                keep: (r) => genresOf(r).some((g) => wanted.includes(g)),
+            });
+        }
+        if (excluded.length > 0) {
+            filters.push({
+                name: 'excludeGenres',
+                keep: (r) => !genresOf(r).some((g) => excluded.includes(g)),
+            });
+        }
+    }
+    return filters;
+}
+
+/** Filters that need SQL over the whole library; a page of candidates cannot honour them. */
+const WHOLE_LIBRARY_ONLY = ['maxAgeRating', 'addedWithinDays', 'unwatchedBy', 'sortBy'] as const;
+
+type CandidateSource = 'query' | 'person' | 'keywords';
+
+/**
+ * The three searches that return CANDIDATES (text, person, tags): fetch a
+ * pool, apply every filter a returned row can decide, and tell the model
+ * exactly which arguments had no effect. Nothing the model passed is dropped
+ * silently: an argument is either applied or named in `filtersNotApplied`.
+ */
+async function candidateSearch(
+    source: CandidateSource,
+    args: SearchMediaArgs,
+    ctx: AssistantToolContext,
+): Promise<AssistantToolExecuteResult> {
+    const limit = clampLimit(ctx, args.limit, DEFAULT_LIMIT);
+    const filters = pageFilters(args);
+    const pool = filters.length > 0 ? Math.max(limit, CANDIDATE_POOL) : limit;
+    const found =
+        source === 'person'
+            ? await findByPersonTool.execute(
+                  { person: args.person!, mediaType: args.mediaType, limit: pool },
+                  ctx,
+              )
+            : source === 'keywords'
+              ? await browseByKeywordTool.execute(
+                    { keywords: args.keywords!, mediaType: args.mediaType, limit: pool },
+                    ctx,
+                )
+              : await searchLibraryTool.execute(
+                    { query: args.query!, mediaType: args.mediaType, limit: pool },
+                    ctx,
+                );
+    const candidates = found.media ?? [];
+    const media = candidates.filter((row) => filters.every((f) => f.keep(row))).slice(0, limit);
+
+    // Only one of person / keywords / query drives a search; the others, and
+    // the whole-library filters, had no effect here.
+    const notApplied: string[] = [];
+    if (source === 'person' && args.keywords) notApplied.push('keywords');
+    if (source !== 'query' && args.query) notApplied.push('query');
+    for (const name of WHOLE_LIBRARY_ONLY) if (args[name] !== undefined) notApplied.push(name);
+
+    const summary: Record<string, unknown> = {
+        ...resultCounts(media.length, limit),
+        results: media.map(compactMediaSummary),
+    };
+    if (media.length === 0) summary.note = 'No matching titles in the accessible library.';
+    if (filters.length > 0) {
+        summary.filtersApplied = filters.map((f) => f.name);
+        summary.filterNote = `The filters were applied to the ${candidates.length} best ${source} matches, not to the whole library. If too few are left, search again with filters only (no ${source}).`;
+    }
+    if (notApplied.length > 0) {
+        summary.filtersNotApplied = notApplied;
+        summary.notAppliedNote = `${notApplied.join(', ')} cannot be combined with ${source} and had NO effect on these results. Say so, or search again without ${source}.`;
+    }
+    return { summaryForModel: JSON.stringify(summary), media };
+}
+
+const ONLY_GENRE_KEYS = new Set(['genres', 'mediaType', 'limit']);
+
+export const searchMediaTool: AssistantTool<SearchMediaArgs> = {
+    name: ASSISTANT_TOOL_NAMES.SEARCH_MEDIA,
+    description:
+        'Find movies and series the user may see. query = title or meaning search; person = an actor or director; keywords = tags; none of them = filter and sort the WHOLE library. The result names any argument that had no effect: tell the user. Results carry a "ref".',
+    argsSchema: searchMediaArgsSchema,
+
+    async execute(
+        args: SearchMediaArgs,
+        ctx: AssistantToolContext,
+    ): Promise<AssistantToolExecuteResult> {
+        if (args.person) return candidateSearch('person', args, ctx);
+        if (args.keywords) return candidateSearch('keywords', args, ctx);
+
+        // A text search ranks by meaning; it cannot sort, and it cannot see
+        // when a title was added or its age rating. When the model asks for
+        // one of those TOGETHER with a query, the filter is what the user
+        // asked for ("the newest", "for children"): answer that from the whole
+        // library and say that the text was not used.
+        const queryDropped =
+            args.query !== undefined &&
+            (args.maxAgeRating !== undefined ||
+                args.addedWithinDays !== undefined ||
+                args.sortBy !== undefined);
+        if (args.query && !queryDropped) return candidateSearch('query', args, ctx);
+
+        const given = Object.entries(args)
+            .filter(([, value]) => value !== undefined)
+            .map(([key]) => key);
+        if (args.genres && given.every((key) => ONLY_GENRE_KEYS.has(key))) {
+            return browseByGenreTool.execute(
+                {
+                    genres: args.genres,
+                    mediaType: args.mediaType,
+                    limit: clampLimit(ctx, args.limit, DEFAULT_LIMIT),
+                },
+                ctx,
+            );
+        }
+
+        const {
+            unwatchedBy,
+            query: _query,
+            person: _person,
+            keywords: _keywords,
+            ...filters
+        } = args;
+        const result = await findMediaTool.execute(
+            {
+                ...filters,
+                unwatchedByUsername: unwatchedBy?.[0],
+                limit: clampLimit(ctx, args.limit, DEFAULT_LIMIT, maxResults(ctx)),
+            },
+            ctx,
+        );
+        const extra: Record<string, unknown> = {};
+        if (unwatchedBy && unwatchedBy.length > 1) {
+            const rest = unwatchedBy.slice(1);
+            extra.peersNotChecked = rest;
+            extra.peersNotCheckedNote = `Only "${unwatchedBy[0]}" was checked. ${rest.join(', ')} could NOT be checked in the same search: do not claim they have not seen these titles.`;
+        }
+        if (queryDropped) {
+            extra.queryNotApplied = args.query;
+            extra.queryNote = `sortBy, addedWithinDays and maxAgeRating work on the whole library and cannot be combined with a text search, so the text "${untrustedInline(args.query, 80)}" was NOT used: these results are filtered and sorted only. Say so if the text mattered, or search again with query and without those three.`;
+        }
+        if (Object.keys(extra).length === 0) return result;
+        const summary = parseSummary(result);
+        if (!summary || typeof summary !== 'object') return result;
+        return { ...result, summaryForModel: JSON.stringify({ ...summary, ...extra }) };
+    },
+};

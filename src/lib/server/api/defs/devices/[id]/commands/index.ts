@@ -19,31 +19,14 @@ import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import { defineEndpoint } from '$lib/server/api/define.js';
 import { ApiProblem } from '$lib/server/api/problem.js';
-import { getDb } from '$lib/server/database/connection.js';
 import {
     DeviceCommandRequestSchema,
     DeviceCommandSchema,
     type DeviceCommandRequest,
 } from '$lib/schemas/device-commands.js';
-import {
-    beginIdempotentSend,
-    listDeviceInbox,
-    sendDeviceCommand,
-    type IdempotencyClaim,
-} from '$lib/server/services/device-commands.service.js';
-import { Logger } from '$lib/server/utils/logger.js';
-import { toUserId } from '$lib/shared/user-id.js';
-import { deviceCommandChecks } from '$lib/server/services/device-command-checks.js';
-import { externalProviderFor } from '$lib/server/services/external-remote-targets.js';
-import {
-    commandSenderFor,
-    deviceCommandProblem,
-    isCallingDevice,
-    unknownDevice,
-    verifyDeviceControlAccess,
-} from '../../device-access.js';
-
-const logger = Logger.for('DeviceCommandsDef');
+import { listDeviceInbox } from '$lib/server/services/device-commands.service.js';
+import { sendDeviceCommandForEvent } from '../../device-command-send.js';
+import { deviceCommandProblem, isCallingDevice } from '../../device-access.js';
 
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 
@@ -127,7 +110,6 @@ export const def = defineEndpoint({
 
         POST: async (event, ctx) => {
             const id = event.params.id!;
-            const user = event.locals.user!;
 
             const idempotencyKey = event.request.headers.get('idempotency-key') ?? undefined;
             if (idempotencyKey !== undefined && !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) {
@@ -136,72 +118,12 @@ export const def = defineEndpoint({
                 ]);
             }
 
-            // A remote target that is not a Lumastra device session (a Jellyfin
-            // client, id `jf:…`): the provider owns ownership, delivery and answer.
-            // It is final on POST (no stored command, nothing to poll or cancel).
-            const external = externalProviderFor(id);
-            if (external) {
-                const request = ctx.input!.body as DeviceCommandRequest;
-                const sender = await commandSenderFor(event);
-                let claim: IdempotencyClaim | null = null;
-                if (idempotencyKey) {
-                    const begun = await beginIdempotentSend({
-                        userId: sender.userId,
-                        key: idempotencyKey,
-                        deviceSessionId: id,
-                        request,
-                    });
-                    if (!begun.ok) return deviceCommandProblem(begun.error);
-                    if ('replay' in begun.value) return json(begun.value.replay, { status: 200 });
-                    claim = begun.value.claim;
-                }
-                try {
-                    const sent = await external.send({
-                        id,
-                        user: { userId: String(user.userId), username: user.username },
-                        request,
-                        sender,
-                        checks: deviceCommandChecks({
-                            sql: getDb(),
-                            userId: user.userId,
-                            hasLiveTvPermission: Boolean(user.hasLiveTvPermission),
-                            locals: event.locals,
-                        }),
-                    });
-                    if (!sent.ok) {
-                        await claim?.release();
-                        return deviceCommandProblem(sent.error);
-                    }
-                    await claim?.commit(sent.value);
-                    return json({ command: sent.value, replayed: false }, { status: 202 });
-                } catch (err) {
-                    await claim?.release();
-                    logger.warn('External remote target failed', { error: String(err) });
-                    return ApiProblem.dependencyUnavailable('Remote target unavailable');
-                }
-            }
-
-            const owned = await verifyDeviceControlAccess(id, String(user.userId));
-            if (owned instanceof Response) return owned;
-            if (!owned) return unknownDevice();
-
-            const request = ctx.input!.body as DeviceCommandRequest;
-            const result = await sendDeviceCommand({
-                deviceSessionId: id,
-                ownerUserId: owned.ownerUserId,
-                request,
-                sender: await commandSenderFor(event),
-                ...(idempotencyKey ? { idempotencyKey } : {}),
-                checks: deviceCommandChecks({
-                    sql: getDb(),
-                    userId: user.userId,
-                    ownerUserId: toUserId(owned.ownerUserId),
-                    hasLiveTvPermission: Boolean(user.hasLiveTvPermission),
-                    locals: event.locals,
-                }),
-            });
-            if (!result.ok) return deviceCommandProblem(result.error);
-            return json(result.value, { status: result.value.replayed ? 200 : 202 });
+            return sendDeviceCommandForEvent(
+                event,
+                id,
+                ctx.input!.body as DeviceCommandRequest,
+                idempotencyKey,
+            );
         },
     },
 });

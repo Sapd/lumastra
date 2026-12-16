@@ -1,0 +1,256 @@
+// SPDX-FileCopyrightText: 2026 Denis Arnst (Sapd)
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/** Example titles are invented. */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type postgres from 'postgres';
+
+const state = {
+    flag: true,
+    assistant: true,
+    aiChips: true,
+    writes: true,
+    health: 'ok' as 'ok' | 'down' | 'unknown',
+};
+const store = new Map<string, unknown>();
+const cacheSet = vi.fn(async (key: string, value: unknown, _ttl?: number) => {
+    store.set(key, value);
+});
+const buildHistoryChips = vi.fn();
+const lastFinishedSeriesKey = vi.fn();
+const getCachedAiChips = vi.fn();
+const scheduleAiChips = vi.fn();
+const getProviderHealth = vi.fn(() => state.health);
+const buildAccess = vi.fn();
+const getChatProvider = vi.fn();
+
+vi.mock('$lib/server/config', () => ({
+    config: {
+        get FEATURE_HOME_ASSISTANT() {
+            return state.flag;
+        },
+        get FEATURE_ASSISTANT_WRITES() {
+            return state.writes;
+        },
+        get ASSISTANT_AI_CHIPS() {
+            return state.aiChips;
+        },
+    },
+    features: {
+        get aiAssistant() {
+            return state.assistant;
+        },
+    },
+}));
+vi.mock('$lib/server/config/domains/ai.js', () => ({
+    getAiConfig: () => ({ assistantName: 'Lumi' }),
+}));
+vi.mock('$lib/server/cache', () => ({
+    CACHE_NAMESPACES: { assistantHomeChips: {} },
+    cacheManager: {
+        for: () => ({
+            get: async (key: string) => store.get(key) ?? null,
+            set: (key: string, value: unknown, ttl: number) => cacheSet(key, value, ttl),
+        }),
+    },
+}));
+vi.mock('$lib/server/utils/search-access-context.js', () => ({
+    buildSearchAccessContext: (...a: unknown[]) => buildAccess(...a),
+    scopedCacheKey: (prefix: string) => `${prefix}|scope`,
+}));
+vi.mock('./assistant-health.js', () => ({ getProviderHealth: () => getProviderHealth() }));
+vi.mock('./home-chips.service.js', async () => ({
+    buildHistoryChips: (...a: unknown[]) => buildHistoryChips(...a),
+    lastFinishedSeriesKey: (...a: unknown[]) => lastFinishedSeriesKey(...a),
+    // A stand-in with the same order as the real mixer (tested on its own).
+    mixChips: (
+        history: Array<Record<string, unknown>>,
+        ai: string[],
+        opts: { liveTv: boolean; requests: boolean },
+    ) => [
+        ...history.slice(0, 2),
+        ...ai.map((text) => ({ kind: 'ai', text })),
+        ...(opts.liveTv ? [{ kind: 'fixed', key: 'tv_tonight' }] : []),
+        { kind: 'fixed', key: 'what_to_watch' },
+        { kind: 'fixed', key: 'surprise_me' },
+        ...(opts.requests ? [{ kind: 'fixed', key: 'request_something' }] : []),
+    ],
+}));
+vi.mock('./ai-chips.service.js', () => ({
+    getCachedAiChips: (...a: unknown[]) => getCachedAiChips(...a),
+    scheduleAiChips: (...a: unknown[]) => scheduleAiChips(...a),
+}));
+vi.mock('./assistant-provider/index.js', () => ({ getChatProvider: () => getChatProvider() }));
+vi.mock('$lib/server/utils/logger', () => ({
+    Logger: { for: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() }) },
+}));
+
+import { assistantTestUser } from './assistant-tools/test-context.js';
+import { loadHomeAssistant } from './home-assistant.service.js';
+
+const sql = {} as postgres.Sql;
+const user = assistantTestUser({ hasRequestPermission: true });
+const KEY = `v1:history-chips:${user.userId}|scope`;
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    store.clear();
+    Object.assign(state, {
+        flag: true,
+        assistant: true,
+        aiChips: true,
+        writes: true,
+        health: 'ok',
+    });
+    buildAccess.mockResolvedValue({ liveTvAllowed: true });
+    buildHistoryChips.mockResolvedValue([
+        { kind: 'history', template: 'continue', title: 'The Long Harbour' },
+    ]);
+    lastFinishedSeriesKey.mockResolvedValue('series-1');
+    getCachedAiChips.mockResolvedValue([]);
+});
+
+describe('loadHomeAssistant: who gets the box', () => {
+    it('is off by flag', async () => {
+        state.flag = false;
+        await expect(loadHomeAssistant({ user, sql })).resolves.toBeNull();
+        // Nothing is probed or read for a deployment that has the box off.
+        expect(getProviderHealth).not.toHaveBeenCalled();
+        expect(buildAccess).not.toHaveBeenCalled();
+    });
+
+    it('is absent when the assistant itself is not configured', async () => {
+        state.assistant = false;
+        await expect(loadHomeAssistant({ user, sql })).resolves.toBeNull();
+    });
+
+    it('is absent without a signed-in user or a database', async () => {
+        await expect(loadHomeAssistant({ user: null, sql })).resolves.toBeNull();
+        await expect(loadHomeAssistant({ user, sql: null })).resolves.toBeNull();
+    });
+
+    it('is absent for an age-restricted profile, before anything about them is read', async () => {
+        const kid = assistantTestUser({ isAgeRestricted: true, maxAgeRating: 12 });
+        await expect(loadHomeAssistant({ user: kid, sql })).resolves.toBeNull();
+        expect(getProviderHealth).not.toHaveBeenCalled();
+        expect(buildAccess).not.toHaveBeenCalled();
+        expect(scheduleAiChips).not.toHaveBeenCalled();
+    });
+
+    it.each(['down', 'unknown'] as const)('is absent while the provider is %s', async (health) => {
+        state.health = health;
+        await expect(loadHomeAssistant({ user, sql })).resolves.toBeNull();
+        expect(buildAccess).not.toHaveBeenCalled();
+    });
+
+    it('is absent, not an error, when something throws', async () => {
+        buildAccess.mockRejectedValue(new Error('db down'));
+        await expect(loadHomeAssistant({ user, sql })).resolves.toBeNull();
+    });
+});
+
+describe('loadHomeAssistant: chips', () => {
+    it('renders fixed chips at once on a cold cache and rebuilds history chips in the background', async () => {
+        let release!: (chips: unknown[]) => void;
+        buildHistoryChips.mockReturnValue(new Promise((resolve) => (release = resolve)));
+
+        const first = await loadHomeAssistant({ user, sql });
+        // The load returned while the history queries are still running.
+        expect(first).toEqual({
+            chatbotName: 'Lumi',
+            chips: [
+                { kind: 'fixed', key: 'tv_tonight' },
+                { kind: 'fixed', key: 'what_to_watch' },
+                { kind: 'fixed', key: 'surprise_me' },
+                { kind: 'fixed', key: 'request_something' },
+            ],
+        });
+        expect(scheduleAiChips).not.toHaveBeenCalled();
+
+        release([{ kind: 'history', template: 'continue', title: 'The Long Harbour' }]);
+        await flush();
+        expect(cacheSet).toHaveBeenCalledWith(
+            KEY,
+            {
+                chips: [{ kind: 'history', template: 'continue', title: 'The Long Harbour' }],
+                fingerprint: 'series-1',
+            },
+            900,
+        );
+
+        const second = await loadHomeAssistant({ user, sql });
+        expect(second!.chips[0]).toEqual({
+            kind: 'history',
+            template: 'continue',
+            title: 'The Long Harbour',
+        });
+    });
+
+    it('starts one rebuild when several loads hit the cold cache together', async () => {
+        buildHistoryChips.mockReturnValue(new Promise(() => undefined));
+        await Promise.all([loadHomeAssistant({ user, sql }), loadHomeAssistant({ user, sql })]);
+        expect(buildHistoryChips).toHaveBeenCalledTimes(1);
+    });
+
+    it('puts cached AI chips after the history chips and schedules a refresh without waiting', async () => {
+        store.set(KEY, {
+            chips: [{ kind: 'history', template: 'similar', title: 'Glass Orchard' }],
+            fingerprint: 'series-7',
+        });
+        getCachedAiChips.mockResolvedValue(['A short film tonight']);
+        const data = await loadHomeAssistant({ user, sql, locale: 'de' });
+        expect(data!.chips.slice(0, 2)).toEqual([
+            { kind: 'history', template: 'similar', title: 'Glass Orchard' },
+            { kind: 'ai', text: 'A short film tonight' },
+        ]);
+        expect(scheduleAiChips).toHaveBeenCalledWith(
+            expect.objectContaining({ userId: user.userId, fingerprint: 'series-7', locale: 'de' }),
+        );
+        expect(buildHistoryChips).not.toHaveBeenCalled();
+    });
+
+    it('neither reads nor schedules AI chips unless ASSISTANT_AI_CHIPS is on', async () => {
+        state.aiChips = false;
+        store.set(KEY, {
+            chips: [{ kind: 'history', template: 'similar', title: 'Glass Orchard' }],
+            fingerprint: 'series-7',
+        });
+        getCachedAiChips.mockResolvedValue(['A short film tonight']);
+        const data = await loadHomeAssistant({ user, sql });
+        expect(getCachedAiChips).not.toHaveBeenCalled();
+        expect(scheduleAiChips).not.toHaveBeenCalled();
+        expect(data!.chips).not.toContainEqual({ kind: 'ai', text: 'A short film tonight' });
+        // The history and fixed chips are still there.
+        expect(data!.chips[0]).toMatchObject({ kind: 'history' });
+    });
+
+    it('offers "request something" only to a user who can confirm a request', async () => {
+        const noRequests = assistantTestUser();
+        const a = await loadHomeAssistant({ user: noRequests, sql });
+        expect(a!.chips).not.toContainEqual({ kind: 'fixed', key: 'request_something' });
+        state.writes = false;
+        const b = await loadHomeAssistant({ user, sql });
+        expect(b!.chips).not.toContainEqual({ kind: 'fixed', key: 'request_something' });
+    });
+
+    it('leaves out the Live TV chip without Live TV access', async () => {
+        buildAccess.mockResolvedValue({ liveTvAllowed: false });
+        const data = await loadHomeAssistant({ user, sql });
+        expect(data!.chips).not.toContainEqual({ kind: 'fixed', key: 'tv_tonight' });
+    });
+
+    it('still shows the box with fixed chips when the history queries fail', async () => {
+        buildHistoryChips.mockRejectedValue(new Error('db down'));
+        const data = await loadHomeAssistant({ user, sql });
+        await flush();
+        expect(data!.chips.length).toBeGreaterThan(0);
+        expect(cacheSet).not.toHaveBeenCalled();
+    });
+
+    it('never calls the model', async () => {
+        await loadHomeAssistant({ user, sql });
+        await flush();
+        expect(getChatProvider).not.toHaveBeenCalled();
+    });
+});

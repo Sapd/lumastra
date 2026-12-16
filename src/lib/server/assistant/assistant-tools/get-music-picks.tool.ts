@@ -11,7 +11,7 @@
 
 import {
     getMusicPicksArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetMusicPicksArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -25,7 +25,7 @@ import { resultCounts } from './result-counts.js';
 const DEFAULT_LIMIT = 12;
 
 export const getMusicPicksTool: AssistantTool<GetMusicPicksArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_MUSIC_PICKS,
+    name: ASSISTANT_BACKEND_NAMES.GET_MUSIC_PICKS,
     description:
         'Return personalized MUSIC recommendations ("quick picks") tailored to the user\'s listening taste. Use for "recommend me some music", "what should I listen to", or music suggestions.',
     argsSchema: getMusicPicksArgsSchema,

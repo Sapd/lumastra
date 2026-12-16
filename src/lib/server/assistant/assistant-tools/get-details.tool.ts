@@ -16,7 +16,7 @@
 
 import {
     getDetailsArgsSchema,
-    ASSISTANT_TOOL_NAMES,
+    ASSISTANT_BACKEND_NAMES,
     type GetDetailsArgs,
 } from '../../../schemas/assistant-tools.js';
 import {
@@ -31,7 +31,7 @@ import { searchAccessBoundary } from '../../utils/search-access-context.js';
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
 
 export const getDetailsTool: AssistantTool<GetDetailsArgs> = {
-    name: ASSISTANT_TOOL_NAMES.GET_DETAILS,
+    name: ASSISTANT_BACKEND_NAMES.GET_DETAILS,
     description:
         'Get full details for a SPECIFIC movie or TV show: overview, cast, directors, genres, tags/keywords (e.g. "whodunit"), ratings, runtime, certification, which library it is in, available audio & subtitle languages, and (for series) the number of seasons and episodes. Use when the user asks "tell me about X", "who is in X", "what languages/subtitles does X have", "how many seasons", etc.',
     argsSchema: getDetailsArgsSchema,
