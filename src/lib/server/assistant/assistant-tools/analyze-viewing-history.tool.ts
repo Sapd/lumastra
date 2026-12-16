@@ -54,11 +54,31 @@ export const analyzeViewingHistoryTool: AssistantTool<AnalyzeViewingHistoryArgs>
         // cannot live in the same SELECT: it would take the N lowest media_id
         // UUIDs rather than the N most recent titles (verified against pg18 —
         // `recent` returned the OLDEST rows). Dedup inside, rank outside.
-        const rows = await ctx.sql<{ title: string; completion: number; ended_at: Date | null }[]>`
+        // An episode's session row carries the EPISODE title; name the series
+        // as the title and the episode separately ("Continue <episode>" read
+        // like a film title on the homepage chips).
+        const rows = await ctx.sql<
+            {
+                title: string;
+                episode_title: string | null;
+                season_number: number | null;
+                episode_number: number | null;
+                completion: number;
+                ended_at: Date | null;
+            }[]
+        >`
             SELECT * FROM (
                 SELECT DISTINCT ON (wh.media_id)
-                    wh.title, wh.completion_percentage AS completion, wh.session_end_time AS ended_at
+                    COALESCE(series.title, wh.title) AS title,
+                    CASE WHEN mi.media_type = 'episode' THEN COALESCE(mi.title, wh.title) END AS episode_title,
+                    CASE WHEN mi.media_type = 'episode' THEN mi.season_number END AS season_number,
+                    CASE WHEN mi.media_type = 'episode' THEN mi.episode_number END AS episode_number,
+                    wh.completion_percentage AS completion, wh.session_end_time AS ended_at
                 FROM watch_history wh JOIN media_items mi ON mi.id = wh.media_id
+                LEFT JOIN media_items season
+                    ON mi.media_type = 'episode' AND season.id = mi.parent_id AND season.media_type = 'season'
+                LEFT JOIN media_items series
+                    ON series.id = season.parent_id AND series.media_type = 'tv'
                 WHERE wh.user_id = ${ctx.userId}::uuid AND wh.media_id IS NOT NULL AND ${condition}
                   ${excludeFinished}
                   ${buildLibraryAccessFilter(ctx.sql, access.library)}${buildSeriesOwnedAgeRatingFilter(ctx.sql, access.age)}
@@ -75,6 +95,15 @@ export const analyzeViewingHistoryTool: AssistantTool<AnalyzeViewingHistoryArgs>
                 ...resultCounts(rows.length, limit),
                 results: rows.map((r) => ({
                     title: r.title,
+                    ...(r.episode_title
+                        ? {
+                              episode: {
+                                  title: r.episode_title,
+                                  season: r.season_number ?? undefined,
+                                  number: r.episode_number ?? undefined,
+                              },
+                          }
+                        : {}),
                     completionPercentage: r.completion === null ? null : Number(r.completion),
                     lastSessionAt: r.ended_at,
                 })),
