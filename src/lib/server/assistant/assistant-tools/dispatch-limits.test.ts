@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { z } from 'zod';
-import { runAssistantToolLoop } from './dispatch.js';
+import { FINAL_ANSWER_NUDGE, runAssistantToolLoop } from './dispatch.js';
 import type { AssistantTool, AssistantToolContext } from './types.js';
 import type { ChatProvider, ChatResult } from '../assistant-provider/types.js';
 
@@ -155,6 +155,62 @@ describe('a round that ends without text', () => {
         };
         expect(last.toolChoice).toBe('none');
         expect(last.suppressThinking).toBe(true);
+    });
+});
+
+describe('an empty forced final answer', () => {
+    it('is asked once more without tools before giving up', async () => {
+        const createChat = vi
+            .fn()
+            .mockResolvedValueOnce(result(calls('search_library', 1)))
+            .mockResolvedValueOnce(result([], ''))
+            .mockResolvedValueOnce(result([], ''))
+            .mockResolvedValueOnce(result([], 'Loriot, 24 minutes an episode.'));
+        const provider = {
+            model: 'm',
+            supportsTools: () => true,
+            createChat,
+            createChatStream: vi.fn(),
+        } as unknown as ChatProvider;
+        const loop = await runAssistantToolLoop({
+            provider,
+            systemPrompt: 's',
+            userMessage: 'q',
+            tools: [makeTool('search_library', () => {})],
+            ctx: {} as AssistantToolContext,
+        });
+        expect(loop.finalText).toBe('Loriot, 24 minutes an episode.');
+        expect(createChat).toHaveBeenCalledTimes(4);
+        const retry = createChat.mock.calls[3][0] as {
+            tools?: unknown;
+            toolChoice?: unknown;
+            messages: { role: string; content?: unknown }[];
+        };
+        expect(retry.tools).toBeUndefined();
+        expect(retry.toolChoice).toBeUndefined();
+        expect(retry.messages.at(-1)).toEqual({ role: 'user', content: FINAL_ANSWER_NUDGE });
+    });
+
+    it('stops after the one retry', async () => {
+        const createChat = vi
+            .fn()
+            .mockResolvedValueOnce(result(calls('search_library', 1)))
+            .mockResolvedValue(result([], ''));
+        const provider = {
+            model: 'm',
+            supportsTools: () => true,
+            createChat,
+            createChatStream: vi.fn(),
+        } as unknown as ChatProvider;
+        const loop = await runAssistantToolLoop({
+            provider,
+            systemPrompt: 's',
+            userMessage: 'q',
+            tools: [makeTool('search_library', () => {})],
+            ctx: {} as AssistantToolContext,
+        });
+        expect(loop.finalText).toBe('');
+        expect(createChat).toHaveBeenCalledTimes(4);
     });
 });
 

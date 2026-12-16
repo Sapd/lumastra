@@ -762,5 +762,32 @@ export async function runAssistantToolLoop(
     // `rounds` was already bumped (and the round event emitted) before the
     // forced call above.
 
-    return finalize(forced.text);
+    if (forced.text.trim()) return finalize(forced.text);
+
+    // Qwen now and then ends this round with no text at all (2026-12-17: 6 of
+    // 24 prod-user questions). Ask once more, tools gone and the request
+    // spelled out, before falling back to the localized "no answer" line.
+    logger?.info('Assistant tool loop retrying an empty final answer', { rounds });
+    rounds += 1;
+    onEvent?.({ type: 'round', round: rounds });
+    const retryMessages: NeutralMessage[] = [
+        ...messages,
+        { role: 'user', content: FINAL_ANSWER_NUDGE },
+    ];
+    inputCharsAllRounds += systemChars + JSON.stringify(retryMessages).length;
+    const retry = await runModel({
+        system: systemPrompt,
+        messages: retryMessages,
+        maxOutputTokens: maxCompletionTokens,
+        suppressThinking: true,
+    });
+    noteModelCall(retry);
+    warnIfNoUsage(retry.usageMissing);
+    inputTokens += retry.usage.inputTokens;
+    outputTokens += retry.usage.outputTokens;
+    return finalize(retry.text);
 }
+
+/** The retry turn after an empty final round. Plain text, never shown to the user. */
+export const FINAL_ANSWER_NUDGE =
+    'Answer my question now in plain text, using only the tool results above. Do not call tools.';

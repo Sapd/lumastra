@@ -19,6 +19,7 @@ import {
     type SeriesProgressArgs,
 } from '../../../schemas/assistant-merged-tools.js';
 import { searchMediaByTitle } from '../../database/queries/assistant-rag.queries.js';
+import type { AssistantMovieRow } from '../../database/queries/assistant-rag.queries.js';
 import { isUnrestricted } from '../../database/queries/builders/media-access-boundary.js';
 import type { MediaAccessBoundary } from '../../database/queries/builders/media-access-boundary.js';
 import { resolveSeriesProgress } from '../../database/queries/series-progress.queries.js';
@@ -59,7 +60,11 @@ export function buildSeriesProgressTool(caps: {
         ): Promise<AssistantToolExecuteResult> {
             const access = searchAccessBoundary(ctx.accessCtx);
 
-            let seriesId = args.seriesId;
+            // The model passes what it saw: a ref ("1100:series"), a bare
+            // provider id ("1100") or the internal uuid. Only a uuid, or a ref
+            // a tool surfaced in THIS request, is trusted; anything else falls
+            // back to the title.
+            let seriesId = resolveSeriesIdArg(args.seriesId, ctx.surfaced);
             if (!seriesId) {
                 if (!args.series) {
                     return {
@@ -107,4 +112,19 @@ export function buildSeriesProgressTool(caps: {
             };
         },
     };
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A usable series uuid from the model's `seriesId`, or null to search by title. */
+export function resolveSeriesIdArg(
+    raw: string | undefined,
+    surfaced: ReadonlyMap<string, AssistantMovieRow> | undefined,
+): string | null {
+    const value = raw?.trim();
+    if (!value) return null;
+    if (UUID_RE.test(value)) return value;
+    const ref = /^\d+$/.test(value) ? `${value}:series` : value;
+    const row = surfaced?.get(ref);
+    return row?.media_type === 'tv' && row.media_id ? row.media_id : null;
 }

@@ -487,7 +487,8 @@ describe('answer language and fallback', () => {
     it.runIf(MERGED)(
         'shows a localized, friendly fallback when the model writes nothing',
         async () => {
-            const silent = [final(''), final('')];
+            // A silent round, the forced final round and its one retry.
+            const silent = [final(''), final(''), final('')];
             createChat.mockReset();
             const results = [];
             for (const locale of ['de', 'en']) {

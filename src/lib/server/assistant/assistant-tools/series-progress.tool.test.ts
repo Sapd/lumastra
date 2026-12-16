@@ -238,7 +238,11 @@ describe('series_progress', () => {
     });
 
     it('validates its arguments and keeps its description short', () => {
-        expect(seriesProgressArgsSchema.safeParse({ seriesId: 'not-a-uuid' }).success).toBe(false);
+        // A ref or bare provider id is accepted; the tool resolves it (see series-progress-id-arg.test.ts).
+        expect(seriesProgressArgsSchema.safeParse({ seriesId: '1100:series' }).success).toBe(true);
+        expect(seriesProgressArgsSchema.safeParse({ seriesId: 'x'.repeat(81) }).success).toBe(
+            false,
+        );
         expect(seriesProgressArgsSchema.safeParse({ series: 'The Long Harbour' }).success).toBe(
             true,
         );

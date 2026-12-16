@@ -264,7 +264,12 @@ export type CheckAvailabilityMergedArgs = z.infer<typeof checkAvailabilityMerged
 
 export const seriesProgressArgsSchema = z.object({
     series: title().optional(),
-    seriesId: z.uuid().optional(),
+    seriesId: z
+        .string()
+        .min(1)
+        .max(80)
+        .optional()
+        .describe('The series "ref" from an earlier tool result (e.g. "1100:series"), or its id.'),
 });
 export type SeriesProgressArgs = z.infer<typeof seriesProgressArgsSchema>;
 
