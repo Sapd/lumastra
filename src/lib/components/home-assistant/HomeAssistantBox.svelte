@@ -430,6 +430,23 @@
             <div class="panel-scroll" bind:this={scrollEl}>
                 {#if messages.length === 0 && !waiting}
                     <p class="text-surface-400 text-sm">{m.home_assistant_empty()}</p>
+                    <!-- The slot's chips sit under the panel, so the empty panel repeats them. -->
+                    {#if data.chips.length > 0}
+                        <div
+                            class="panel-chips"
+                            role="group"
+                            aria-label={m.home_assistant_suggestions()}
+                            data-testid="home-assistant-panel-chips">
+                            {#each data.chips as chip, chipIndex (chipIndex)}
+                                <button
+                                    type="button"
+                                    class="slot-chip"
+                                    onclick={() => void send(chipLabel(chip), 'chip')}>
+                                    {chipLabel(chip)}
+                                </button>
+                            {/each}
+                        </div>
+                    {/if}
                 {/if}
 
                 {#each messages as message, messageIndex (messageIndex)}
@@ -641,6 +658,12 @@
         display: flex;
         flex-direction: column;
         gap: 0.75rem;
+    }
+
+    .panel-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
     }
 
     .panel-blocks {

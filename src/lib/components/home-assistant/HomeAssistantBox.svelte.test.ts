@@ -144,6 +144,26 @@ describe('opening', () => {
         expect(sent).toHaveLength(0);
     });
 
+    it('repeats the chips inside the empty panel, since the panel covers the slot', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        await waitFor(() => expect(layer()).not.toBeNull());
+        const panelChips = screen.getByTestId('home-assistant-panel-chips');
+        expect(screen.getByRole('dialog').contains(panelChips)).toBe(true);
+        const labels = [...panelChips.querySelectorAll('button')].map((c) => c.textContent?.trim());
+        expect(labels).toEqual([
+            'Continue The Long Harbour',
+            'A short film tonight',
+            'Surprise me',
+        ]);
+
+        await fireEvent.click(panelChips.querySelector('button:last-child')!);
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(sent[0].payload).toMatchObject({ message: 'Surprise me', origin: 'chip' });
+        // Once a question is asked, the empty-state chips go away.
+        await waitFor(() => expect(screen.queryByTestId('home-assistant-panel-chips')).toBeNull());
+    });
+
     it('closes on Escape, on the close button and on the backdrop', async () => {
         render(HomeAssistantBox, { data });
         for (const close of [
