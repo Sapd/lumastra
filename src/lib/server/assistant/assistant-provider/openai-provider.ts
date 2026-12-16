@@ -90,7 +90,7 @@ export function buildOpenAIParams(
         type: 'function' as const,
         function: { name: t.name, description: t.description, parameters: t.parameters },
     }));
-    return {
+    const params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
         model,
         messages: toOpenAIMessages(req.system, req.messages),
         ...(tools && tools.length > 0 ? { tools, tool_choice: req.toolChoice ?? 'auto' } : {}),
@@ -99,7 +99,19 @@ export function buildOpenAIParams(
         // and repeat requests. Harmlessly ignored by non-caching backends.
         prompt_cache_key: OPENAI_PROMPT_CACHE_KEY,
     };
+    if (req.suppressThinking && QWEN_MODEL_RE.test(model)) {
+        // Qwen reasons by default and the reasoning counts against
+        // max_completion_tokens: a 400-token chip call came back with only
+        // reasoning and no text. Its chat template turns that off with this
+        // flag (vLLM / OpenAI-compatible servers pass it through; OpenWebUI
+        // does). Only for Qwen: OpenAI itself rejects unknown parameters.
+        return { ...params, chat_template_kwargs: { enable_thinking: false } } as typeof params;
+    }
+    return params;
 }
+
+/** Qwen 3/4 models: thinking is on unless the chat template is told otherwise. */
+const QWEN_MODEL_RE = /(^|\/)qwen[34]/i;
 
 /**
  * Prefix-cache counters, when the backend reports them. OpenAI reports

@@ -254,7 +254,7 @@ export const searchTvGuideTool: AssistantTool<SearchTvGuideArgs> = {
                   : 'The guide is empty: no programme data is loaded.';
         } else {
             summary.note =
-                'A card with channel and time is on screen: do not repeat every row. Give channel, weekday and time of the best match. Programmes after guideReachesUntil are not in the guide.';
+                'A card with channel and time is on screen: do not repeat every row. Give channel, weekday and time of the best match. Programmes after guideReachesUntil are not in the guide. The guide does not mark live or repeat: the same match shown several times, at night or in the morning, or with Wiederholung, Re-Live, Highlights, Záznam or Replica in title or description is a repeat — never call a repeat the next game; if every match looks like a repeat, say so. Programmes have no ref: write their titles as plain text, never as links.';
         }
         if (anyWord.length > 0) {
             summary.anyWordSearches = anyWord;

@@ -64,6 +64,30 @@ export function fenceToolResult(name: string, content: string): string {
  * - `text` / `thinking` — forwarded provider deltas as they stream.
  * - `tool_start` / `tool_end` — a tool invocation began / finished.
  */
+/** A media ref the client can resolve: `<providerId>:movie|series` or `episode:<uuid>`. */
+const REF_SHAPE =
+    /^(?:episode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[\w.-]+:(?:movie|series))$/i;
+
+/**
+ * Make the model's title links match what the cards can open.
+ *
+ * The client turns `[Title](ref:<ref>)` into a link that opens the card with
+ * that ref; a ref no tool returned becomes a link that does nothing. Qwen
+ * writes those (`[Show](ref:)`, `ref:tv:12107`, guide programmes, invented ids)
+ * and also drops the `ref:` prefix (`[Show](108978:series)`). Known refs keep
+ * or regain their link; every other ref link becomes its plain title.
+ * Exported for unit testing.
+ */
+export function repairRefLinks(text: string, surfaced: ReadonlyMap<string, unknown>): string {
+    return text.replace(/\[([^\]\n]+)\]\(([^)\s]*)\)/g, (match, title: string, target: string) => {
+        const hasPrefix = /^ref(?::|$)/i.test(target);
+        const ref = hasPrefix ? target.replace(/^ref:?/i, '') : target;
+        if (surfaced.has(ref)) return `[${title}](ref:${ref})`;
+        if (hasPrefix || REF_SHAPE.test(ref)) return title;
+        return match;
+    });
+}
+
 export type AssistantLoopEvent =
     | { readonly type: 'round'; readonly round: number }
     | { readonly type: 'text'; readonly delta: string }
@@ -422,29 +446,32 @@ export async function runAssistantToolLoop(
         return [...mentioned, ...rest];
     };
 
-    const finalize = (finalText: string): AssistantToolLoopResult => ({
-        finalText,
-        thinking: thinkingParts.length > 0 ? thinkingParts.join('\n\n') : undefined,
-        mediaForCards: orderCardsByMention(finalText),
-        musicForCards: [...musicByKey.values()],
-        uiBlocks,
-        breakdown: {
+    const finalize = (rawText: string): AssistantToolLoopResult => {
+        const finalText = repairRefLinks(rawText, surfacedByRef);
+        return {
+            finalText,
+            thinking: thinkingParts.length > 0 ? thinkingParts.join('\n\n') : undefined,
+            mediaForCards: orderCardsByMention(finalText),
+            musicForCards: [...musicByKey.values()],
+            uiBlocks,
+            breakdown: {
+                rounds,
+                systemPrompt: estimateTokens(systemChars),
+                toolSchemas: estimateTokens(toolSchemaChars),
+                history: estimateTokens(historyChars),
+                userMessage: estimateTokens(userMessageChars),
+                toolResults: estimateTokens(toolResultChars),
+                output: estimateTokens(outputChars),
+                estimatedInput: estimateTokens(inputCharsAllRounds),
+                ...(cachedPromptTokens !== undefined ? { cachedPromptTokens } : {}),
+                ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
+            },
+            usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens },
             rounds,
-            systemPrompt: estimateTokens(systemChars),
-            toolSchemas: estimateTokens(toolSchemaChars),
-            history: estimateTokens(historyChars),
-            userMessage: estimateTokens(userMessageChars),
-            toolResults: estimateTokens(toolResultChars),
-            output: estimateTokens(outputChars),
-            estimatedInput: estimateTokens(inputCharsAllRounds),
-            ...(cachedPromptTokens !== undefined ? { cachedPromptTokens } : {}),
-            ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
-        },
-        usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens },
-        rounds,
-        toolCallCount,
-        toolNames: executedToolNames,
-    });
+            toolCallCount,
+            toolNames: executedToolNames,
+        };
+    };
 
     /**
      * Resolve ONE tool call: validate args (the prompt-injection boundary),
@@ -577,7 +604,12 @@ export async function runAssistantToolLoop(
         if (result.thinking) thinkingParts.push(result.thinking);
 
         if (result.toolCalls.length === 0) {
-            return finalize(result.text);
+            if (result.text.trim() !== '') return finalize(result.text);
+            // No tool call and no text: the model spent its output budget on
+            // reasoning (Qwen does). Leave the loop for one more answer with
+            // reasoning off instead of showing a "could not generate" fallback.
+            logger?.info('Assistant tool loop round ended without text; forcing final answer');
+            break;
         }
 
         // Model wants to call tools — append its turn (replayed verbatim so a
@@ -658,8 +690,9 @@ export async function runAssistantToolLoop(
         if (answeredAlongside) return finalize(result.text);
     }
 
-    // Round cap hit while still wanting tools — force a final textual answer.
-    logger?.info('Assistant tool loop hit round cap; forcing final answer', { maxRounds });
+    // Round cap hit while still wanting tools, or a round ended empty — force a
+    // final textual answer.
+    logger?.info('Assistant tool loop forcing final answer', { maxRounds, rounds });
     rounds += 1;
     onEvent?.({ type: 'round', round: rounds });
     inputCharsAllRounds += systemChars + toolSchemaChars + JSON.stringify(messages).length;
@@ -671,7 +704,9 @@ export async function runAssistantToolLoop(
         tools: toolDefs,
         toolChoice: 'none',
         maxOutputTokens: maxCompletionTokens,
-        suppressThinking,
+        // Only writing is left to do: reasoning here is what used up the
+        // budget of the empty answers this round exists to replace.
+        suppressThinking: true,
     });
     noteModelCall(forced);
     warnIfNoUsage(forced.usageMissing);

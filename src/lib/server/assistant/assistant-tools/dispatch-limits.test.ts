@@ -126,3 +126,34 @@ describe('tool-call caps', () => {
         expect(execute).toHaveBeenCalledTimes(6);
     });
 });
+
+describe('a round that ends without text', () => {
+    it('asks once more with thinking off instead of returning an empty answer', async () => {
+        const createChat = vi
+            .fn()
+            .mockResolvedValueOnce(result(calls('search_library', 1)))
+            .mockResolvedValueOnce(result([], ''))
+            .mockResolvedValueOnce(result([], 'Here is your answer.'));
+        const provider = {
+            model: 'm',
+            supportsTools: () => true,
+            createChat,
+            createChatStream: vi.fn(),
+        } as unknown as ChatProvider;
+        const loop = await runAssistantToolLoop({
+            provider,
+            systemPrompt: 's',
+            userMessage: 'q',
+            tools: [makeTool('search_library', () => {})],
+            ctx: {} as AssistantToolContext,
+        });
+        expect(loop.finalText).toBe('Here is your answer.');
+        expect(createChat).toHaveBeenCalledTimes(3);
+        const last = createChat.mock.calls[2][0] as {
+            toolChoice: string;
+            suppressThinking: boolean;
+        };
+        expect(last.toolChoice).toBe('none');
+        expect(last.suppressThinking).toBe(true);
+    });
+});

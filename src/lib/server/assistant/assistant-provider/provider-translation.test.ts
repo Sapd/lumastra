@@ -329,3 +329,30 @@ describe('Anthropic prompt-cache breakpoints', () => {
         expect(msgs[1].content).toHaveLength(2);
     });
 });
+
+describe('buildOpenAIParams (thinking off)', () => {
+    const req = {
+        system: 's',
+        messages: [],
+        maxOutputTokens: 400,
+        suppressThinking: true,
+    } as const;
+
+    it('turns Qwen thinking off through the chat template when a call asks for it', () => {
+        const params = buildOpenAIParams('Qwen4-35B-A3B', req) as unknown as Record<
+            string,
+            unknown
+        >;
+        expect(params.chat_template_kwargs).toEqual({ enable_thinking: false });
+    });
+
+    it('sends nothing extra to other models or when thinking is wanted', () => {
+        const gpt = buildOpenAIParams('gpt-4o', req) as unknown as Record<string, unknown>;
+        expect(gpt.chat_template_kwargs).toBeUndefined();
+        const thinking = buildOpenAIParams('Qwen4-35B-A3B', {
+            ...req,
+            suppressThinking: false,
+        }) as unknown as Record<string, unknown>;
+        expect(thinking.chat_template_kwargs).toBeUndefined();
+    });
+});
