@@ -40,6 +40,27 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('card open-request status pill', () => {
+    it.each([
+        ['pending', () => m.requested()],
+        ['processing', () => m.status_in_progress()],
+    ] as const)(
+        'shows the %s state in the list layout used by the search overlay',
+        (status, label) => {
+            render(UniversalMediaCard, {
+                item: requestItem({
+                    clickData: { mediaType: 'anfragen', requestStatus: status },
+                }),
+                variant: 'list',
+            });
+            expect(pill()?.textContent?.trim()).toBe(label());
+        },
+    );
+
+    it('shows no state in the list layout without an open request', () => {
+        render(UniversalMediaCard, { item: requestItem(), variant: 'list' });
+        expect(pill()).toBeNull();
+    });
+
     it('shows "Requested" for a pending request', () => {
         render(UniversalMediaCard, {
             item: requestItem({

@@ -2341,6 +2341,17 @@
                                 >{item.year}</span>
                         {/if}
 
+                        <!-- State of an already-open request (Requests rows in the search overlay). -->
+                        {#if openRequestStatus}
+                            <span
+                                class="rounded-full border border-white/10 bg-black/40 px-2 py-0.5 text-[0.6875rem] font-semibold text-white/90 whitespace-nowrap"
+                                data-testid="request-status-pill">
+                                {openRequestStatus === 'processing'
+                                    ? m.status_in_progress()
+                                    : m.requested()}
+                            </span>
+                        {/if}
+
                         <!-- Inline badges (e.g., NEU) -->
                         {#if item.badges && item.badges.length > 0}
                             {#each item.badges as badge, i (i)}
