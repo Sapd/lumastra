@@ -44,13 +44,15 @@ function makeCtx(liveTvAllowed = true): AssistantToolContext {
 }
 
 const HOUR = 3600_000;
+/** One reference time: rows built in separate calls must get identical start times. */
+const BASE_MS = Date.now();
 
 function row(
     title: string,
     startOffsetMs: number,
     extra: Partial<GuideSearchRow> = {},
 ): GuideSearchRow {
-    const start = new Date(Date.now() + startOffsetMs);
+    const start = new Date(BASE_MS + startOffsetMs);
     return {
         title,
         description: null,
@@ -121,6 +123,17 @@ describe('searchTvGuideTool', () => {
         expect(d.note).toContain('only has programmes up to');
         expect(d.note).toContain(d.guideReachesUntil);
         expect(result.ui).toBeUndefined();
+    });
+
+    it('says the guide is out of date when its last programme started in the past', async () => {
+        vi.mocked(getGuideHorizon).mockResolvedValue(new Date(Date.now() - 90 * 24 * HOUR));
+        vi.mocked(searchGuideProgrammes).mockResolvedValue([]);
+        const result = await searchTvGuideTool.execute({ query: 'Bundesliga' }, makeCtx());
+        const d = JSON.parse(result.summaryForModel);
+        expect(d.found).toBe(false);
+        expect(d.guideNote).toContain('NO current data');
+        expect(d.note).toContain('out of date');
+        expect(d.note).not.toContain('only has programmes up to');
     });
 
     it('fences hostile guide text to one bounded line', async () => {

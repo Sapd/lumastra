@@ -160,9 +160,21 @@ export const searchTvGuideTool: AssistantTool<SearchTvGuideArgs> = {
 
         const queries = unique(args);
         const horizon = await guideHorizon(ctx.sql);
+        // A guide whose last programme starts in the past has no data for the
+        // coming days at all (an import stopped). Say that, not "reaches until
+        // <a past date>", which the model read as a future limit.
+        const guideStale = horizon !== null && horizon.getTime() < Date.now();
         const horizonFields = {
             timeZone: serverTimeZone(),
             guideReachesUntil: horizon ? localStamp(horizon) : null,
+            ...(horizon === null
+                ? { guideNote: 'The TV guide holds no programme data at all.' }
+                : guideStale
+                  ? {
+                        guideNote:
+                            'The TV guide has NO current data: its last programme started in the past. Say the guide is out of date; do not say what is or is not on.',
+                    }
+                  : {}),
         };
         if (queries.length === 0) {
             return {
@@ -235,9 +247,11 @@ export const searchTvGuideTool: AssistantTool<SearchTvGuideArgs> = {
             })),
         };
         if (hits.length === 0) {
-            summary.note = horizon
-                ? `Nothing in the guide matches. The guide only has programmes up to ${localStamp(horizon)}: say so, and that anything later is not in it yet. Do not claim it is not on.`
-                : 'The guide is empty: no programme data is loaded.';
+            summary.note = guideStale
+                ? `The guide is out of date: its last programme started ${localStamp(horizon)}, so it has nothing for now or the coming days. Say the TV guide has no current data; do not say whether it is on.`
+                : horizon
+                  ? `Nothing in the guide matches. The guide only has programmes up to ${localStamp(horizon)}: say so, and that anything later is not in it yet. Do not claim it is not on.`
+                  : 'The guide is empty: no programme data is loaded.';
         } else {
             summary.note =
                 'A card with channel and time is on screen: do not repeat every row. Give channel, weekday and time of the best match. Programmes after guideReachesUntil are not in the guide.';
