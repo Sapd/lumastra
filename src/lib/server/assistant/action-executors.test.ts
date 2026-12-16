@@ -346,6 +346,19 @@ describe('play_on_device', () => {
         });
     });
 
+    it('plays an episode as "episode", checking access on the episode id', async () => {
+        const episodeItem = { ...item(), mediaId: 'ep-uuid', mediaType: 'episode' };
+        await executePendingAction(
+            action('play_on_device', { deviceSessionId: 'tv-1', item: episodeItem }),
+            deps,
+        );
+        expect(checkMediaAccess).toHaveBeenCalledWith(deps.sql, 'ep-uuid', user);
+        expect(vi.mocked(sendDeviceCommandForEvent).mock.calls[0][2].args).toMatchObject({
+            kind: 'episode',
+            itemId: 'ep-uuid',
+        });
+    });
+
     it.each([
         [404, 'not_found'],
         [409, 'device_unavailable'],

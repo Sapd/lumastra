@@ -444,6 +444,154 @@ export async function searchEpisodes(
 }
 
 // =============================================================================
+// Assistant episode search
+// =============================================================================
+
+/** One episode as the assistant sees it: with its series and the user's watched flag. */
+export interface AssistantEpisodeRow {
+    id: string;
+    seriesId: string;
+    seriesTitle: string;
+    seriesMetaId: string | null;
+    seriesMetaProvider: string | null;
+    seasonNumber: number;
+    episodeNumber: number;
+    title: string;
+    overview: string | null;
+    runtimeSeconds: number | null;
+    premiereDate: string | Date | null;
+    watched: boolean;
+    relevanceScore: number;
+}
+
+export interface AssistantEpisodeSearchParams {
+    /** Words of the episode title or plot. Omit to list by series / numbers only. */
+    text?: string;
+    /** Series name; matched by substring and by trigram similarity on title and original title. */
+    series?: string;
+    seasonNumber?: number;
+    episodeNumber?: number;
+    /** One episode by its internal UUID (a lookup, e.g. to check access before playing it). */
+    episodeId?: string;
+    /** Whose watched state is attached. Null: nobody's, every row reads unwatched. */
+    userId: string | null;
+    limit: number;
+}
+
+/** Escape `%`, `_` and `\` so a name is matched literally by LIKE. */
+function escapeLike(value: string): string {
+    return value.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+type AssistantTextMode = 'all_words' | 'title_similar' | 'any_word';
+
+/**
+ * Episodes of any series, watched or not, found by title/plot words, series name
+ * and display numbers, with the same library, availability and age scoping as
+ * every other episode search (`buildSearchableEpisodeFilter`,
+ * `buildEpisodeAgeFilter`).
+ *
+ * Text matching degrades on purpose: every word (prefix match) in title or plot,
+ * then trigram similarity on the title, then any one word. The first step that
+ * finds something wins, so a precise query is never diluted by a loose one.
+ */
+export async function searchEpisodesForAssistant(
+    sql: postgres.Sql,
+    params: AssistantEpisodeSearchParams,
+    options: EpisodeSearchQueryOptions,
+): Promise<AssistantEpisodeRow[]> {
+    const text = params.text?.trim() ?? '';
+    if (text === '') return runAssistantEpisodeQuery(sql, params, options, null);
+
+    const modes: AssistantTextMode[] = ['all_words', 'title_similar'];
+    if (prepareSearchTerms(text).includes(' & ')) modes.push('any_word');
+    for (const mode of modes) {
+        const rows = await runAssistantEpisodeQuery(sql, params, options, { text, mode });
+        if (rows.length > 0) return rows;
+    }
+    return [];
+}
+
+async function runAssistantEpisodeQuery(
+    sql: postgres.Sql,
+    params: AssistantEpisodeSearchParams,
+    options: EpisodeSearchQueryOptions,
+    textSearch: { text: string; mode: AssistantTextMode } | null,
+): Promise<AssistantEpisodeRow[]> {
+    let textCondition = sql``;
+    let rank = sql`0::float8`;
+    if (textSearch) {
+        const terms = prepareSearchTerms(textSearch.text);
+        if (!terms) return [];
+        if (textSearch.mode === 'title_similar') {
+            rank = sql`GREATEST(similarity(immutable_unaccent(ep.title), immutable_unaccent(${textSearch.text})), similarity(german_digraph_fold(ep.title), german_digraph_fold(${textSearch.text})))::float8`;
+            textCondition = sql`AND (immutable_unaccent(ep.title) % immutable_unaccent(${textSearch.text})
+                OR german_digraph_fold(ep.title) % german_digraph_fold(${textSearch.text}))`;
+        } else {
+            const tsquery = textSearch.mode === 'any_word' ? terms.split(' & ').join(' | ') : terms;
+            rank = sql`ts_rank(ep.search_vector, to_tsquery('simple', immutable_unaccent(${tsquery})))::float8`;
+            textCondition = sql`AND ep.search_vector @@ to_tsquery('simple', immutable_unaccent(${tsquery}))`;
+        }
+    }
+
+    const series = params.series?.trim().slice(0, 120);
+    const seriesCondition = series
+        ? sql`AND (
+            immutable_unaccent(series.title) ILIKE '%' || immutable_unaccent(${escapeLike(series)}) || '%'
+            OR immutable_unaccent(COALESCE(series.original_title, '')) ILIKE '%' || immutable_unaccent(${escapeLike(series)}) || '%'
+            OR similarity(immutable_unaccent(series.title), immutable_unaccent(${series})) >= 0.4
+            OR similarity(german_digraph_fold(series.title), german_digraph_fold(${series})) >= 0.4
+        )`
+        : sql``;
+    const seasonCondition =
+        params.seasonNumber !== undefined
+            ? sql`AND COALESCE(eo.order_season_number, ep.season_number) = ${params.seasonNumber}`
+            : sql``;
+    const idCondition = params.episodeId ? sql`AND ep.id = ${params.episodeId}::uuid` : sql``;
+    const episodeCondition =
+        params.episodeNumber !== undefined
+            ? sql`AND COALESCE(eo.order_episode_number, ep.episode_number) = ${params.episodeNumber}`
+            : sql``;
+
+    return (await sql`
+        SELECT
+            ep.id,
+            season.parent_id AS "seriesId",
+            series.title AS "seriesTitle",
+            series_meta.external_id AS "seriesMetaId",
+            series_meta.provider AS "seriesMetaProvider",
+            COALESCE(eo.order_season_number, ep.season_number) AS "seasonNumber",
+            COALESCE(eo.order_episode_number, ep.episode_number) AS "episodeNumber",
+            ep.title,
+            ep.overview,
+            ep.runtime_seconds AS "runtimeSeconds",
+            ep.premiere_date AS "premiereDate",
+            COALESCE(ws.is_watched, false) AS watched,
+            ${rank} AS "relevanceScore"
+        FROM media_items ep
+        JOIN media_items season ON season.id = ep.parent_id AND season.media_type = 'season'
+        JOIN media_items series
+            ON series.id = season.parent_id AND series.media_type = 'tv' AND series.status = 'active'
+        ${buildSeriesExternalIdLateralJoinFragment(sql)}
+        ${buildAutoEpisodeOrderingJoinFragment(sql)}
+        LEFT JOIN user_media_state ws ON ws.media_id = ep.id AND ws.user_id = ${params.userId}::uuid
+        WHERE ep.media_type = 'episode'
+          ${textCondition}
+          ${seriesCondition}
+          ${seasonCondition}
+          ${episodeCondition}
+          ${idCondition}
+          ${buildSearchableEpisodeFilter(sql, options.deniedGroupIds)}
+          ${buildEpisodeAgeFilter(sql, options.ageRating)}
+        ORDER BY "relevanceScore" DESC,
+                 series.title ASC,
+                 COALESCE(eo.order_season_number, ep.season_number) ASC,
+                 COALESCE(eo.order_episode_number, ep.sort_order, ep.episode_number) ASC
+        LIMIT ${params.limit}
+    `) as unknown as AssistantEpisodeRow[];
+}
+
+// =============================================================================
 // Episode Lookup Queries
 // =============================================================================
 

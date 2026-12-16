@@ -56,7 +56,11 @@ const SetRatingPayload = z.strictObject({
 const CreateRequestPayload = z.strictObject({ item: WriteTargetSchema });
 const PlayOnDevicePayload = z.strictObject({
     deviceSessionId: z.string().min(1).max(128),
-    item: WriteTargetSchema,
+    /** A movie, a series, or one episode (its own id). */
+    item: z.strictObject({
+        ...WriteTargetSchema.shape,
+        mediaType: z.enum(['movie', 'tv', 'episode']),
+    }),
 });
 
 /** One request per user and title per minute, also across double clicks on two tabs. */
@@ -250,7 +254,7 @@ async function runPlayOnDevice(
     const response = await sendDeviceCommandForEvent(deps.event, deviceSessionId, {
         type: 'media.play',
         args: {
-            kind: item.mediaType === 'tv' ? 'series' : 'movie',
+            kind: item.mediaType === 'tv' ? 'series' : item.mediaType,
             itemId: item.mediaId,
             mode: 'play',
             resume: true,

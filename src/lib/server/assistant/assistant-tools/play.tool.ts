@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * `play`: start a movie or series.
+ * `play`: start a movie, a series or ONE episode.
+ *
+ * An episode is addressed by the ref `search_media` returned for it. Its id is
+ * looked up again through the access-scoped episode query, so an id the model
+ * invented, remembered or read out of a hostile overview plays nothing.
  *
  * - Here, in the user's browser: nothing is written. The tool returns a
  *   client action with the watch URL. The client follows it by itself only
@@ -17,8 +21,11 @@
 
 import { ASSISTANT_TOOL_NAMES } from '../../../schemas/assistant-tools.js';
 import { playArgsSchema, type PlayArgs } from '../../../schemas/assistant-merged-tools.js';
+import { searchEpisodesForAssistant } from '../../database/queries/episode-search.queries.js';
 import { listAssistantDevices, matchDevices } from '../assistant-devices.js';
+import { episodeCode, episodeRef } from './episode-row.js';
 import { resolveTitleForWrite } from './resolve-title.js';
+import { untrustedInline } from './untrusted-text.js';
 import { proposeAction, toWriteTarget } from './write-flow.js';
 import {
     mediaRef,
@@ -31,9 +38,52 @@ import {
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
 
 const NOTHING_HAPPENED = 'Nothing was started.';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** What `play` starts, whether it came from a title or from an episode ref. */
+interface PlayTarget {
+    mediaId: string;
+    mediaType: 'movie' | 'tv' | 'episode';
+    /** Name for the player link, the card and the confirmation. */
+    title: string;
+    /** Echoed to the model. */
+    shared: Record<string, unknown>;
+}
 
 function refuse(reason: string, note: string, extra: Record<string, unknown> = {}) {
     return { summaryForModel: JSON.stringify({ ok: false, reason, ...extra, note }) };
+}
+
+/**
+ * The episode behind a ref (`episode:<uuid>` or the bare uuid), or null when it
+ * does not exist or this caller may not see it: the two are not told apart.
+ */
+async function resolveEpisode(
+    ctx: AssistantToolContext,
+    episodeId: string,
+): Promise<PlayTarget | null> {
+    const id = episodeId.trim().replace(/^episode:/i, '');
+    if (!UUID_RE.test(id)) return null;
+    const [ep] = await searchEpisodesForAssistant(
+        ctx.sql,
+        { episodeId: id, userId: null, limit: 1 },
+        { deniedGroupIds: ctx.accessCtx.deniedGroupIds, ageRating: ctx.accessCtx.ageRating },
+    );
+    if (!ep) return null;
+    const series = untrustedInline(ep.seriesTitle, 100);
+    const title = `${series} ${episodeCode(Number(ep.seasonNumber), Number(ep.episodeNumber))}: ${untrustedInline(ep.title, 100)}`;
+    return {
+        mediaId: ep.id,
+        mediaType: 'episode',
+        title,
+        shared: {
+            title,
+            series,
+            season: Number(ep.seasonNumber),
+            episode: Number(ep.episodeNumber),
+            ref: episodeRef(ep.id),
+        },
+    };
 }
 
 export function buildPlayTool(caps: {
@@ -42,7 +92,7 @@ export function buildPlayTool(caps: {
 }): AssistantTool<PlayArgs> {
     return {
         name: ASSISTANT_TOOL_NAMES.PLAY,
-        description: `Start a movie or series from the library, only when the user asked to play or watch it now. Without device it opens here.${
+        description: `Start a movie, series or ONE episode (episodeId), only when the user asked to play or watch it now. Without device it opens here.${
             caps.devices ? ' With device it is sent there after the user confirms on a card.' : ''
         }`,
         argsSchema: playArgsSchema,
@@ -54,19 +104,44 @@ export function buildPlayTool(caps: {
         ): Promise<AssistantToolExecuteResult> {
             if (!ctx.writesAllowed) return refuseWritesDisabled(NOTHING_HAPPENED);
 
-            const resolved = await resolveTitleForWrite(ctx, args);
-            if (resolved.kind === 'not_found') return refuseNotFound(args, NOTHING_HAPPENED);
-            if (resolved.kind === 'ambiguous') {
-                return refuseAmbiguous(resolved.candidates, NOTHING_HAPPENED);
+            let target: PlayTarget;
+            if (args.episodeId !== undefined) {
+                const found = await resolveEpisode(ctx, args.episodeId);
+                if (!found) {
+                    return refuse(
+                        'not_found',
+                        `No such episode is available here. ${NOTHING_HAPPENED} Search for it again with search_media and pass the ref of a result.`,
+                    );
+                }
+                target = found;
+            } else {
+                const resolved = await resolveTitleForWrite(ctx, {
+                    title: args.title!,
+                    year: args.year,
+                    mediaType: args.mediaType,
+                });
+                if (resolved.kind === 'not_found') {
+                    return refuseNotFound({ ...args, title: args.title! }, NOTHING_HAPPENED);
+                }
+                if (resolved.kind === 'ambiguous') {
+                    return refuseAmbiguous(resolved.candidates, NOTHING_HAPPENED);
+                }
+                const row = resolved.row;
+                if (!row.is_available) {
+                    return refuse(
+                        'not_available',
+                        `"${row.title}" is not in the library, so it cannot be played. ${NOTHING_HAPPENED}`,
+                    );
+                }
+                const write = toWriteTarget(row);
+                target = {
+                    mediaId: write.mediaId,
+                    mediaType: write.mediaType,
+                    title: row.title,
+                    shared: { title: row.title, year: mediaYear(row), ref: mediaRef(row) },
+                };
             }
-            const row = resolved.row;
-            if (!row.is_available) {
-                return refuse(
-                    'not_available',
-                    `"${row.title}" is not in the library, so it cannot be played. ${NOTHING_HAPPENED}`,
-                );
-            }
-            const shared = { title: row.title, year: mediaYear(row), ref: mediaRef(row) };
+            const shared = target.shared;
 
             if (!args.device) {
                 const auto = ctx.confirmRequired !== true;
@@ -83,8 +158,8 @@ export function buildPlayTool(caps: {
                         {
                             type: 'client_action',
                             action: 'play',
-                            href: `/watch/${encodeURIComponent(row.media_id)}`,
-                            title: row.title.slice(0, 200),
+                            href: `/watch/${encodeURIComponent(target.mediaId)}`,
+                            title: target.title.slice(0, 200),
                             auto,
                         },
                     ],
@@ -136,9 +211,16 @@ export function buildPlayTool(caps: {
             const [device] = matches;
             return proposeAction(ctx, {
                 kind: 'play_on_device',
-                payload: { deviceSessionId: device.id, item: toWriteTarget(row) },
-                summary: `Play ${row.title} on ${device.name}`,
-                display: { titles: [row.title], device: device.name },
+                payload: {
+                    deviceSessionId: device.id,
+                    item: {
+                        mediaId: target.mediaId,
+                        mediaType: target.mediaType,
+                        title: target.title,
+                    },
+                },
+                summary: `Play ${target.title} on ${device.name}`,
+                display: { titles: [target.title], device: device.name },
                 nothingHappened: NOTHING_HAPPENED,
                 extra: { ...shared, device: device.name, deviceOnline: device.online },
             });

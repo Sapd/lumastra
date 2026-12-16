@@ -40,6 +40,10 @@ export const SEARCH_MEDIA_SORTS = [
     'shortest',
 ] as const;
 
+/** What `search_media` can search in one call. */
+export const SEARCH_MEDIA_KINDS = ['movie', 'series', 'episode', 'person'] as const;
+export type SearchMediaKind = (typeof SEARCH_MEDIA_KINDS)[number];
+
 export const searchMediaArgsSchema = z.object({
     query: z
         .string()
@@ -49,6 +53,22 @@ export const searchMediaArgsSchema = z.object({
         .describe(
             'A title, theme, mood or "like <title>". Never a negation. Omit to filter the WHOLE library.',
         ),
+    queries: z
+        .array(z.string().max(200))
+        .max(6)
+        .optional()
+        .describe(
+            'Up to 6 searches in ONE call. Vague request: first use your own knowledge (original/German titles, actors, plot words).',
+        ),
+    kinds: z
+        .array(z.enum(SEARCH_MEDIA_KINDS))
+        .optional()
+        .describe(
+            'Default movie + series. episode: title/plot words, watched or not. person: queries are cast/crew names.',
+        ),
+    series: z.string().optional().describe('Series name.'),
+    season: z.number().int().optional(),
+    episode: z.number().int().optional(),
     mediaType: mediaType().optional(),
     person: z
         .string()
@@ -106,7 +126,7 @@ export const searchMediaArgsSchema = z.object({
         .max(21)
         .optional()
         .describe(
-            'To be SURE a title suits children (a genre tag is not): 6 or 12. Unrated titles are left out.',
+            'SURE it suits children (a genre tag is not): 6 or 12. Unrated titles are left out.',
         ),
     addedWithinDays: z
         .number()
@@ -298,15 +318,25 @@ export type NavigateArgs = z.infer<typeof navigateArgsSchema>;
 // Actions
 // ---------------------------------------------------------------------------
 
-export const playArgsSchema = z.strictObject({
-    ...titleTarget,
-    device: z
-        .string()
-        .min(1)
-        .max(128)
-        .optional()
-        .describe('Name or id of ANOTHER device. Omit to play here.'),
-});
+export const playArgsSchema = z
+    .strictObject({
+        ...titleTarget,
+        title: title().optional().describe('Title, as a tool returned it.'),
+        episodeId: z
+            .string()
+            .max(50)
+            .optional()
+            .describe('Episode ref from search_media, instead of title.'),
+        device: z
+            .string()
+            .min(1)
+            .max(128)
+            .optional()
+            .describe('Name or id of ANOTHER device. Omit to play here.'),
+    })
+    .refine((args) => args.title !== undefined || args.episodeId !== undefined, {
+        message: 'Give a title or an episodeId.',
+    });
 export type PlayArgs = z.infer<typeof playArgsSchema>;
 
 const titleTargetSchema = z.strictObject({ ...titleTarget });

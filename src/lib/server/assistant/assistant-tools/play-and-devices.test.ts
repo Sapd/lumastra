@@ -14,6 +14,9 @@ vi.mock('../../database/queries/assistant-rag.queries.js', () => ({
     findRelevantMediaByVector: vi.fn(),
 }));
 vi.mock('../pending-actions.js', () => ({ proposePendingAction: vi.fn() }));
+vi.mock('../../database/queries/episode-search.queries.js', () => ({
+    searchEpisodesForAssistant: vi.fn(),
+}));
 vi.mock('$lib/server/services/user-devices.service.js', () => ({ getUserDevices: vi.fn() }));
 vi.mock('$lib/server/database/queries/device-control-grants.queries.js', () => ({
     listControllableDevices: { all: vi.fn() },
@@ -28,6 +31,7 @@ import {
 import { listControllableDevices } from '$lib/server/database/queries/device-control-grants.queries.js';
 import { getHeartbeats } from '$lib/server/services/device-presence.service.js';
 import { getUserDevices } from '$lib/server/services/user-devices.service.js';
+import { searchEpisodesForAssistant } from '../../database/queries/episode-search.queries.js';
 import { proposePendingAction } from '../pending-actions.js';
 import { playArgsSchema } from '../../../schemas/assistant-merged-tools.js';
 import { buildPlayTool } from './play.tool.js';
@@ -188,6 +192,101 @@ describe('play', () => {
         );
         expect(body(res).reason).toBe('not_available');
         expect(getUserDevices).not.toHaveBeenCalled();
+    });
+
+    describe('one episode', () => {
+        const EP = '11111111-1111-4111-8111-111111111111';
+        const episodeRow = {
+            id: EP,
+            seriesId: 's1',
+            seriesTitle: 'Office Tales',
+            seasonNumber: 3,
+            episodeNumber: 5,
+            title: 'The Away Day',
+        };
+        beforeEach(() => {
+            vi.mocked(searchEpisodesForAssistant).mockResolvedValue([episodeRow] as never);
+        });
+
+        it('needs a title or an episode id', () => {
+            expect(playArgsSchema.safeParse({}).success).toBe(false);
+            expect(playArgsSchema.safeParse({ episodeId: `episode:${EP}` }).success).toBe(true);
+        });
+
+        it('opens the player on the episode, found again through the access-scoped query', async () => {
+            const ctx = assistantTestCtx();
+            const res = await play.execute({ episodeId: `episode:${EP}` }, ctx);
+            expect(searchEpisodesForAssistant).toHaveBeenCalledWith(
+                ctx.sql,
+                { episodeId: EP, userId: null, limit: 1 },
+                {
+                    deniedGroupIds: ctx.accessCtx.deniedGroupIds,
+                    ageRating: ctx.accessCtx.ageRating,
+                },
+            );
+            expect(res.ui).toEqual([
+                {
+                    type: 'client_action',
+                    action: 'play',
+                    href: `/watch/${EP}`,
+                    title: 'Office Tales S03E05: The Away Day',
+                    auto: true,
+                },
+            ]);
+            expect(searchMediaByTitle).not.toHaveBeenCalled();
+        });
+
+        it('after a tool result: only a button', async () => {
+            const res = await play.execute(
+                { episodeId: EP },
+                assistantTestCtx({ confirmRequired: true }),
+            );
+            expect(res.ui![0]).toMatchObject({ action: 'play', auto: false });
+        });
+
+        it('on another device: proposes the episode itself, sends nothing', async () => {
+            const ctx = assistantTestCtx();
+            const res = await play.execute({ episodeId: EP, device: 'living room tv' }, ctx);
+            expect(proposePendingAction).toHaveBeenCalledWith(
+                ctx.user.userId,
+                'play_on_device',
+                {
+                    deviceSessionId: 'own-tv',
+                    item: {
+                        mediaId: EP,
+                        mediaType: 'episode',
+                        title: 'Office Tales S03E05: The Away Day',
+                    },
+                },
+                'Play Office Tales S03E05: The Away Day on Living Room TV',
+            );
+            expect(body(res)).toMatchObject({ ok: false, reason: 'awaiting_user_confirmation' });
+        });
+
+        it('plays nothing for an episode that is not there or not visible, or an id that is no uuid', async () => {
+            vi.mocked(searchEpisodesForAssistant).mockResolvedValue([]);
+            const missing = await play.execute({ episodeId: EP }, assistantTestCtx());
+            expect(body(missing).reason).toBe('not_found');
+            expect(missing.ui).toBeUndefined();
+
+            vi.mocked(searchEpisodesForAssistant).mockClear();
+            const bogus = await play.execute(
+                { episodeId: 'episode:../../admin?x=1-aaaaaaaaaaaaaaaaaaaa' },
+                assistantTestCtx(),
+            );
+            expect(body(bogus).reason).toBe('not_found');
+            expect(searchEpisodesForAssistant).not.toHaveBeenCalled();
+            expect(bogus.ui).toBeUndefined();
+        });
+
+        it('still refuses when this run may not write', async () => {
+            const res = await play.execute(
+                { episodeId: EP },
+                assistantTestCtx({ writesAllowed: false }),
+            );
+            expect(body(res).reason).toBe('not_allowed');
+            expect(searchEpisodesForAssistant).not.toHaveBeenCalled();
+        });
     });
 
     it('refuses when this run may not write', async () => {

@@ -34,6 +34,12 @@ import { searchLibraryTool } from './search-library.tool.js';
 import { compactMediaSummary, toMediaSummary } from './media-summary.js';
 import { clampLimit, maxResults, parseSummary } from './merged-helpers.js';
 import { resultCounts } from './result-counts.js';
+import {
+    broadSearch,
+    collectQueries,
+    impliedMediaType,
+    planBroadSearch,
+} from './search-media-broad.js';
 import { untrustedInline } from './untrusted-text.js';
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
 
@@ -183,13 +189,31 @@ const ONLY_GENRE_KEYS = new Set(['genres', 'mediaType', 'limit']);
 export const searchMediaTool: AssistantTool<SearchMediaArgs> = {
     name: ASSISTANT_TOOL_NAMES.SEARCH_MEDIA,
     description:
-        'Find movies and series the user may see. query = title or meaning search; person = an actor or director; keywords = tags; none of them = filter and sort the WHOLE library. The result names any argument that had no effect: tell the user. Results carry a "ref".',
+        'Find movies, series, episodes and people. query/queries = title or meaning; person = actor or director; keywords = tags; none = filter and sort the WHOLE library. kinds adds episode, person. The result names any argument that had no effect: tell the user.',
     argsSchema: searchMediaArgsSchema,
 
     async execute(
-        args: SearchMediaArgs,
+        input: SearchMediaArgs,
         ctx: AssistantToolContext,
     ): Promise<AssistantToolExecuteResult> {
+        // Several candidate searches, episodes or people: the broad branch.
+        const plan = planBroadSearch(input);
+        if (plan) return broadSearch(input, plan, ctx, candidateSearch);
+        // One plain search. `queries` holding a single entry is that entry.
+        const [only] = collectQueries(input);
+        const {
+            queries: _queries,
+            kinds: _kinds,
+            series: _series,
+            season: _season,
+            episode: _episode,
+            ...single
+        } = input;
+        const args: SearchMediaArgs = {
+            ...single,
+            query: only,
+            mediaType: impliedMediaType(input),
+        };
         if (args.person) return candidateSearch('person', args, ctx);
         if (args.keywords) return candidateSearch('keywords', args, ctx);
 

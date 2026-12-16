@@ -58,6 +58,7 @@ import { toMovieOrSeries } from '$lib/shared/media-type-domain';
 import { assistantToolsEnabled } from '$lib/server/assistant/assistant-tools/capability.js';
 import { isTrivialAssistantInput } from '$lib/server/assistant/assistant-tools/trivial-input.js';
 import { buildAssistantTools } from '$lib/server/assistant/assistant-tools/registry.js';
+import { episodeCardTitle } from '$lib/server/assistant/assistant-tools/episode-row.js';
 import {
     runAssistantToolLoop,
     AssistantLoopAbortedError,
@@ -298,7 +299,12 @@ export function buildRecommendedMovies(rows: AssistantMovieRow[]): RecommendedMo
     return rows.map((m) => {
         let actionUrl = '';
         let actionType: 'watch' | 'request' | 'unavailable' = 'unavailable';
-        if (m.is_available && m.media_id) {
+        if (m.episode && m.is_available) {
+            // An episode card plays THAT episode; the card itself still opens
+            // the series (`externalIds.internal` is the series id).
+            actionUrl = `/watch/${m.episode.id}`;
+            actionType = 'watch';
+        } else if (m.is_available && m.media_id) {
             // The internal watch route (Jellyfin ids are sync-only).
             actionUrl = `/watch/${m.media_id}`;
             actionType = 'watch';
@@ -319,7 +325,7 @@ export function buildRecommendedMovies(rows: AssistantMovieRow[]): RecommendedMo
 
         return {
             externalIds,
-            title: m.title,
+            title: episodeCardTitle(m),
             // Every assistant-rag query this row can come from filters
             // `mi.media_type IN mediaTypes`, where `mediaTypes` defaults to
             // ['movie', 'tv'] and the only caller-supplied override
@@ -358,7 +364,10 @@ function dedupeCards(cards: RecommendedMovie[]): RecommendedMovie[] {
     const seen = new Set<string>();
     return cards.filter((card) => {
         const ids = card.externalIds as Record<string, string | undefined>;
-        const key = `${ids.internal ?? JSON.stringify(ids)}:${card.mediaType}`;
+        // Episode cards share their series' internal id: tell them apart by the
+        // episode they play.
+        const episodeOf = card.actionUrl?.startsWith('/watch/') ? card.actionUrl : '';
+        const key = `${ids.internal ?? JSON.stringify(ids)}:${card.mediaType}:${episodeOf}`;
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
@@ -1059,8 +1068,9 @@ Actions (edit_watchlist, mark_watched, set_rating, play${requestWritesEnabled ? 
         const systemPrompt = `${staticPersonaPrompt}
 ${sharedSurfaceNote}
 Which tool (each tool's description has the details):
-- Vague "what should I watch" or a mood → get_recommendations. "Like <title>" → similar_to. ONE named title → check_availability ("do we have it?") or get_details ("tell me about it"), with the user's exact wording. Any other search for movies or series → search_media.
+- Vague "what should I watch" or a mood → get_recommendations. "Like <title>" → similar_to. ONE named title → check_availability ("do we have it?") or get_details ("tell me about it"), with the user's exact wording. Any other search for movies, series, episodes or people → search_media.
 - What the user watched or left unfinished, and their stats → get_history. Their watchlist, ratings, playlists, requests, libraries → get_lists. A time budget ("three films for a flight") → build_watch_plan. Music → search_music.${optionalToolsLine}
+- Vague or descriptive requests ("the episode where…", "that film with…"): first write down what you KNOW (original and German titles, actors, episode-title or plot words), then pass all of it as queries in ONE search_media call. Say something is not in the library only after such a broad search came back empty.
 - Greetings, thanks and "what can you do" need no tool. Everything about availability, recommendations or the user's own data needs one: never answer those from memory.
 
 Rules:

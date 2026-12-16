@@ -492,6 +492,38 @@ describe('buildRecommendedMovies numeric coercion (prod SSE 500 regression)', ()
         expect(card.releaseDate).toBe('1999-10-15');
     });
 
+    it('builds an episode card that opens the series and plays the episode', async () => {
+        const { RecommendedMovieSchema } = await import('$lib/schemas/assistant-types.js');
+        const rows = [
+            {
+                media_id: '33333333-3333-4333-8333-333333333333',
+                primary_ext_id: '',
+                media_type: 'tv',
+                title: 'Office Tales',
+                overview: 'Theo books a coach.',
+                is_available: true,
+                can_request: false,
+                episode: {
+                    id: '44444444-4444-4444-8444-444444444444',
+                    seasonNumber: 3,
+                    episodeNumber: 5,
+                    title: 'The Away Day',
+                    overview: 'Theo books a coach.',
+                    runtimeMinutes: 45,
+                    premiereDate: '2008-02-03',
+                },
+            },
+        ] as never;
+
+        const [card] = buildRecommendedMovies(rows);
+        expect(RecommendedMovieSchema.safeParse(card).success).toBe(true);
+        expect(card.title).toBe('Office Tales S03E05: The Away Day');
+        expect(card.mediaType).toBe('series');
+        expect(card.externalIds).toEqual({ internal: '33333333-3333-4333-8333-333333333333' });
+        expect(card.actionType).toBe('watch');
+        expect(card.actionUrl).toBe('/watch/44444444-4444-4444-8444-444444444444');
+    });
+
     it('maps null/garbage numerics to undefined instead of failing validation', async () => {
         const { RecommendedMovieSchema } = await import('$lib/schemas/assistant-types.js');
         const rows = [

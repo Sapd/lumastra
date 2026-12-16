@@ -26,6 +26,7 @@ import {
     insertTestEpisode,
     insertTestSeason,
     placeInLibraryGroup,
+    insertTestWatchStateEntry,
 } from '../../../../../tests/integration/fixtures/index.js';
 
 // Required access-filter options for the search helpers; tests run as an
@@ -42,6 +43,7 @@ import {
     getSeriesEpisodesList,
     getSeasonEpisodesList,
     findSeriesIdByExternalId,
+    searchEpisodesForAssistant,
 } from './episode-search.queries.js';
 import {
     denyAllAccess,
@@ -1529,6 +1531,198 @@ describe('Episode Search Queries', () => {
                 }),
             );
             expect(restricted.length).toBe(2);
+        });
+    });
+    describe('searchEpisodesForAssistant', () => {
+        const USER = '0a5157a2-0000-4000-8000-000000000001';
+
+        /** A series with a playable episode per entry (all in season 1). */
+        async function seedSeries(
+            title: string,
+            episodes: Array<{ title: string; overview?: string }>,
+        ): Promise<{ seriesId: string; episodeIds: string[] }> {
+            const series = await createAndInsertTestSeries(sql, {
+                title,
+                seasonCount: 1,
+                episodesPerSeason: 0,
+            });
+            // `createAndInsertTestSeries` already made season 1.
+            const [season] = await sql<{ id: string }[]>`
+                SELECT id FROM media_items
+                WHERE parent_id = ${series.seriesId}::uuid AND media_type = 'season'
+                  AND season_number = 1
+            `;
+            const seasonId = season.id;
+            const episodeIds: string[] = [];
+            for (const [index, ep] of episodes.entries()) {
+                const fixture = createTestEpisode('ignored', 1, index + 1, {
+                    title: ep.title,
+                    overview: ep.overview,
+                });
+                const id = await insertTestEpisode(sql, fixture, seasonId);
+                await sql`UPDATE media_items SET has_files = true WHERE id = ${id}::uuid`;
+                episodeIds.push(id);
+            }
+            return { seriesId: series.seriesId, episodeIds };
+        }
+
+        const params = (over: Partial<Parameters<typeof searchEpisodesForAssistant>[1]> = {}) => ({
+            userId: USER,
+            limit: 10,
+            ...over,
+        });
+
+        it('finds an unwatched episode by a plot word inside one series, with series title and number', async () => {
+            await seedSeries('Office Tales', [
+                { title: 'The Away Day', overview: 'Theo books a coach for the whole team' },
+                { title: 'The Merger', overview: 'Nothing about him' },
+            ]);
+            await seedSeries('Other Show', [{ title: 'Theo Returns' }]);
+
+            const rows = await searchEpisodesForAssistant(
+                sql,
+                params({ text: 'theo', series: 'office tales' }),
+                TEST_ACCESS_OPTS,
+            );
+            expect(rows).toHaveLength(1);
+            expect(rows[0]).toMatchObject({
+                seriesTitle: 'Office Tales',
+                title: 'The Away Day',
+                seasonNumber: 1,
+                episodeNumber: 1,
+                watched: false,
+            });
+        });
+
+        it('says which episodes the user has watched, for that user only', async () => {
+            const { episodeIds } = await seedSeries('Office Tales', [
+                { title: 'The Away Day' },
+                { title: 'The Away Game' },
+            ]);
+            await insertTestWatchStateEntry(sql, {
+                user_id: USER,
+                media_id: episodeIds[0],
+                watched_at: new Date(),
+            });
+            const mine = await searchEpisodesForAssistant(
+                sql,
+                params({ text: 'away', series: 'Office Tales' }),
+                TEST_ACCESS_OPTS,
+            );
+            expect(mine.map((r) => [r.title, r.watched]).sort()).toEqual([
+                ['The Away Day', true],
+                ['The Away Game', false],
+            ]);
+            const nobody = await searchEpisodesForAssistant(
+                sql,
+                params({ text: 'away', userId: null }),
+                TEST_ACCESS_OPTS,
+            );
+            expect(nobody.every((r) => r.watched === false)).toBe(true);
+        });
+
+        it('looks an episode up by series and number, and by id', async () => {
+            const { episodeIds } = await seedSeries('Office Tales', [
+                { title: 'First' },
+                { title: 'Second' },
+            ]);
+            const byNumber = await searchEpisodesForAssistant(
+                sql,
+                params({ series: 'Office Tales', seasonNumber: 1, episodeNumber: 2 }),
+                TEST_ACCESS_OPTS,
+            );
+            expect(byNumber.map((r) => r.title)).toEqual(['Second']);
+            const byId = await searchEpisodesForAssistant(
+                sql,
+                params({ episodeId: episodeIds[0] }),
+                TEST_ACCESS_OPTS,
+            );
+            expect(byId.map((r) => r.title)).toEqual(['First']);
+        });
+
+        it('falls back to a similar title and then to any word', async () => {
+            await seedSeries('Office Tales', [{ title: 'Betriebsausflug' }]);
+            const similar = await searchEpisodesForAssistant(
+                sql,
+                params({ text: 'Betriebsausflug!' }),
+                TEST_ACCESS_OPTS,
+            );
+            expect(similar).toHaveLength(1);
+            const anyWord = await searchEpisodesForAssistant(
+                sql,
+                params({ text: 'Betriebsausflug nonexistentword' }),
+                TEST_ACCESS_OPTS,
+            );
+            expect(anyWord).toHaveLength(1);
+            expect(
+                await searchEpisodesForAssistant(
+                    sql,
+                    params({ text: 'zzzqqq xxyyzz' }),
+                    TEST_ACCESS_OPTS,
+                ),
+            ).toEqual([]);
+        });
+
+        it('treats % and _ in a series name literally', async () => {
+            await seedSeries('Office Tales', [{ title: 'The Away Day' }]);
+            const rows = await searchEpisodesForAssistant(
+                sql,
+                params({ text: 'away', series: '%' }),
+                TEST_ACCESS_OPTS,
+            );
+            expect(rows).toEqual([]);
+        });
+
+        it('hides episodes in a denied library group and above the age ceiling', async () => {
+            const groupId = crypto.randomUUID();
+            await sql`INSERT INTO library_groups (id, name) VALUES (${groupId}::uuid, 'Assistant Denied Group')`;
+            const { seriesId, episodeIds } = await seedSeries('Office Tales', [
+                { title: 'The Away Day' },
+            ]);
+            await placeInLibraryGroup(sql, {
+                mediaItemId: episodeIds[0],
+                mediaType: 'episode',
+                libraryGroupId: groupId,
+            });
+
+            const text = params({ text: 'away' });
+            expect(await searchEpisodesForAssistant(sql, text, TEST_ACCESS_OPTS)).toHaveLength(1);
+            expect(
+                await searchEpisodesForAssistant(sql, text, {
+                    deniedGroupIds: [groupId],
+                    ageRating: null,
+                }),
+            ).toEqual([]);
+            expect(
+                await searchEpisodesForAssistant(sql, params({ episodeId: episodeIds[0] }), {
+                    deniedGroupIds: [groupId],
+                    ageRating: null,
+                }),
+            ).toEqual([]);
+
+            await sql`UPDATE media_items SET age_rating = 16 WHERE id = ${seriesId}::uuid`;
+            expect(
+                await searchEpisodesForAssistant(sql, text, {
+                    deniedGroupIds: null,
+                    ageRating: { maxAgeRating: 12, allowUnrated: false },
+                }),
+            ).toEqual([]);
+            expect(
+                await searchEpisodesForAssistant(sql, text, {
+                    deniedGroupIds: null,
+                    ageRating: { maxAgeRating: 18, allowUnrated: false },
+                }),
+            ).toHaveLength(1);
+
+            await sql`DELETE FROM library_groups WHERE id = ${groupId}::uuid`;
+        });
+
+        it('leaves out an episode that has no file', async () => {
+            const { episodeIds } = await seedSeries('Office Tales', [{ title: 'The Away Day' }]);
+            await sql`UPDATE media_items SET has_files = false WHERE id = ${episodeIds[0]}::uuid`;
+            expect(
+                await searchEpisodesForAssistant(sql, params({ text: 'away' }), TEST_ACCESS_OPTS),
+            ).toEqual([]);
         });
     });
 });

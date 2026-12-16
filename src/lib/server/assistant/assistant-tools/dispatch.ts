@@ -234,6 +234,8 @@ const DEFAULT_MAX_ROUNDS = 3;
 
 /** Composite-key de-dup so the same title can't card twice. */
 function mediaKey(row: AssistantMovieRow): string {
+    // Episode pseudo-rows share their series' ids: key them by the episode.
+    if (row.episode) return `episode:${row.episode.id}`;
     if (row.primary_ext_id) return `${row.primary_ext_id}:${row.media_type}`;
     return String(row.media_id ?? `${row.title}:${row.media_type}`);
 }

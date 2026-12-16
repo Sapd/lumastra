@@ -85,7 +85,27 @@ export type AssistantMovieRow = BaseMediaWithExtIdRow &
          * an already-seen title as a fresh discovery.
          */
         watched?: boolean | null;
+        /**
+         * Set only on the pseudo-rows `search_media` builds for EPISODES: the row
+         * then describes the episode's SERIES (`media_id`, `title`) and carries the
+         * episode here, so cards and `play` can address the episode itself. No SQL
+         * in this module ever returns it.
+         */
+        episode?: AssistantEpisodeInfo;
     };
+
+/** The episode part of an episode pseudo-row, see {@link AssistantMovieRow.episode}. */
+export interface AssistantEpisodeInfo {
+    /** Internal UUID of the episode (what `/watch/<id>` and `play` take). */
+    id: string;
+    seasonNumber: number;
+    episodeNumber: number;
+    title: string;
+    overview: string | null;
+    runtimeMinutes: number | null;
+    /** ISO date, or null when unaired/unknown. */
+    premiereDate: string | null;
+}
 
 export interface AssistantMovieSimilarityRow extends AssistantMovieRow {
     similarity: number;

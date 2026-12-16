@@ -27,6 +27,7 @@
 
 import { toMovieOrSeries } from '$lib/shared/media-type-domain.js';
 import type { AssistantMovieRow } from '../../database/queries/assistant-rag.queries.js';
+import { episodeRef } from './episode-row.js';
 import type { AmbiguousCandidate } from './resolve-title.js';
 import type { AssistantToolExecuteResult } from './types.js';
 
@@ -39,6 +40,8 @@ import type { AssistantToolExecuteResult } from './types.js';
  * some active rows carry no TMDB primary id at all).
  */
 export function mediaRef(row: AssistantMovieRow): string | null {
+    // An episode pseudo-row is addressed by its own id, never by its series.
+    if (row.episode) return episodeRef(row.episode.id);
     const type = publicMediaType(row);
     // No id, or a type the cards have no vocabulary for, means no link. An
     // approximate ref is worse than none: it renders as a click that goes
