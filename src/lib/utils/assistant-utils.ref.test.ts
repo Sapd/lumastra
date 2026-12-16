@@ -45,6 +45,24 @@ describe('resolveMovieByRef', () => {
         expect(resolveMovieByRef(movies, '1396:tv')?.title).toBe('Drifting Clouds');
     });
 
+    it('resolves an episode ref to the card that plays that episode', () => {
+        const id = '44444444-4444-4444-8444-444444444444';
+        const cards = [
+            ...movies,
+            {
+                externalIds: { internal: 'series-uuid' },
+                mediaType: 'tv',
+                title: 'Office Tales S03E05: The Away Day',
+                actionUrl: `/watch/${id}`,
+            },
+        ];
+        expect(resolveMovieByRef(cards, `episode:${id}`)?.title).toContain('The Away Day');
+        expect(resolveMovieByRef(cards, 'episode:not-an-id')).toBeUndefined();
+        expect(
+            resolveMovieByRef(cards, 'episode:55555555-5555-4555-8555-555555555555'),
+        ).toBeUndefined();
+    });
+
     it('does not match when the media type differs (composite-key safety)', () => {
         // 562 exists as a movie, not tv — must not resolve.
         expect(resolveMovieByRef(movies, '562:tv')).toBeUndefined();

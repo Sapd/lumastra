@@ -240,9 +240,13 @@ function wrapFirstPlainOccurrence(html: string, needle: string, index: number): 
  * stops a hallucinated/garbled ref from opening anything.
  */
 export function resolveMovieByRef<
-    M extends { externalIds?: Record<string, unknown>; mediaType: string },
+    M extends { externalIds?: Record<string, unknown>; mediaType: string; actionUrl?: string },
 >(movies: ReadonlyArray<M>, ref: string): M | undefined {
     if (!ref) return undefined;
+    // An episode ref ("episode:<uuid>") names the card that plays that episode.
+    const episode =
+        /^episode:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(ref);
+    if (episode) return movies.find((mv) => mv.actionUrl === `/watch/${episode[1]}`);
     return movies.find((mv) =>
         // Match any PROVIDER id (skip the internal UUID, which isn't what the
         // model's ref encodes) against `${id}:${mediaType}`.
