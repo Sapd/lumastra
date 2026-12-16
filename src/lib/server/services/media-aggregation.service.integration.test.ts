@@ -40,9 +40,10 @@ import type { ActiveSessionView } from './session-read-model.service.js';
 // views are returned, while the DB enrichment query runs for real.
 // ---------------------------------------------------------------------------
 
-const { mockGetAllActive, mockGetSql } = vi.hoisted(() => ({
+const { mockGetAllActive, mockGetSql, mockCacheSet } = vi.hoisted(() => ({
     mockGetAllActive: vi.fn(),
     mockGetSql: vi.fn(),
+    mockCacheSet: vi.fn(),
 }));
 
 vi.mock('$lib/server/audiobookshelf.js', () => ({
@@ -50,6 +51,14 @@ vi.mock('$lib/server/audiobookshelf.js', () => ({
         search: vi.fn().mockResolvedValue([]),
     },
 }));
+
+// Real query, wrapped so a test can count lookups or make one fail.
+vi.mock('$lib/server/database/queries/availability.queries.js', async (importOriginal) => {
+    const actual = await importOriginal<
+        typeof import('$lib/server/database/queries/availability.queries.js')
+    >();
+    return { ...actual, getOwnedTmdbKeys: vi.fn(actual.getOwnedTmdbKeys) };
+});
 
 vi.mock('$lib/server/jellyseerr.js', () => ({
     jellyseerrClient: {
@@ -94,7 +103,7 @@ vi.mock('$lib/server/cache/index.js', () => ({
     cacheManager: {
         for: vi.fn().mockReturnValue({
             get: vi.fn().mockResolvedValue(null),
-            set: vi.fn().mockResolvedValue(undefined),
+            set: mockCacheSet,
         }),
     },
     CACHE_NAMESPACES: {
@@ -113,6 +122,13 @@ import {
     type SessionAggregationResult,
 } from './media-aggregation.service.js';
 import { jellyseerrClient } from '$lib/server/jellyseerr.js';
+import { getOwnedTmdbKeys } from '$lib/server/database/queries/availability.queries.js';
+import {
+    createTestExternalIds,
+    createTestMediaItem,
+    insertTestExternalIds,
+    insertTestMediaItem,
+} from '../../../../tests/integration/fixtures/index.js';
 import { unauthenticatedSearchAccessContext } from '$lib/server/utils/search-access-context.js';
 
 // ---------------------------------------------------------------------------
@@ -431,6 +447,102 @@ describe('MediaAggregationService (integration)', () => {
     // -----------------------------------------------------------------------
     // getAggregationStats
     // -----------------------------------------------------------------------
+
+    describe('searchAcrossServices – Requests results vs. the library', () => {
+        const OWNED_MOVIE = 980001;
+        const OWNED_SERIES = 980002;
+        const FREE_MOVIE = 980003;
+
+        async function seedOwned(mediaType: 'movie' | 'tv', tmdbId: number) {
+            const item = createTestMediaItem({ media_type: mediaType });
+            await insertTestMediaItem(sql, item);
+            await insertTestExternalIds(sql, createTestExternalIds(item.id, { tmdbId, mediaType }));
+            await sql`UPDATE media_items SET has_files = true WHERE id = ${item.id}::uuid`;
+        }
+
+        // Shape of Seerr's search payload: availability is nested in mediaInfo.
+        const seerrPayload = [
+            { id: OWNED_MOVIE, mediaType: 'movie', title: 'Owned Film', mediaInfo: { status: 1 } },
+            {
+                id: OWNED_SERIES,
+                mediaType: 'tv',
+                name: 'Partial Show',
+                mediaInfo: { status: 4 },
+            },
+            { id: FREE_MOVIE, mediaType: 'movie', title: 'Free Film' },
+            { id: 980009, mediaType: 'person', name: 'Some Actor' },
+        ];
+
+        function search(q: string) {
+            vi.mocked(jellyseerrClient.search).mockResolvedValue(
+                seerrPayload as unknown as Awaited<ReturnType<typeof jellyseerrClient.search>>,
+            );
+            return MediaAggregationService.searchAcrossServices(q, {
+                sources: ['jellyseerr'],
+                maxResults: 10,
+                accessCtx: unauthenticatedSearchAccessContext(),
+            });
+        }
+
+        beforeEach(async () => {
+            await truncateTables(sql, ['external_ids', 'media_items']);
+            await seedOwned('movie', OWNED_MOVIE);
+            await seedOwned('tv', OWNED_SERIES);
+            vi.mocked(getOwnedTmdbKeys).mockClear();
+        });
+
+        it('omits an owned movie Seerr does not know as available, keeps a partial series', async () => {
+            const result = await search('requests-a');
+            const titles = result.items.map((i) => i.title).sort();
+            expect(titles).toEqual(['Free Film', 'Partial Show']);
+        });
+
+        it('looks the library up exactly once per search', async () => {
+            await search('requests-b');
+            expect(getOwnedTmdbKeys).toHaveBeenCalledTimes(1);
+        });
+
+        it('skips the person row and passes only movie/tv entries to the lookup', async () => {
+            await search('requests-c');
+            const entries = vi.mocked(getOwnedTmdbKeys).mock.calls[0][1];
+            expect(entries.map((e) => e.mediaType).sort()).toEqual(['movie', 'movie', 'tv']);
+        });
+
+        it('keeps every result and does not cache the page when the lookup fails', async () => {
+            vi.mocked(getOwnedTmdbKeys).mockRejectedValueOnce(new Error('db down'));
+            mockCacheSet.mockClear();
+            const result = await search('requests-d');
+            expect(result.items.map((i) => i.title).sort()).toEqual([
+                'Free Film',
+                'Owned Film',
+                'Partial Show',
+            ]);
+            expect(mockCacheSet).not.toHaveBeenCalled();
+        });
+
+        it('caches a page whose lookup succeeded', async () => {
+            mockCacheSet.mockClear();
+            await search('requests-e');
+            expect(mockCacheSet).toHaveBeenCalledTimes(1);
+            expect(mockCacheSet.mock.calls[0][0]).toMatch(/^v5:/);
+        });
+
+        it('fails open on a slow lookup', async () => {
+            vi.mocked(getOwnedTmdbKeys).mockImplementationOnce(() => new Promise(() => {}));
+            const started = Date.now();
+            const result = await search('requests-f');
+            expect(Date.now() - started).toBeLessThan(2000);
+            expect(result.items.map((i) => i.title)).toContain('Owned Film');
+        });
+
+        it('fails open when no database handle is available', async () => {
+            mockGetSql.mockResolvedValueOnce(null);
+            mockCacheSet.mockClear();
+            const result = await search('requests-g');
+            expect(result.items.map((i) => i.title)).toContain('Owned Film');
+            expect(mockCacheSet).not.toHaveBeenCalled();
+        });
+    });
 
     describe('getAggregationStats', () => {
         it('correctly counts total items and source breakdown for AggregatedSearchResults', () => {

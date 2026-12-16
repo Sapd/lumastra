@@ -333,9 +333,35 @@ describe('discovery-catalog gate (isUnavailableMediaVisible / isUnavailableMedia
         expect(features.requestsConfigured).toBe(true);
     });
 
+    it.each(['https://requests.example.com', '//evil.example'])(
+        'features.requestsConfigured ignores the sample or unsafe PUBLIC_REQUESTURL %s',
+        async (value) => {
+            const { features, config } = await loadConfigWith({ PUBLIC_REQUESTURL: value });
+            expect(features.requestsConfigured).toBe(false);
+            if (value.includes('example.com')) expect(config.PUBLIC_REQUESTURL).toBe('');
+        },
+    );
+
+    it('treats sample *arr External URLs as unset', async () => {
+        const saved = {
+            SONARR_EXTERNAL_URL: process.env.SONARR_EXTERNAL_URL,
+            RADARR_EXTERNAL_URL: process.env.RADARR_EXTERNAL_URL,
+        };
+        process.env.SONARR_EXTERNAL_URL = 'https://sonarr.example.com';
+        process.env.RADARR_EXTERNAL_URL = 'https://radarr.my-home.test';
+        vi.resetModules();
+        const { config } = await import('./config.js');
+        expect(config.SONARR_EXTERNAL_URL).toBe('');
+        expect(config.RADARR_EXTERNAL_URL).toBe('https://radarr.my-home.test');
+        for (const [key, value] of Object.entries(saved)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    });
+
     it('features.requestsConfigured is true when only PUBLIC_REQUESTURL is set', async () => {
         const { features } = await loadConfigWith({
-            PUBLIC_REQUESTURL: 'https://requests.example.com',
+            PUBLIC_REQUESTURL: 'https://requests.my-home.test',
         });
         expect(features.requestsConfigured).toBe(true);
     });
@@ -343,7 +369,7 @@ describe('discovery-catalog gate (isUnavailableMediaVisible / isUnavailableMedia
     it('isUnavailableMediaVisible is false when SHOW_UNAVAILABLE_MEDIA is off, even with a request path configured', async () => {
         const { isUnavailableMediaVisible } = await loadConfigWith({
             SHOW_UNAVAILABLE_MEDIA: 'false',
-            PUBLIC_REQUESTURL: 'https://requests.example.com',
+            PUBLIC_REQUESTURL: 'https://requests.my-home.test',
         });
         expect(isUnavailableMediaVisible()).toBe(false);
     });
@@ -358,7 +384,7 @@ describe('discovery-catalog gate (isUnavailableMediaVisible / isUnavailableMedia
     it('isUnavailableMediaVisible is true when SHOW_UNAVAILABLE_MEDIA is on and a request path is configured', async () => {
         const { isUnavailableMediaVisible } = await loadConfigWith({
             SHOW_UNAVAILABLE_MEDIA: 'true',
-            PUBLIC_REQUESTURL: 'https://requests.example.com',
+            PUBLIC_REQUESTURL: 'https://requests.my-home.test',
         });
         expect(isUnavailableMediaVisible()).toBe(true);
     });
@@ -371,14 +397,14 @@ describe('discovery-catalog gate (isUnavailableMediaVisible / isUnavailableMedia
 
         const on = await loadConfigWith({
             SHOW_UNAVAILABLE_MEDIA_IN_SEARCH: 'true',
-            PUBLIC_REQUESTURL: 'https://requests.example.com',
+            PUBLIC_REQUESTURL: 'https://requests.my-home.test',
         });
         expect(on.isUnavailableMediaVisibleInSearch()).toBe(true);
     });
 
     it('isDiscoveryCatalogEnabled is false when neither toggle is on', async () => {
         const { isDiscoveryCatalogEnabled } = await loadConfigWith({
-            PUBLIC_REQUESTURL: 'https://requests.example.com',
+            PUBLIC_REQUESTURL: 'https://requests.my-home.test',
         });
         expect(isDiscoveryCatalogEnabled()).toBe(false);
     });
@@ -386,7 +412,7 @@ describe('discovery-catalog gate (isUnavailableMediaVisible / isUnavailableMedia
     it('isDiscoveryCatalogEnabled is true when only the search toggle is on (with a request path)', async () => {
         const { isDiscoveryCatalogEnabled } = await loadConfigWith({
             SHOW_UNAVAILABLE_MEDIA_IN_SEARCH: 'true',
-            PUBLIC_REQUESTURL: 'https://requests.example.com',
+            PUBLIC_REQUESTURL: 'https://requests.my-home.test',
         });
         expect(isDiscoveryCatalogEnabled()).toBe(true);
     });
@@ -394,7 +420,7 @@ describe('discovery-catalog gate (isUnavailableMediaVisible / isUnavailableMedia
     it('isDiscoveryCatalogEnabled is true when only the display toggle is on (with a request path)', async () => {
         const { isDiscoveryCatalogEnabled } = await loadConfigWith({
             SHOW_UNAVAILABLE_MEDIA: 'true',
-            PUBLIC_REQUESTURL: 'https://requests.example.com',
+            PUBLIC_REQUESTURL: 'https://requests.my-home.test',
         });
         expect(isDiscoveryCatalogEnabled()).toBe(true);
     });

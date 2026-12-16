@@ -115,6 +115,8 @@ interface AppFeatures {
      * Library → Upload nav tab applies. Set by the admin `+layout.server.ts`.
      */
     libraryUpload?: boolean;
+    /** Admin-only: FEATURE_ARR_ADMIN_TOOLS is on, so Admin → Requests applies. Set by the admin `+layout.server.ts`. */
+    arrAdminTools?: boolean;
     /** Assessment — native quiz + certificate layer (config.assessment) */
     assessment?: boolean;
     /** Per-session video-preview gating on hover cards (config.videoPreviewSessionEnabled) */
@@ -421,6 +423,10 @@ declare global {
             appInstallHint?: boolean;
             chatbot?: AppChatbotConfig;
             features?: AppFeatures;
+            /** Effective Seerr external URL (PUBLIC_REQUESTURL env, else the admin setting). */
+            requestUrl?: string;
+            /** FEATURE_ARR_ADMIN_TOOLS for a full admin; false for everyone else. */
+            arrAdminTools?: boolean;
             /** Server primary metadata language, followed by additional metadata languages. */
             mediaLanguagePriority?: string[];
             /** Instance primary content mode. Default 'vod'. */

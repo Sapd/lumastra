@@ -29,6 +29,7 @@ import { def as pinnedGenresDef } from './defs/user/music/pinned-genres.js';
 import { def as episodesDef } from './defs/catalog/series/episodes.js';
 import { def as seasonsDef } from './defs/catalog/series/seasons.js';
 import { def as feedDef } from './defs/recommendations/feed.js';
+import { def as searchDef } from './defs/search/search.js';
 
 const ROOT = resolve(__dirname, '../../../..');
 
@@ -43,6 +44,18 @@ type Mount = {
 };
 
 const MOUNTS: Mount[] = [
+    {
+        routeId: '/api/search',
+        openApiPath: '/api/search',
+        def: searchDef,
+        gated: ['GET'],
+    },
+    {
+        routeId: '/api/v1/search',
+        openApiPath: '/api/v1/search',
+        def: searchDef,
+        gated: ['GET'],
+    },
     {
         routeId: '/api/feed',
         openApiPath: '/api/feed',
@@ -210,6 +223,7 @@ describe('docsByPath defs are reachable at every route they are mounted on', () 
             'src/lib/server/api/defs/catalog/series/episodes.ts',
             'src/lib/server/api/defs/catalog/series/seasons.ts',
             'src/lib/server/api/defs/recommendations/feed.ts',
+            'src/lib/server/api/defs/search/search.ts',
             'src/lib/server/api/defs/user/music/pinned-genres.ts',
         ]);
     });

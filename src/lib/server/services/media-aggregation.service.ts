@@ -19,6 +19,12 @@ import { cacheManager, CACHE_NAMESPACES } from '../cache/index.js';
 import { config } from '../config.js';
 import { Logger } from '../utils/logger.js';
 import { isAudio, isAudiobook } from '$lib/server/utils/media-types';
+import { getOwnedTmdbKeys } from '$lib/server/database/queries/availability.queries.js';
+import {
+    filterRequestSearchResults,
+    isRequestableMediaType,
+    type RequestSearchCandidate,
+} from './request-search-exclusion.js';
 import { getSessionReadModel } from './session-read-model.service.js';
 import { aiDbService } from './database.service.js';
 import { getAllActiveSessionsWithMedia } from '../database/queries/play-sessions.queries.js';
@@ -33,6 +39,11 @@ import {
 } from '$lib/server/utils/search-access-context.js';
 
 const logger = Logger.for('MediaAggregationService');
+
+/** Seerr search page size; the page is filtered before it is cut to the per-source budget. */
+const SEERR_SEARCH_PAGE_SIZE = 20;
+/** The library ownership lookup must never hold up the Seerr branch for long. */
+const OWNERSHIP_LOOKUP_TIMEOUT_MS = 500;
 
 type AggregationSource = 'livetv' | 'jellyfin' | 'audiobookshelf' | 'sonarr' | 'jellyseerr';
 
@@ -110,6 +121,54 @@ export interface SessionAggregationResult {
  */
 export class MediaAggregationService {
     /**
+     * Drop request-search hits the library already owns (one batched lookup,
+     * its own short timeout). Persons and other non movie/tv rows are dropped
+     * first. A failed, timed-out or unavailable lookup fails open to Seerr's
+     * own status and reports `degraded` so the caller does not cache the page.
+     */
+    private static async excludeOwnedRequestResults<T extends RequestSearchCandidate>(
+        results: T[],
+    ): Promise<{ results: T[]; degraded: boolean }> {
+        const requestable = results.filter((item) => isRequestableMediaType(item.mediaType));
+        if (requestable.length === 0) return { results: requestable, degraded: false };
+
+        let owned = new Set<string>();
+        let degraded = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const sql = await aiDbService.getSql();
+            if (!sql) {
+                logger.warn('Library ownership lookup for request search skipped: no database');
+                degraded = true;
+            } else {
+                owned = await Promise.race([
+                    getOwnedTmdbKeys(
+                        sql,
+                        requestable.map((item) => ({
+                            tmdbId: item.id,
+                            mediaType: item.mediaType,
+                        })),
+                    ),
+                    new Promise<never>((_, reject) => {
+                        timer = setTimeout(
+                            () => reject(new Error('ownership lookup timed out')),
+                            OWNERSHIP_LOOKUP_TIMEOUT_MS,
+                        );
+                    }),
+                ]);
+            }
+        } catch (error) {
+            degraded = true;
+            logger.warn('Library ownership lookup for request search failed', {
+                error: error instanceof Error ? error.message : String(error),
+            });
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+        return { results: filterRequestSearchResults(requestable, owned), degraded };
+    }
+
+    /**
      * Search across multiple media sources
      */
     static async searchAcrossServices(
@@ -134,7 +193,9 @@ export class MediaAggregationService {
         // defense in depth even though no aggregated source currently filters
         // on those two dimensions itself (see AggregationOptions.accessCtx doc).
         const accessSuffix = buildSearchAccessCacheKey(accessCtx);
-        const cacheKey = `${query.toLowerCase()}:${maxResults}:${sources.join(',')}:${includeMetadata}:livetv=${liveTvAllowed ? 1 : 0}${accessSuffix ? `:${accessSuffix}` : ''}`;
+        // v5: Requests results now drop titles the library owns, so entries cached
+        // before that (v4 keys had no prefix) must not be served.
+        const cacheKey = `v5:${query.toLowerCase()}:${maxResults}:${sources.join(',')}:${includeMetadata}:livetv=${liveTvAllowed ? 1 : 0}${accessSuffix ? `:${accessSuffix}` : ''}`;
 
         // Type-safe cache - TTLs from centralized CACHE_NAMESPACES config
         const searchCache = cacheManager.for(CACHE_NAMESPACES.search);
@@ -153,6 +214,7 @@ export class MediaAggregationService {
             });
         }
 
+        let requestExclusionDegraded = false;
         const resultsPerSource = Math.floor(maxResults / Math.max(1, sources.length));
 
         // Prepare search promises
@@ -217,12 +279,17 @@ export class MediaAggregationService {
         if (sources.includes('jellyseerr')) {
             searchPromises.push(
                 Promise.race([
-                    jellyseerrClient.search(query, resultsPerSource).then((results) => ({
-                        source: 'jellyseerr' as const,
-                        results: transformJellyseerrToMediaItem(
-                            results.filter((item) => item.status !== 5),
-                        ),
-                    })),
+                    jellyseerrClient.search(query, SEERR_SEARCH_PAGE_SIZE).then(async (results) => {
+                        const filtered =
+                            await MediaAggregationService.excludeOwnedRequestResults(results);
+                        if (filtered.degraded) requestExclusionDegraded = true;
+                        return {
+                            source: 'jellyseerr' as const,
+                            results: transformJellyseerrToMediaItem(
+                                filtered.results.slice(0, resultsPerSource),
+                            ),
+                        };
+                    }),
                     new Promise<{
                         source: AggregationSource;
                         results: MediaItem[];
@@ -274,7 +341,8 @@ export class MediaAggregationService {
 
         // Cache the results
         try {
-            if (aggregatedResults.items.length > 0) {
+            // A degraded page (ownership lookup failed) must not be served from cache.
+            if (aggregatedResults.items.length > 0 && !requestExclusionDegraded) {
                 await searchCache.set(cacheKey, aggregatedResults);
                 logger.debug('Cached search results', { query });
             }

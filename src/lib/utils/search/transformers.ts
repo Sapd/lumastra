@@ -193,6 +193,9 @@ export function transformSearchItem(item: V1SearchResultItem, query: string): Un
             mediaType: uiMediaType,
             ...(isMusic ? { artistId: item.artistId, albumId: item.albumId } : {}),
             ...(item.requestMediaType ? { requestMediaType: item.requestMediaType } : {}),
+            ...(item.type === 'request' && item.requestStatus
+                ? { requestStatus: item.requestStatus }
+                : {}),
         },
     };
 }

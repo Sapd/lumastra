@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { z } from 'zod';
-import { SEARCH_RESULT_TYPES } from '$lib/schemas/api-search-responses.js';
+import { OPEN_REQUEST_STATUSES, SEARCH_RESULT_TYPES } from '$lib/schemas/api-search-responses.js';
 import { MediaPreviewSchema } from '$lib/schemas/api-media-preview.js';
 import { PageBlockSchema } from '$lib/schemas/pagination.js';
 
@@ -31,6 +31,21 @@ export const SearchResultItemSchema = MediaPreviewSchema.extend({
 
 export const SearchResponseSchema = z.object({
     items: z.array(SearchResultItemSchema),
+    page: PageBlockSchema,
+});
+
+// Internal surface only: the web UI shows the state of an already-open request
+// on Requests results. The /api/v1 contract (SearchResultItemSchema) does not
+// carry it, so it stays out of the published v1 spec and off the v1 wire.
+export const InternalSearchResultItemSchema = SearchResultItemSchema.extend({
+    requestStatus: z
+        .enum(OPEN_REQUEST_STATUSES)
+        .optional()
+        .describe('State of an open request for a Requests result'),
+});
+
+export const InternalSearchResponseSchema = z.object({
+    items: z.array(InternalSearchResultItemSchema),
     page: PageBlockSchema,
 });
 

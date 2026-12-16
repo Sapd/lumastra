@@ -15,7 +15,7 @@
     import { imageFromIds } from '$lib/utils/image-utils';
     import { buildMediaKey, getPlayableId } from '$lib/utils/media-id-helpers';
     import { page } from '$app/stores';
-    import { env } from '$env/dynamic/public';
+    import { resolveRequestUrl } from '$lib/utils/request-url';
     import { navigateToWatch } from '$lib/stores/watch-navigation';
     import { createCollapseHandler } from '$lib/utils/ui-state';
     import { dragScroll } from '$lib/utils/drag-scroll';
@@ -51,7 +51,7 @@
     // Feature flags from layout data
     let requestsEnabled = $derived($page.data?.features?.requests === true);
     let hasRequestPermission = $derived($page.data?.user?.hasRequestPermission !== false);
-    const requestUrl = env.PUBLIC_REQUESTURL || '';
+    let requestUrl = $derived(resolveRequestUrl($page.data));
 
     interface Holiday {
         id: string;

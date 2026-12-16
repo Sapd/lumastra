@@ -22,6 +22,7 @@ import { CLIENT_VERSION_PATTERN } from '$lib/shared/client-version.js';
 
 import { isCorsOrigin } from '$lib/shared/cors-origins.js';
 import { normalizePublicBaseUrl } from '$lib/shared/public-base-url.js';
+import { safeHttpBase } from '$lib/shared/safe-http-base.js';
 import { normalizeLanguageTag } from '$lib/shared/metadata-language.js';
 import { TRAINING_USE_CASE } from './use-case-ids';
 
@@ -88,6 +89,8 @@ export interface ValidationRules {
     corsOrigins?: boolean;
     /** Validate a primary language tag on changed saves, preserving legacy loads. */
     languageTag?: boolean;
+    /** Changed saves must be an absolute http(s) URL (see safeHttpBase): no relative, protocol-relative or credentialed values. */
+    httpBaseUrl?: boolean;
 }
 
 export interface UiHints {
@@ -1380,6 +1383,19 @@ export const configSchema: SettingDefinition[] = [
         },
     },
     {
+        // Deliberately not PUBLIC_-prefixed: the config service mirrors saved values
+        // into process.env and SvelteKit serves every PUBLIC_* variable to anyone.
+        // This URL is only for admins and reaches them through GET /api/admin/arr-title.
+        key: 'SONARR_EXTERNAL_URL',
+        type: 'url',
+        label: 'Sonarr External URL',
+        description: 'Public URL admins use for "Open in Sonarr" links',
+        defaultValue: '',
+        section: 'conn-sonarr',
+        validation: { httpBaseUrl: true },
+        uiHints: { placeholder: 'https://sonarr.example.com' },
+    },
+    {
         key: 'SONARRAPIKEY',
         type: 'string',
         label: 'Sonarr API Key',
@@ -1404,6 +1420,17 @@ export const configSchema: SettingDefinition[] = [
             placeholder: 'http://radarr:7878',
             healthCheckProvider: 'radarr',
         },
+    },
+    {
+        // Not PUBLIC_-prefixed, see SONARR_EXTERNAL_URL.
+        key: 'RADARR_EXTERNAL_URL',
+        type: 'url',
+        label: 'Radarr External URL',
+        description: 'Public URL admins use for "Open in Radarr" links',
+        defaultValue: '',
+        section: 'conn-radarr',
+        validation: { httpBaseUrl: true },
+        uiHints: { placeholder: 'https://radarr.example.com' },
     },
     {
         key: 'RADARRAPIKEY',
@@ -1435,10 +1462,11 @@ export const configSchema: SettingDefinition[] = [
         key: 'PUBLIC_REQUESTURL',
         type: 'url',
         label: 'Seerr External URL',
-        description: 'Public URL for request links. Set via ENV: PUBLIC_REQUESTURL',
+        description: 'Public URL for request links and "Open in Seerr"',
         defaultValue: '',
         section: 'requests',
-        uiHints: { placeholder: 'https://request.example.com', envOnly: true },
+        validation: { httpBaseUrl: true },
+        uiHints: { placeholder: 'https://request.example.com' },
     },
     {
         key: 'SEERRAPIKEY',
@@ -2482,6 +2510,15 @@ export const configSchema: SettingDefinition[] = [
         type: 'boolean',
         label: 'In-App Request Modal',
         description: 'Open request form in modal (vs new Seerr tab)',
+        defaultValue: false,
+        section: 'requests',
+    },
+    {
+        key: 'FEATURE_ARR_ADMIN_TOOLS',
+        type: 'boolean',
+        label: 'Admin *arr tools',
+        description:
+            'Show admins Open-in links and Sonarr/Radarr state on titles, and let them approve or decline requests',
         defaultValue: false,
         section: 'requests',
     },
@@ -9510,6 +9547,12 @@ export function validateSettingFormat(
         return { valid: false, error: m.setup_metadata_lang_error() };
     }
     if (value === '') return { valid: true };
+    if (setting.validation?.httpBaseUrl && !safeHttpBase(value)) {
+        return {
+            valid: false,
+            error: 'Must be an absolute http(s) URL such as https://example.com, without credentials, query or fragment',
+        };
+    }
     if (setting.key === 'PUBLIC_BASE_URL' && !normalizePublicBaseUrl(value)) {
         return { valid: false, error: m.public_base_url_invalid() };
     }

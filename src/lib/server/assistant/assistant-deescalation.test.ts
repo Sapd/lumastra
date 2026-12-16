@@ -549,3 +549,35 @@ describe('buildRecommendedMovies — watch link (no Jellyfin deep link)', () => 
         delete publicEnv.PUBLIC_JELLYFINURL;
     });
 });
+
+describe('buildRecommendedMovies — request action uses the configured request URL', () => {
+    const row = {
+        media_id: null,
+        media_type: 'movie',
+        title: 'Not in library',
+        is_available: false,
+        can_request: true,
+        primary_ext_id: '603',
+    };
+
+    async function withRequestUrl(url: string | undefined) {
+        const { config } = await import('$lib/server/config');
+        (config as unknown as Record<string, unknown>).PUBLIC_REQUESTURL = url;
+        return buildRecommendedMovies([row] as never)[0];
+    }
+
+    it('builds the link from the config value, without a trailing slash', async () => {
+        const card = await withRequestUrl('https://seerr.admin-set.test/');
+        expect(card.actionType).toBe('request');
+        expect(card.actionUrl).toBe('https://seerr.admin-set.test/movie/603');
+    });
+
+    it.each([undefined, '', '//evil.example', 'javascript:alert(1)'])(
+        'offers no request action for %j',
+        async (url) => {
+            const card = await withRequestUrl(url);
+            expect(card.actionType).toBe('unavailable');
+            expect(card.actionUrl).toBe('');
+        },
+    );
+});

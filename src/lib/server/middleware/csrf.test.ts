@@ -429,3 +429,60 @@ describe('isCrossSiteFormSubmission — bearer-authenticated native clients', ()
         ).toBe(true);
     });
 });
+
+describe('admin request decisions', () => {
+    const approve = 'https://app.example.com/api/admin/arr-requests/1/approve';
+    const decline = 'https://app.example.com/api/admin/arr-requests/1/decline';
+
+    it.each([approve, decline])('blocks a cross-origin text/plain POST to %s', (targetUrl) => {
+        expect(
+            isCrossSiteFormSubmission(
+                createEvent({
+                    targetUrl,
+                    contentType: 'text/plain',
+                    origin: 'https://evil.example.net',
+                }),
+            ),
+        ).toBe(true);
+    });
+
+    it.each([approve, decline])('blocks a cross-origin POST with no Content-Type to %s', (targetUrl) => {
+        expect(
+            isCrossSiteFormSubmission(
+                createEvent({ targetUrl, contentType: null, origin: 'https://evil.example.net' }),
+            ),
+        ).toBe(true);
+    });
+
+    it('blocks a body-less POST that carries no Origin at all', () => {
+        expect(
+            isCrossSiteFormSubmission(createEvent({ targetUrl: approve, contentType: null })),
+        ).toBe(true);
+    });
+
+    it('answers 403 through csrfHandle for the forged call', async () => {
+        const resolve = vi.fn();
+        const res = await csrfHandle({
+            event: createEvent({
+                targetUrl: approve,
+                contentType: 'text/plain',
+                origin: 'https://evil.example.net',
+            }),
+            resolve,
+        } as never);
+        expect(res.status).toBe(403);
+        expect(resolve).not.toHaveBeenCalled();
+    });
+
+    it('lets the real same-origin JSON call through', () => {
+        expect(
+            isCrossSiteFormSubmission(
+                createEvent({
+                    targetUrl: approve,
+                    contentType: 'application/json',
+                    origin: 'https://app.example.com',
+                }),
+            ),
+        ).toBe(false);
+    });
+});

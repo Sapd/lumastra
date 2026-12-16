@@ -15,7 +15,7 @@
         EyeSlash,
         CheckCircle,
     } from 'svelte-hero-icons';
-    import { env } from '$env/dynamic/public';
+    import { resolveRequestUrl } from '$lib/utils/request-url';
     import { goto } from '$app/navigation';
     import { page } from '$app/stores';
     import { SectionRenderer } from '$lib/components/sections';
@@ -75,7 +75,7 @@
     // Constants & Stores
     // ==========================================================================
 
-    const requestUrl = env.PUBLIC_REQUESTURL || '';
+    let requestUrl = $derived(resolveRequestUrl($page.data));
 
     // Helper to get externalIds from source media
     function getSourceExternalIds(source: SourceMedia): ExternalIds {

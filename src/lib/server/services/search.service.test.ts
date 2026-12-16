@@ -458,6 +458,25 @@ describe('SearchService.mapExternalRow', () => {
         expect(item.matchSource).toBe('jellyseerr');
     });
 
+    it('carries an open request state and drops any other', () => {
+        const base = { id: 'req-1', mediaType: 'anfragen', title: 'Req', requestMediaType: 'tv' };
+        expect(
+            SearchService.mapExternalRow({ ...base, requestStatus: 'pending' }, allSources)
+                ?.requestStatus,
+        ).toBe('pending');
+        expect(
+            SearchService.mapExternalRow({ ...base, requestStatus: 'processing' }, allSources)
+                ?.requestStatus,
+        ).toBe('processing');
+        for (const status of ['unknown', 'partially_available', 'available', undefined]) {
+            const mapped = SearchService.mapExternalRow(
+                { ...base, requestStatus: status },
+                allSources,
+            )!;
+            expect(mapped).not.toHaveProperty('requestStatus');
+        }
+    });
+
     it('maps tvchannel to its canonical type', () => {
         const ch = SearchService.mapExternalRow(
             { id: 'c1', mediaType: 'tvchannel', title: 'CH', imageUrl: '/logo.png' },

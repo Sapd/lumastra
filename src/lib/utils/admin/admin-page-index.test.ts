@@ -23,7 +23,7 @@ import { buildCommandPaletteResults } from './command-palette';
 
 const ALL: NavGateContext = {
     devToolsEnabled: true,
-    features: { libraryUpload: true } as NavGateContext['features'],
+    features: { libraryUpload: true, arrAdminTools: true } as NavGateContext['features'],
     trainingAssignments: true,
     assessment: true,
     showcase: true,

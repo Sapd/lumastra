@@ -347,3 +347,132 @@ describe('jellyseerr.ts JellyseerrClient — nothing left to request', () => {
         ]);
     });
 });
+
+describe('jellyseerr.ts JellyseerrClient — approve, decline and pending review list', () => {
+    let stub: Awaited<ReturnType<typeof startServer>>;
+    let seen: Array<{ method?: string; url?: string; apiKey?: string | string[] }>;
+
+    async function clientAnswering(status: number, body: unknown) {
+        seen = [];
+        stub = await startServer((req, res) => {
+            seen.push({ method: req.method, url: req.url, apiKey: req.headers['x-api-key'] });
+            res.writeHead(status, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(body));
+        });
+        return loadClient(stub.url);
+    }
+
+    beforeEach(() => {
+        vi.resetModules();
+    });
+
+    afterEach(async () => {
+        vi.doUnmock('$lib/server/config.js');
+        if (stub) await closeServer(stub.server);
+    });
+
+    it.each([
+        ['approveRequest', 'approve'],
+        ['declineRequest', 'decline'],
+    ] as const)('%s POSTs /request/{id}/%s with the API key', async (method, verb) => {
+        const client = await clientAnswering(200, { id: 42, status: 2 });
+        await expect(client[method](42)).resolves.toEqual({ success: true });
+        expect(seen).toEqual([
+            { method: 'POST', url: `/api/v1/request/42/${verb}`, apiKey: 'test-key' },
+        ]);
+    });
+
+    it.each([
+        [404, 'not_found'],
+        [409, 'not_pending'],
+        [401, 'unauthorized'],
+        [403, 'unauthorized'],
+        [500, 'failed'],
+    ] as const)('maps a Seerr %i answer to %s', async (status, reason) => {
+        const client = await clientAnswering(status, { message: 'upstream detail' });
+        await expect(client.approveRequest(7)).resolves.toEqual({ success: false, reason });
+    });
+
+    it('reports unavailable when Seerr cannot be reached', async () => {
+        const client = await clientAnswering(200, {});
+        await closeServer(stub.server);
+        await expect(client.declineRequest(7)).resolves.toEqual({
+            success: false,
+            reason: 'unavailable',
+        });
+    });
+
+    it('lists pending requests of all users, newest first', async () => {
+        const client = await clientAnswering(200, {
+            pageInfo: { pages: 1, pageSize: 100, results: 1, page: 1 },
+            results: [{ id: 5, status: 1 }],
+        });
+        await expect(client.getPendingRequestsForReview()).resolves.toEqual({
+            requests: [{ id: 5, status: 1 }],
+            truncated: false,
+        });
+        expect(seen).toHaveLength(1);
+        expect(seen[0].method).toBe('GET');
+        const url = new URL(seen[0].url ?? '', 'http://x');
+        expect(url.pathname).toBe('/api/v1/request');
+        expect(Object.fromEntries(url.searchParams)).toEqual({
+            filter: 'pending',
+            sort: 'added',
+            take: '100',
+        });
+    });
+
+    it('flags a list that Seerr holds more of than it returned', async () => {
+        const client = await clientAnswering(200, {
+            pageInfo: { pages: 3, pageSize: 100, results: 250, page: 1 },
+            results: [{ id: 5, status: 1 }],
+        });
+        await expect(client.getPendingRequestsForReview()).resolves.toMatchObject({
+            truncated: true,
+        });
+    });
+
+    describe('when the POST answer cannot be trusted', () => {
+        async function clientWith(postBody: string, requestStatus: number) {
+            seen = [];
+            stub = await startServer((req, res) => {
+                seen.push({ method: req.method, url: req.url, apiKey: req.headers['x-api-key'] });
+                if (req.method === 'POST') {
+                    res.writeHead(200, { 'Content-Type': 'text/html' });
+                    res.end(postBody);
+                    return;
+                }
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ id: 9, status: requestStatus }));
+            });
+            return loadClient(stub.url);
+        }
+
+        it('reads the request back and reports success when it now matches the decision', async () => {
+            const client = await clientWith('<html>proxy</html>', 2);
+            await expect(client.approveRequest(9)).resolves.toEqual({ success: true });
+            expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual([
+                'POST /api/v1/request/9/approve',
+                'GET /api/v1/request/9',
+            ]);
+        });
+
+        it('does not report success when the request still has another status', async () => {
+            const client = await clientWith('<html>proxy</html>', 1);
+            await expect(client.declineRequest(9)).resolves.toEqual({
+                success: false,
+                reason: 'unavailable',
+            });
+        });
+
+        it('confirms a decline against the declined status', async () => {
+            const client = await clientWith('', 3);
+            await expect(client.declineRequest(9)).resolves.toEqual({ success: true });
+        });
+    });
+
+    it('returns null, not an empty list, when the pending list cannot be read', async () => {
+        const client = await clientAnswering(500, {});
+        await expect(client.getPendingRequestsForReview()).resolves.toBeNull();
+    });
+});

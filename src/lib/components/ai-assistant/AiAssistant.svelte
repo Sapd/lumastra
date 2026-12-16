@@ -30,7 +30,7 @@
     import { getRandomLoadingMessage } from '$lib/utils/assistant-utils';
     import { dragScroll } from '$lib/utils/drag-scroll';
     import { page } from '$app/stores';
-    import { env } from '$env/dynamic/public';
+    import { resolveRequestUrl } from '$lib/utils/request-url';
     import { openMediaModal, handleRequestAction } from '$lib/utils/modal-utils';
     import { navigateToWatch } from '$lib/stores/watch-navigation';
     import { getPreferredExternalId } from '$lib/utils/external-ids';
@@ -711,7 +711,7 @@
                 year: movie.releaseDate?.substring(0, 4) || '',
             },
             requestsEnabled,
-            env.PUBLIC_REQUESTURL || '',
+            resolveRequestUrl($page.data),
             hasRequestPermission,
         );
     }
@@ -781,7 +781,7 @@
                 year: '',
             },
             requestsEnabled,
-            env.PUBLIC_REQUESTURL || '',
+            resolveRequestUrl($page.data),
             hasRequestPermission,
         );
     }

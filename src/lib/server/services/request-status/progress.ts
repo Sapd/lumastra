@@ -33,7 +33,7 @@ function formatBytes(bytes: number): string {
  * bytes remain, so the ">=100 importing" heuristic isn't tripped early by
  * rounding.
  */
-function computePercentage(totalSize: number, remaining: number): number {
+export function computePercentage(totalSize: number, remaining: number): number {
     if (totalSize <= 0) return 0;
     if (remaining <= 0) return 100;
     const pct = Math.floor(((totalSize - remaining) / totalSize) * 100);

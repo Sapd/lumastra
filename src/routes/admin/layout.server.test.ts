@@ -11,7 +11,12 @@ import { isRedirect } from '@sveltejs/kit';
 
 vi.mock('$app/environment', () => ({ dev: false, browser: false, building: false }));
 
-const flags = vi.hoisted(() => ({ showcase: false, training: false, assessment: false }));
+const flags = vi.hoisted(() => ({
+    showcase: false,
+    training: false,
+    assessment: false,
+    arrTools: false,
+}));
 
 vi.mock('$lib/server/config', () => ({
     config: {
@@ -20,6 +25,9 @@ vi.mock('$lib/server/config', () => ({
         MDBLIST_API_KEY: '',
         get FEATURE_PUBLIC_SHOWCASE() {
             return flags.showcase;
+        },
+        get FEATURE_ARR_ADMIN_TOOLS() {
+            return flags.arrTools;
         },
         LIVETV_SOURCE: '',
         STREAM_PROXY_URL: '',
@@ -89,6 +97,18 @@ beforeEach(() => {
     mockGetNavPins.mockResolvedValue([]);
     mockUpdateNavPinHref.mockResolvedValue(undefined);
     mockLoadProviderSearchIndex.mockResolvedValue([]);
+});
+
+describe('/admin layout load: admin *arr tools flag', () => {
+    afterEach(() => {
+        flags.arrTools = false;
+    });
+
+    it.each([true, false])('exposes FEATURE_ARR_ADMIN_TOOLS=%s as features.arrAdminTools', async (on) => {
+        flags.arrTools = on;
+        const { features } = await runLoad();
+        expect(features.arrAdminTools).toBe(on);
+    });
 });
 
 describe('/admin layout load: nav entries of the private modules', () => {

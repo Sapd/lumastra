@@ -31,7 +31,7 @@
     import { onMount } from 'svelte';
     import { SvelteSet } from 'svelte/reactivity';
     import { browser } from '$app/environment';
-    import { env } from '$env/dynamic/public';
+    import { resolveRequestUrl } from '$lib/utils/request-url';
     import { page } from '$app/stores';
     import { toasts } from '$lib/stores/toast.store';
     import { Icon, ArrowPath, Sparkles, EllipsisHorizontal } from 'svelte-hero-icons';
@@ -110,7 +110,7 @@
         secondBecauseLimit: $page.data?.forYou?.secondBecauseLimit ?? 8,
     });
 
-    const requestUrl = env.PUBLIC_REQUESTURL || '';
+    let requestUrl = $derived(resolveRequestUrl($page.data));
 
     // =========================================================================
     // State

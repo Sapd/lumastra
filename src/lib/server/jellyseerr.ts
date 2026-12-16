@@ -30,8 +30,11 @@ interface JellyseerrSearchResult {
     firstAirDate?: string;
     posterPath?: string;
     backdropPath?: string;
-    mediaType: 'movie' | 'tv';
-    status?: number; // MediaStatus: 1=UNKNOWN, 2=PENDING, 3=PROCESSING, 4=PARTIALLY_AVAILABLE, 5=AVAILABLE
+    mediaType: 'movie' | 'tv' | 'person';
+    /** Legacy top-level status; Seerr search nests it in `mediaInfo.status`. */
+    status?: number;
+    /** Present when Seerr knows the title (search and detail lookups). MediaStatus: 1=UNKNOWN, 2=PENDING, 3=PROCESSING, 4=PARTIALLY_AVAILABLE, 5=AVAILABLE, 6=BLOCKLISTED, 7=DELETED */
+    mediaInfo?: { status?: number };
     tvdbId?: number; // TVDB ID for TV shows (at root level)
     externalIds?: {
         // External IDs object (nested structure)
@@ -190,6 +193,14 @@ export interface JellyseerrQuota {
         restricted: boolean;
     };
 }
+
+/** Outcome of approving or declining a request in Seerr. */
+export type RequestDecisionResult =
+    | { success: true }
+    | {
+          success: false;
+          reason: 'not_found' | 'not_pending' | 'unauthorized' | 'unavailable' | 'failed';
+      };
 
 /** A non-2xx answer from Seerr. The message stays generic (status only). */
 export class SeerrHttpError extends Error {
@@ -772,6 +783,99 @@ class JellyseerrClient {
             if (err.message.includes('404')) return null;
             this.handleError(`getRequestById ${requestId}`, error);
             return null;
+        }
+    }
+
+    /**
+     * The newest requests still waiting for a decision, across all users
+     * (`GET /request?filter=pending&sort=added`). `truncated` is true when Seerr
+     * holds more pending requests than the `take` asked for.
+     *
+     * Returns `null` when Seerr is not configured or the call failed, so a
+     * caller can tell "nothing pending" from "could not ask".
+     */
+    async getPendingRequestsForReview(
+        take = 100,
+    ): Promise<{ requests: JellyseerrRequest[]; truncated: boolean } | null> {
+        if (!this.isConfigured()) return null;
+        try {
+            const params = new URLSearchParams({
+                filter: 'pending',
+                sort: 'added',
+                take: String(take),
+            });
+            const response = await this.makeRequest<JellyseerrRequestsResponse>(
+                `/request?${params.toString()}`,
+            );
+            const requests = Array.isArray(response?.results) ? response.results : [];
+            const total = response?.pageInfo?.results;
+            return {
+                requests,
+                truncated: typeof total === 'number' ? total > requests.length : false,
+            };
+        } catch (error) {
+            this.handleError('getPendingRequestsForReview', error);
+            return null;
+        }
+    }
+
+    /** Approve a pending request (`POST /request/{id}/approve`). */
+    approveRequest(requestId: number): Promise<RequestDecisionResult> {
+        return this.decideRequest(requestId, 'approve');
+    }
+
+    /** Decline a pending request without a reason (`POST /request/{id}/decline`). */
+    declineRequest(requestId: number): Promise<RequestDecisionResult> {
+        return this.decideRequest(requestId, 'decline');
+    }
+
+    private async decideRequest(
+        requestId: number,
+        decision: 'approve' | 'decline',
+    ): Promise<RequestDecisionResult> {
+        if (!this.isConfigured()) return { success: false, reason: 'unavailable' };
+        try {
+            await this.makeRequest<unknown>(`/request/${requestId}/${decision}`, {
+                method: 'POST',
+            });
+            return { success: true };
+        } catch (error) {
+            if (error instanceof SeerrHttpError) {
+                // 404: no such request. 409: it is no longer pending (decided elsewhere).
+                if (error.status === 404) return { success: false, reason: 'not_found' };
+                if (error.status === 409) return { success: false, reason: 'not_pending' };
+                // The configured API key is refused. Detail stays in the log.
+                if (error.status === 401 || error.status === 403) {
+                    this.handleError(`${decision}Request ${requestId}`, error);
+                    return { success: false, reason: 'unauthorized' };
+                }
+                this.handleError(`${decision}Request ${requestId}`, error);
+                return { success: false, reason: 'failed' };
+            }
+            // A timeout, a dropped connection or a 2xx that is not JSON: Seerr may
+            // have applied the change anyway. Read the request back before answering.
+            return this.confirmDecision(requestId, decision, error);
+        }
+    }
+
+    private async confirmDecision(
+        requestId: number,
+        decision: 'approve' | 'decline',
+        original: unknown,
+    ): Promise<RequestDecisionResult> {
+        this.handleError(`${decision}Request ${requestId}`, original);
+        try {
+            const current = await this.makeRequest<{ status?: number } | null>(
+                `/request/${requestId}`,
+            );
+            const wanted = decision === 'approve' ? RequestStatus.APPROVED : RequestStatus.DECLINED;
+            if (current?.status === wanted) return { success: true };
+            return { success: false, reason: 'unavailable' };
+        } catch (error) {
+            if (error instanceof SeerrHttpError && error.status === 404) {
+                return { success: false, reason: 'not_found' };
+            }
+            return { success: false, reason: 'unavailable' };
         }
     }
 

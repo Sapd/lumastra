@@ -77,4 +77,26 @@ describe('web search schema vs. the real /api/search item shape', () => {
         expect(card.matchSource).toBe('overview');
         expect(card.matchSnippet).toContain('spaceship');
     });
+
+    it('keeps requestStatus on an internal request item and never sees it on v1', async () => {
+        const row = {
+            id: '603',
+            type: 'request' as const,
+            ids: { tmdb: '603' },
+            title: 'Requested film',
+            rank: 1,
+            matchSource: 'jellyseerr',
+            requestMediaType: 'movie',
+            requestStatus: 'processing' as const,
+            images: { poster: { href: '/img/603' } },
+        };
+        const internal = await searchPreviews({} as Sql, 'internal', [row]);
+        const parsed = SearchResponseSchema.safeParse({ items: internal, page });
+        expect(parsed.success).toBe(true);
+        if (!parsed.success) return;
+        expect(parsed.data.items[0].requestStatus).toBe('processing');
+
+        const v1 = await searchPreviews({} as Sql, 'v1', [row]);
+        expect(v1[0]).not.toHaveProperty('requestStatus');
+    });
 });

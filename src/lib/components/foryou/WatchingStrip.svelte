@@ -25,7 +25,7 @@
      */
     import { onMount, untrack } from 'svelte';
     import { browser } from '$app/environment';
-    import { env } from '$env/dynamic/public';
+    import { resolveRequestUrl } from '$lib/utils/request-url';
     import { page } from '$app/stores';
     import { toasts } from '$lib/stores/toast.store';
     import { SectionRenderer } from '$lib/components/sections';
@@ -77,7 +77,7 @@
     // handlers since they need the request feature at call time.
     let requestsEnabled = $derived($page.data?.features?.requests === true);
     let hasRequestPermission = $derived($page.data?.user?.hasRequestPermission !== false);
-    const requestUrl = env.PUBLIC_REQUESTURL || '';
+    let requestUrl = $derived(resolveRequestUrl($page.data));
 
     // ForYou config — only the watching defaultLimit is consumed here.
     let defaultLimit = $derived($page.data?.forYou?.defaultLimit ?? 10);

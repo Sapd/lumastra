@@ -7,7 +7,11 @@ import { buildImageRefs } from '$lib/shared/api-urls.js';
 import { buildImageSet } from '$lib/shared/image-descriptor.js';
 import { buildPlaybackProgress } from '$lib/schemas/api-playback-progress.js';
 import { MediaPreviewSchema } from '$lib/schemas/api-media-preview.js';
-import { SearchResponseSchema, SuggestResponseSchema } from './search-item.schemas.js';
+import {
+    InternalSearchResponseSchema,
+    SearchResponseSchema,
+    SuggestResponseSchema,
+} from './search-item.schemas.js';
 
 const resolveImages = vi.hoisted(() => vi.fn());
 vi.mock('$lib/server/services/image-descriptor/resolver.js', () => ({
@@ -137,5 +141,32 @@ describe('search MediaPreview contract', () => {
             availability: { isAvailable: false, canRequest: true },
         });
         expect(items[0]).not.toHaveProperty('mediaType');
+    });
+});
+
+describe('search request status is internal-surface only', () => {
+    const row = {
+        id: '603',
+        type: 'request' as const,
+        ids: { tmdb: '603' },
+        title: 'Requested film',
+        rank: 1,
+        matchSource: 'jellyseerr',
+        requestMediaType: 'movie',
+        requestStatus: 'pending' as const,
+        images: { poster: { href: '/img/603' } },
+    };
+    const page = { limit: 10, offset: 0, hasMore: false };
+
+    it('emits requestStatus on the internal surface, accepted by the internal schema', async () => {
+        const items = await searchPreviews(sql, 'internal', [row]);
+        expect(items[0]).toHaveProperty('requestStatus', 'pending');
+        expect(InternalSearchResponseSchema.safeParse({ items, page }).success).toBe(true);
+    });
+
+    it('omits requestStatus on v1 so the v1 contract is unchanged', async () => {
+        const items = await searchPreviews(sql, 'v1', [row]);
+        expect(items[0]).not.toHaveProperty('requestStatus');
+        expect(SearchResponseSchema.safeParse({ items, page }).success).toBe(true);
     });
 });

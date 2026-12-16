@@ -51,7 +51,12 @@ import {
 } from '$lib/server/database/queries/audiobooks.queries.js';
 import { parseEpisodeQuery } from '$lib/server/utils/suggestion-utils.js';
 import { toPublicMediaType } from '$lib/shared/media-type-domain';
-import { SEARCH_RESULT_TYPES, type SearchResultType } from '$lib/schemas/api-search-responses.js';
+import {
+    OPEN_REQUEST_STATUSES,
+    SEARCH_RESULT_TYPES,
+    type OpenRequestStatus,
+    type SearchResultType,
+} from '$lib/schemas/api-search-responses.js';
 import { createExternalIds } from '$lib/utils/external-ids.js';
 import { config, features } from '$lib/server/config.js';
 import type { AgeRatingFilterParams } from '$lib/server/database/queries/builders/age-rating.builder.js';
@@ -238,6 +243,8 @@ export interface SearchResultItem {
     remixerArtists?: { id?: string; title: string }[];
     /** Jellyseerr request rows: the underlying request media type (movie|tv). */
     requestMediaType?: string;
+    /** Jellyseerr request rows: state of an open request (internal surface only). */
+    requestStatus?: OpenRequestStatus;
     /** Kavita rows: library id used to build the external deep link. */
     libraryId?: number;
     /** Book rows: author display name (from Kavita series metadata). */
@@ -1342,6 +1349,7 @@ export const SearchService = {
             imageUrl?: string | null;
             externalIds?: Record<string, string>;
             requestMediaType?: string;
+            requestStatus?: string;
         },
         sources: SearchSourceToggles,
     ): SearchResultItem | null {
@@ -1360,6 +1368,9 @@ export const SearchService = {
         }
 
         if (sources.requests && itemType === 'anfragen') {
+            const openRequestStatus = OPEN_REQUEST_STATUSES.find(
+                (status) => status === item.requestStatus,
+            );
             return {
                 id: item.id,
                 type: 'request',
@@ -1368,6 +1379,7 @@ export const SearchService = {
                 year: item.year ?? undefined,
                 overview: item.overview ?? undefined,
                 requestMediaType: item.requestMediaType ?? 'movie',
+                ...(openRequestStatus ? { requestStatus: openRequestStatus } : {}),
                 images: posterImage(item.imageUrl) ?? { poster: { href: '' } },
                 rank: normalizeRank('external', null),
                 matchSource: 'jellyseerr',

@@ -194,6 +194,26 @@ describe('transformSearchItem', () => {
     });
 });
 
+describe('request status in click data', () => {
+    it.each(['pending', 'processing'] as const)('carries %s on request items', (requestStatus) => {
+        const item = transformSearchItem(
+            makeSearchItem({ type: 'request', requestMediaType: 'movie', requestStatus }),
+            '',
+        );
+        expect(item.clickData?.requestStatus).toBe(requestStatus);
+    });
+
+    it('is absent without a status and on other item types', () => {
+        expect(
+            transformSearchItem(makeSearchItem({ type: 'request' }), '').clickData,
+        ).not.toHaveProperty('requestStatus');
+        expect(
+            transformSearchItem(makeSearchItem({ type: 'movie', requestStatus: 'pending' }), '')
+                .clickData,
+        ).not.toHaveProperty('requestStatus');
+    });
+});
+
 describe('highlightSearchTerms', () => {
     it('should highlight matching terms', () => {
         const result = highlightSearchTerms('The Silent Beacon', 'silent');

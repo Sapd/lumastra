@@ -12,7 +12,9 @@ import type postgres from 'postgres';
 import { getTestDb, closeTestDb } from '../../../../../tests/integration/setup/test-database.js';
 import { truncateTables, TEST_TABLES } from '../../../../../tests/integration/helpers/cleanup.js';
 import {
+    createTestExternalIds,
     createTestMediaItem,
+    insertTestExternalIds,
     insertTestMediaItem,
 } from '../../../../../tests/integration/fixtures/index.js';
 
@@ -22,6 +24,7 @@ import {
     isAvailable,
     batchGetAvailability,
     getAvailability,
+    getOwnedTmdbKeys,
 } from './availability.queries.js';
 
 describe('Availability Queries', () => {
@@ -259,6 +262,46 @@ describe('Availability Queries', () => {
                 SELECT ${fragment} AS can_request FROM media_items mi WHERE mi.id = ${item.id}::uuid
             `;
             expect(rows[0].can_request).toBe(true);
+        });
+    });
+
+    describe('getOwnedTmdbKeys', () => {
+        async function seed(
+            mediaType: 'movie' | 'tv',
+            tmdbId: number,
+            opts: { hasFiles: boolean; status?: string },
+        ) {
+            const item = createTestMediaItem({ media_type: mediaType });
+            await insertTestMediaItem(sql, item);
+            await insertTestExternalIds(sql, createTestExternalIds(item.id, { tmdbId, mediaType }));
+            await sql`
+                UPDATE media_items
+                SET has_files = ${opts.hasFiles}, status = ${opts.status ?? 'active'}
+                WHERE id = ${item.id}::uuid
+            `;
+        }
+
+        it('returns only active titles with files, keyed by id and media type', async () => {
+            await seed('movie', 970001, { hasFiles: true });
+            await seed('tv', 970002, { hasFiles: true });
+            await seed('movie', 970003, { hasFiles: false });
+            await seed('movie', 970004, { hasFiles: true, status: 'deleted' });
+
+            const owned = await getOwnedTmdbKeys(sql, [
+                { tmdbId: '970001', mediaType: 'movie' },
+                { tmdbId: '970002', mediaType: 'tv' },
+                { tmdbId: '970003', mediaType: 'movie' },
+                { tmdbId: '970004', mediaType: 'movie' },
+                { tmdbId: '970005', mediaType: 'movie' },
+                // Same id, other media type: not owned.
+                { tmdbId: '970001', mediaType: 'tv' },
+            ]);
+
+            expect([...owned].sort()).toEqual(['970001:movie', '970002:tv']);
+        });
+
+        it('returns an empty set for no entries', async () => {
+            expect((await getOwnedTmdbKeys(sql, [])).size).toBe(0);
         });
     });
 });

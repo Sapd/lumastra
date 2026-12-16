@@ -35,7 +35,7 @@
         handleItemMore as handleItemMoreShared,
     } from '$lib/components/foryou/item-handlers';
     import { page } from '$app/stores';
-    import { env } from '$env/dynamic/public';
+    import { resolveRequestUrl } from '$lib/utils/request-url';
     import * as m from '$lib/paraglide/messages';
     import * as contentApi from '$lib/api/content';
     import { trendingAvailable } from '$lib/stores/trending-availability';
@@ -43,7 +43,7 @@
     // Feature flags from layout data
     let requestsEnabled = $derived($page.data?.features?.requests === true);
     let hasRequestPermission = $derived($page.data?.user?.hasRequestPermission !== false);
-    const requestUrl = env.PUBLIC_REQUESTURL || '';
+    let requestUrl = $derived(resolveRequestUrl($page.data));
 
     // =========================================================================
     // Types

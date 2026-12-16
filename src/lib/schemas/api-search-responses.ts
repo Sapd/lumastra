@@ -59,6 +59,10 @@ export const SEARCH_RESULT_TYPES = [
     'personal',
 ] as const;
 
+/** Open-request states shown on Requests results (internal search surface only). */
+export const OPEN_REQUEST_STATUSES = ['pending', 'processing'] as const;
+export type OpenRequestStatus = (typeof OPEN_REQUEST_STATUSES)[number];
+
 /** Full cross-entity search type union, derived from {@link SEARCH_RESULT_TYPES}. */
 export type SearchResultType = (typeof SEARCH_RESULT_TYPES)[number];
 

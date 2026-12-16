@@ -18,7 +18,7 @@
     import { onMount, untrack } from 'svelte';
     import { browser } from '$app/environment';
     import { goto } from '$app/navigation';
-    import { env } from '$env/dynamic/public';
+    import { resolveRequestUrl } from '$lib/utils/request-url';
     import { SectionRenderer } from '$lib/components/sections';
     import type { PageSection, UniversalMediaItem } from '$lib/types/server-driven-ui';
     import {
@@ -112,7 +112,7 @@
                 year: String(item.year ?? ''),
             },
             requestsEnabled,
-            env.PUBLIC_REQUESTURL || '',
+            resolveRequestUrl($page.data),
             hasRequestPermission,
         );
     };
@@ -146,7 +146,7 @@
                 : '',
             overview: item.overview,
             isAvailable: item.isAvailable ?? false,
-            canRequest: item.canRequest || !!env.PUBLIC_REQUESTURL,
+            canRequest: item.canRequest || !!resolveRequestUrl($page.data),
             rating: item.rating
                 ? typeof item.rating === 'number'
                     ? item.rating

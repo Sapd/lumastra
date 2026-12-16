@@ -12,6 +12,7 @@
 
 import { paginatedEnvelope, boundedListEnvelope } from '$lib/schemas/pagination.js';
 import { MediaPreviewSchema } from '$lib/schemas/api-media-preview.js';
+import { OPEN_REQUEST_STATUSES } from '$lib/schemas/api-search-responses.js';
 import {
     UpcomingResponseSchema,
     UpcomingCalendarItemSchema,
@@ -73,6 +74,8 @@ const SearchItemSchema = V1SearchResultItemSchema.extend({
     availability: MediaPreviewSchema.shape.availability,
     progress: MediaPreviewSchema.shape.progress,
     context: MediaPreviewSchema.shape.context,
+    // Internal /api/search only; the /api/v1 contract does not carry it.
+    requestStatus: z.enum(OPEN_REQUEST_STATUSES).optional(),
 });
 export const SearchResponseSchema = LegacySearchResponseSchema.extend({
     items: z.array(SearchItemSchema),

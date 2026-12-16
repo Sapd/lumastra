@@ -33,6 +33,7 @@
     } from '$lib/components/modal';
     import { SeriesEpisodePicker } from '$lib/components/media';
     import ModalTrailerOverlay from '$lib/components/modal/ModalTrailerOverlay.svelte';
+    import ArrAdminSection from '$lib/components/modal/ArrAdminSection.svelte';
     import BrandedPlayIcon from '$lib/icons/BrandedPlayIcon.svelte';
 
     // Composable (data layer)
@@ -1465,6 +1466,13 @@
         onrated={handleReviewFormRated}
         onsimilarItemClick={handleSimilarItemClick}
         onsimilarItemMore={handleSimilarItemMore} />
+
+    {#if (isMovie || isSeries) && !isEpisode}
+        <ArrAdminSection
+            mediaType={isSeries ? 'tv' : 'movie'}
+            tmdbId={modalValue?.externalIds?.tmdb}
+            tvdbId={modalValue?.externalIds?.tvdb} />
+    {/if}
 
     <!-- Extras: file-backed trailers/behind-the-scenes/featurettes belonging to
          this item. Trailer is excluded — it already has the dedicated trailer

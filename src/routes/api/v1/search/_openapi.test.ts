@@ -4,6 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { def } from '$lib/server/api/defs/search/search.js';
 import {
+    InternalSearchResponseSchema,
     SearchResponseSchema,
     SearchResultItemSchema,
 } from '$lib/server/api/defs/search/search-item.schemas.js';
@@ -137,5 +138,19 @@ describe('SearchResultItemSchema — GET /api/v1/search contract parity', () => 
         });
 
         expect(result.success).toBe(false);
+    });
+});
+
+describe('search response schema per mount', () => {
+    it('governs /api/search with the internal schema', () => {
+        expect(def.docsByPath?.('/api/search')?.GET?.responses[200]).toMatchObject({
+            schema: InternalSearchResponseSchema,
+        });
+    });
+
+    it('keeps /api/v1/search on the unchanged v1 schema', () => {
+        expect(def.docsByPath?.('/api/v1/search')?.GET?.responses[200]).toMatchObject({
+            schema: SearchResponseSchema,
+        });
     });
 });

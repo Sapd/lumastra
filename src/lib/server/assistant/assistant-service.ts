@@ -28,9 +28,9 @@ import type { ChatProvider, ChatResult, NeutralMessage } from './assistant-provi
 import { AiUnavailableError } from '@sapd/lumastra-plugin-sdk';
 import type postgres from 'postgres';
 import { config, features } from '$lib/server/config';
+import { safeHttpBase } from '$lib/shared/safe-http-base.js';
 import { hasGroupPermission } from '$lib/server/auth.js';
 import { getAiConfig, type AiConfig } from '$lib/server/config/domains/ai.js';
-import { env } from '$env/dynamic/public';
 import { Logger } from '$lib/server/utils/logger';
 import { parseNumber } from '$lib/utils/data-extraction';
 import type { RecommendedMovie, RecommendedMusic } from '$lib/schemas/assistant-types';
@@ -301,6 +301,7 @@ function toReleaseDateString(value: unknown): string | undefined {
  * Exported for the regression test.
  */
 export function buildRecommendedMovies(rows: AssistantMovieRow[]): RecommendedMovie[] {
+    const requestBase = safeHttpBase(config.PUBLIC_REQUESTURL);
     return rows.map((m) => {
         let actionUrl = '';
         let actionType: 'watch' | 'request' | 'unavailable' = 'unavailable';
@@ -308,10 +309,10 @@ export function buildRecommendedMovies(rows: AssistantMovieRow[]): RecommendedMo
             // The internal watch route (Jellyfin ids are sync-only).
             actionUrl = `/watch/${m.media_id}`;
             actionType = 'watch';
-        } else if (m.can_request && m.primary_ext_id && env.PUBLIC_REQUESTURL) {
+        } else if (m.can_request && m.primary_ext_id && requestBase) {
             // Only offer a request action when a request service is configured;
             // otherwise the card would render a dead button.
-            actionUrl = `${env.PUBLIC_REQUESTURL}/${m.media_type}/${m.primary_ext_id}`;
+            actionUrl = `${requestBase}/${m.media_type}/${m.primary_ext_id}`;
             actionType = 'request';
         }
 

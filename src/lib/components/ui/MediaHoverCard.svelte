@@ -63,7 +63,7 @@
     import { appPath } from '$lib/shared/api-urls';
     import { trailerOverlay } from '$lib/stores/trailer-overlay.svelte';
     import { page } from '$app/stores';
-    import { env } from '$env/dynamic/public';
+    import { resolveRequestUrl } from '$lib/utils/request-url';
     import ContextMenu from '$lib/components/ui/ContextMenu.svelte';
     import type { ContextMenuEntry } from './context-menu-types';
     import {
@@ -166,7 +166,7 @@
     // Neither the request modal nor an external Jellyseerr URL is configured —
     // the request action must stay hidden regardless of item.canRequest.
     let requestsConfigured = $derived(
-        $page.data?.features?.requests === true || !!env.PUBLIC_REQUESTURL,
+        $page.data?.features?.requests === true || !!resolveRequestUrl($page.data),
     );
 
     // =========================================================================

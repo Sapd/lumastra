@@ -59,6 +59,7 @@ import {
     Swatch,
     Folder,
     WrenchScrewdriver,
+    Inbox,
 } from 'svelte-hero-icons';
 import * as m from '$lib/paraglide/messages.js';
 import type { AdminSectionId } from '$lib/schemas/api-admin-status-payload.js';
@@ -310,6 +311,15 @@ export const ADMIN_NAV: readonly AdminNavSection[] = [
                 title: m.admin_nav_page_users_downloads,
                 description: m.admin_nav_desc_users_downloads,
                 icon: ArrowDownTray,
+            },
+            {
+                path: '/admin/requests',
+                title: m.admin_nav_page_users_requests,
+                description: m.admin_nav_desc_users_requests,
+                icon: Inbox,
+                // Full admins with FEATURE_ARR_ADMIN_TOOLS on; the page and its API
+                // re-check both on the server.
+                featureFlag: 'arrAdminTools',
             },
             {
                 path: '/admin/users/playback-quality',

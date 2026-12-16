@@ -4,7 +4,7 @@
 -->
 
 <script lang="ts">
-    import { env } from '$env/dynamic/public';
+    import { resolveRequestUrl } from '$lib/utils/request-url';
     import { goto } from '$app/navigation';
     import { resolve } from '$lib/paths';
     import BrandedPlayIcon from '$lib/icons/BrandedPlayIcon.svelte';
@@ -48,7 +48,7 @@
     // Neither the request modal nor an external Jellyseerr URL is configured —
     // the request button must fall back to the search button.
     let requestsConfigured = $derived(
-        $page.data?.features?.requests === true || !!env.PUBLIC_REQUESTURL,
+        $page.data?.features?.requests === true || !!resolveRequestUrl($page.data),
     );
 
     let sizeClass = $derived(size === 'sm' ? 'btn-sm' : '');
@@ -72,7 +72,7 @@
     }
 
     function handleRequest() {
-        if (!env.PUBLIC_REQUESTURL) {
+        if (!resolveRequestUrl($page.data)) {
             console.warn(
                 '[MediaActionButtons] Cannot open request - Jellyseerr URL not configured',
             );

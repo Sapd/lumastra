@@ -162,7 +162,7 @@ describe('every admin route has search metadata', () => {
 describe('search metadata messages', () => {
     const gate = {
         devToolsEnabled: true,
-        features: { libraryUpload: true } as NavGateContext['features'],
+        features: { libraryUpload: true, arrAdminTools: true } as NavGateContext['features'],
         trainingAssignments: true,
         assessment: true,
         showcase: true,

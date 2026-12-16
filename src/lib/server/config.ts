@@ -3,6 +3,7 @@
 
 import { PRIMARY_MODES, type PrimaryMode } from '$lib/config/use-case-ids.js';
 import { normalizePublicBaseUrl } from '$lib/shared/public-base-url.js';
+import { safeHttpBase } from '$lib/shared/safe-http-base.js';
 import { parseWorkerMode, resolveTaskProcessRole, type WorkerMode } from './task-role.js';
 
 // Use process.env directly — works in both SvelteKit runtime and standalone scripts.
@@ -1967,6 +1968,9 @@ export const config = {
     // When disabled, opens Jellyseerr URL in new tab
     get FEATURE_REQUEST_MODAL(): boolean {
         return getBool('FEATURE_REQUEST_MODAL', env.FEATURE_REQUEST_MODAL, false);
+    },
+    get FEATURE_ARR_ADMIN_TOOLS(): boolean {
+        return getBool('FEATURE_ARR_ADMIN_TOOLS', env.FEATURE_ARR_ADMIN_TOOLS, false);
     },
 
     // Playlists feature - allows users to create and share media playlists
@@ -4157,6 +4161,20 @@ export const config = {
         return getOptionalIntegrationString('RADARRAPIKEY', env.RADARRAPIKEY, '');
     },
 
+    // Browser-facing "Open in…" URLs (never the internal API URL). The two *arr URLs
+    // are deliberately not PUBLIC_-prefixed: SvelteKit serves every PUBLIC_* variable
+    // to anonymous visitors and these are for admins only. Consumers pass the value
+    // through safeHttpBase() before using it as a link or redirect target.
+    get SONARR_EXTERNAL_URL(): string {
+        return getOptionalIntegrationString('SONARR_EXTERNAL_URL', env.SONARR_EXTERNAL_URL, '');
+    },
+    get RADARR_EXTERNAL_URL(): string {
+        return getOptionalIntegrationString('RADARR_EXTERNAL_URL', env.RADARR_EXTERNAL_URL, '');
+    },
+    get PUBLIC_REQUESTURL(): string {
+        return getOptionalIntegrationString('PUBLIC_REQUESTURL', env.PUBLIC_REQUESTURL, '');
+    },
+
     // Jellyseerr
     get SEERRURL(): string {
         return getOptionalIntegrationString('SEERRURL', env.SEERRURL || env.JELLYSEERRURL, '');
@@ -5702,11 +5720,10 @@ export const features = {
      * pure dead ends — nothing to play, nothing to request — so the
      * unavailable-media display gates and the TMDB discovery sweeps key off
      * this (see isUnavailableMediaVisible / isDiscoveryCatalogEnabled).
-     * PUBLIC_REQUESTURL is envOnly (schema), so the boot-time env snapshot
-     * is authoritative.
+     * PUBLIC_REQUESTURL counts only when it is a valid http(s) URL (safeHttpBase).
      */
     get requestsConfigured(): boolean {
-        return features.requests || !!env.PUBLIC_REQUESTURL;
+        return features.requests || !!safeHttpBase(config.PUBLIC_REQUESTURL);
     },
 
     /** Playlists feature available */

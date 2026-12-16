@@ -179,3 +179,44 @@ export async function getAvailability(
     `;
     return rows[0] ?? { is_available: false };
 }
+
+/** Key shape of {@link getOwnedTmdbKeys}; the request-search rule builds the same one. */
+export function tmdbOwnedKey(tmdbId: string | number, mediaType: string): string {
+    return `${tmdbId}:${mediaType}`;
+}
+
+/**
+ * Which of the given TMDB titles does the library already own with files?
+ *
+ * One round trip for the whole batch. Seerr ids are always TMDB ids, so this
+ * matches `external_ids.provider = 'tmdb'` (not the configurable primary
+ * provider) plus media type against active `media_items` rows with
+ * `has_files = true`, and returns {@link tmdbOwnedKey} keys. Used only to HIDE
+ * results, so it carries no per-user access boundary: it never reveals a title.
+ */
+export async function getOwnedTmdbKeys(
+    sql: postgres.Sql,
+    entries: ReadonlyArray<{ tmdbId: string | number; mediaType: string }>,
+): Promise<Set<string>> {
+    const owned = new Set<string>();
+    if (entries.length === 0) return owned;
+
+    const rows = await sql<Array<{ external_id: string; media_type: string }>>`
+        SELECT DISTINCT tmdb_ext.external_id, mi.media_type
+        FROM unnest(
+            ${entries.map((e) => String(e.tmdbId))}::text[],
+            ${entries.map((e) => e.mediaType)}::text[]
+        ) AS wanted(external_id, media_type)
+        JOIN external_ids tmdb_ext
+          ON tmdb_ext.external_id = wanted.external_id
+         AND tmdb_ext.provider = 'tmdb'
+        JOIN media_items mi
+          ON mi.id = tmdb_ext.media_id
+         AND mi.media_type = tmdb_ext.media_type
+         AND mi.media_type = wanted.media_type
+        WHERE mi.status = 'active'
+          AND mi.has_files = true
+    `;
+    for (const row of rows) owned.add(tmdbOwnedKey(row.external_id, row.media_type));
+    return owned;
+}

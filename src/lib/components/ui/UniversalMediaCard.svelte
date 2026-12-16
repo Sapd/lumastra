@@ -129,6 +129,10 @@
     import { watchlistItems } from '$lib/stores/watchlist';
     import { mediaCompositeKey } from '$lib/utils/media-id-helpers';
     import type { UniversalMediaItem, CardVariant, Badge } from '$lib/types/server-driven-ui';
+    import {
+        OPEN_REQUEST_STATUSES,
+        type OpenRequestStatus,
+    } from '$lib/schemas/api-search-responses';
     import { getBadgeVariant } from '$lib/types/server-driven-ui';
     import { getIcon } from '$lib/utils/icon-map';
     import { getEpisodeKey } from '$lib/utils/media-types';
@@ -161,7 +165,7 @@
         renderSubtitleTemplate,
     } from '$lib/shared/library-type-templates';
     import { page } from '$app/stores';
-    import { env } from '$env/dynamic/public';
+    import { resolveRequestUrl } from '$lib/utils/request-url';
     import { resolve } from '$lib/paths';
     import { musicPlayerStore } from '$lib/stores/music-player.store';
     import { musicAlchemyStore } from '$lib/stores/music-alchemy.store.svelte';
@@ -744,6 +748,14 @@
     // The comparator is case-insensitive: v1 search rows carry lowercase
     // 'book'/'manga'/'comic', legacy callers upper-cased them.
     let originalMediaType = $derived((item.clickData?.mediaType as string) || '');
+    // State of an already-open request (Requests search results, internal surface).
+    let openRequestStatus = $derived(
+        // Request rows carry the legacy 'anfragen' UI type, outside the declared union.
+        (item.mediaType as string) === 'anfragen' &&
+            OPEN_REQUEST_STATUSES.find((status) => status === item.clickData?.requestStatus)
+            ? (item.clickData?.requestStatus as OpenRequestStatus)
+            : null,
+    );
     let isBookType = $derived(
         isBookMediaType(originalMediaType) || isBookMediaType(item.mediaType),
     );
@@ -751,7 +763,7 @@
     // Neither the request modal nor an external Jellyseerr URL is configured —
     // the request/+ button must stay hidden regardless of item.canRequest.
     let requestsConfigured = $derived(
-        $page.data?.features?.requests === true || !!env.PUBLIC_REQUESTURL,
+        $page.data?.features?.requests === true || !!resolveRequestUrl($page.data),
     );
 
     // =========================================================================
@@ -1783,6 +1795,19 @@
                 <div
                     class="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-yellow-500 rounded-full shadow-md border border-yellow-400 cursor-help"
                     title={m.card_needs_request()}>
+                </div>
+            {/if}
+
+            <!-- Bottom-left: state of an already-open request (Requests search results).
+                 Always shown: neither the match/rank badge nor hover hides it. -->
+            {#if openRequestStatus}
+                <div class="absolute bottom-1 left-1 z-20" data-testid="request-status-pill">
+                    <span
+                        class="rounded-full border border-white/10 bg-black/65 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-white/90">
+                        {openRequestStatus === 'processing'
+                            ? m.status_in_progress()
+                            : m.requested()}
+                    </span>
                 </div>
             {/if}
 

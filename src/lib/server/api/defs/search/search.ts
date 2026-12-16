@@ -88,7 +88,8 @@ import {
 // SearchService and would make the route un-contract-checkable). See the header
 // comment in that file.
 export { SearchResultItemSchema, SearchResponseSchema } from './search-item.schemas.js';
-import { SearchResponseSchema } from './search-item.schemas.js';
+import { InternalSearchResponseSchema, SearchResponseSchema } from './search-item.schemas.js';
+import type { RouteMetadata } from '$lib/server/openapi.js';
 import { searchPreviews } from './preview-mapper.js';
 import { buildPlaybackProgress } from '$lib/schemas/playback-progress.js';
 import type { PlaybackProgress } from '$lib/schemas/playback-progress.js';
@@ -214,35 +215,53 @@ const CatalogSearchQuery = searchQuerySchema
         description: 'Search, including exact series title and year lookup',
     });
 
-export const def = defineEndpoint({
-    docs: {
-        GET: {
-            tags: ['Search'],
-            summary: 'Search the catalog',
-            stability: 'stable',
-            auth: 'bearer',
-            description:
-                'Exact series lookup: ?q=M&types=series&match=exact&year=1931 returns ranked title matches only. Full-text search across the catalog (movies, series, episodes, music) with ' +
-                'optional type filtering, year ranges, rating minimums and exclusion terms. ' +
-                'Returns a paginated `{ items, page }` collection; each item is a self-describing ' +
-                'media handle (canonical `id` + `type` + `ids{}` + `images{}` descriptors) that ' +
-                'matches `GET /media/{id}`. Results are merged across sources and globally ' +
-                'sorted by a normalized relevance `score` before pagination, so page boundaries ' +
-                'are stable. A down dependency returns `503 dependency_unavailable` (never an ' +
-                'empty 200).',
-            query: CatalogSearchQuery,
-            responses: {
-                200: {
-                    schema: SearchResponseSchema,
-                    description: 'Search results',
-                },
-                401: 'Authentication required',
-                422: 'Validation failed',
-                503: 'Search dependency unavailable',
-                500: 'Internal server error',
+const searchDocs = {
+    GET: {
+        tags: ['Search'],
+        summary: 'Search the catalog',
+        stability: 'stable',
+        auth: 'bearer',
+        description:
+            'Exact series lookup: ?q=M&types=series&match=exact&year=1931 returns ranked title matches only. Full-text search across the catalog (movies, series, episodes, music) with ' +
+            'optional type filtering, year ranges, rating minimums and exclusion terms. ' +
+            'Returns a paginated `{ items, page }` collection; each item is a self-describing ' +
+            'media handle (canonical `id` + `type` + `ids{}` + `images{}` descriptors) that ' +
+            'matches `GET /media/{id}`. Results are merged across sources and globally ' +
+            'sorted by a normalized relevance `score` before pagination, so page boundaries ' +
+            'are stable. A down dependency returns `503 dependency_unavailable` (never an ' +
+            'empty 200).',
+        query: CatalogSearchQuery,
+        responses: {
+            200: {
+                schema: SearchResponseSchema,
+                description: 'Search results',
             },
+            401: 'Authentication required',
+            422: 'Validation failed',
+            503: 'Search dependency unavailable',
+            500: 'Internal server error',
         },
     },
+} satisfies RouteMetadata;
+
+export const def = defineEndpoint({
+    docs: searchDocs,
+
+    // mount() uses normalized OpenAPI route paths, without the install base.
+    // This comparison selects metadata; it does not emit an API link.
+    docsByPath: (path) =>
+        // eslint-disable-next-line callback-safety/no-hardcoded-api-path -- normalized route identity, not an emitted URL
+        path === '/api/search'
+            ? {
+                  GET: {
+                      ...searchDocs.GET,
+                      responses: {
+                          ...searchDocs.GET.responses,
+                          200: { schema: InternalSearchResponseSchema, description: 'Search results' },
+                      },
+                  },
+              }
+            : searchDocs,
 
     auth: { kind: 'user' },
 

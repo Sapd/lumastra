@@ -32,7 +32,7 @@
     import { goto } from '$app/navigation';
     import { AudiobookKindSchema, type AudiobookPersonRef } from '$lib/schemas/api-audiobook';
     import { resolve } from '$lib/paths';
-    import { env } from '$env/dynamic/public';
+    import { resolveRequestUrl } from '$lib/utils/request-url';
     import { saveReturnPath } from '$lib/stores/playerNavigation';
     import { openMediaModal } from '$lib/utils/modal-utils';
     import ContextMenu from '$lib/components/ui/ContextMenu.svelte';
@@ -1006,7 +1006,7 @@
         const preferred = getPreferredExternalId(item.externalIds);
         if (!preferred) {
             // No external IDs available - return base URL (will show search page)
-            return env.PUBLIC_REQUESTURL || '';
+            return resolveRequestUrl($page.data);
         }
 
         const { provider, id: externalId } = preferred;

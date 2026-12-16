@@ -128,6 +128,7 @@ export interface RadarrMovie {
     status: 'tba' | 'announced' | 'inCinemas' | 'released' | 'deleted';
     monitored: boolean;
     hasFile: boolean;
+    qualityProfileId?: number;
     inCinemas?: string;
     physicalRelease?: string;
     digitalRelease?: string;
@@ -143,6 +144,7 @@ export interface SonarrSeries {
     year?: number;
     status: 'continuing' | 'ended' | 'upcoming' | 'deleted';
     monitored: boolean;
+    qualityProfileId?: number;
     seasonCount?: number;
     statistics?: {
         seasonCount: number;
@@ -239,6 +241,11 @@ export interface RadarrQueueResponse {
     records: RadarrQueueRecord[];
 }
 
+export interface ArrQualityProfile {
+    id: number;
+    name: string;
+}
+
 /**
  * Base class for Arr API clients (Sonarr/Radarr)
  * Uses plain fetch against the v3 REST API.
@@ -302,6 +309,38 @@ abstract class ArrClientBase {
             this.handleError(error, 'ping');
             return false;
         }
+    }
+
+    /**
+     * Quality profiles (id -> name). Read-only; an unreachable or unconfigured
+     * service yields an empty list.
+     */
+    async getQualityProfiles(): Promise<ArrQualityProfile[]> {
+        if (!this.isConfigured()) return [];
+        try {
+            const profiles = await this.get<ArrQualityProfile[]>('/api/v3/qualityprofile');
+            return Array.isArray(profiles) ? profiles : [];
+        } catch (error) {
+            this.handleError(error, 'get quality profiles');
+            return [];
+        }
+    }
+
+    /**
+     * GET that throws on every failure (unreachable, auth, 5xx, timeout), unlike
+     * the lookup helpers that fold failures into empty results. For callers that
+     * must tell "the service is down" from "the service has no such entry".
+     */
+    async getOrThrow<T>(
+        path: string,
+        query?: Record<string, string | number | boolean>,
+    ): Promise<T> {
+        if (!this.isConfigured()) throw new ArrApiError(`${this.serviceName} not configured`, null);
+        const result = await this.get<T>(path, query);
+        if (result === undefined) {
+            throw new ArrApiError(`${this.serviceName} API ${path} returned no data`, null);
+        }
+        return result;
     }
 
     protected async get<T>(

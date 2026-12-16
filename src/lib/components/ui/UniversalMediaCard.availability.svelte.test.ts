@@ -8,7 +8,7 @@ import type { UniversalMediaItem } from '$lib/schemas/api-responses';
 import UniversalMediaCard from './UniversalMediaCard.svelte';
 import { transformSearchItem } from '$lib/utils/search/transformers';
 
-const env = vi.hoisted(() => ({ PUBLIC_REQUESTURL: '/requests' }));
+const env = vi.hoisted(() => ({ PUBLIC_REQUESTURL: 'https://requests.example.test' }));
 vi.mock('$env/dynamic/public', () => ({ env }));
 vi.mock('$lib/utils/modal-utils', () => ({ openArtistModal: vi.fn() }));
 vi.mock('$lib/utils/similar-prefetch', () => ({ prefetchSimilar: vi.fn() }));
@@ -25,7 +25,7 @@ const movie: UniversalMediaItem = {
 };
 
 beforeEach(() => {
-    env.PUBLIC_REQUESTURL = '/requests';
+    env.PUBLIC_REQUESTURL = 'https://requests.example.test';
     window.matchMedia = vi.fn().mockImplementation(() => ({
         matches: true,
         addEventListener: vi.fn(),

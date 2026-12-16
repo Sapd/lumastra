@@ -6,11 +6,11 @@ import type { z } from 'zod';
 import type { ApiSurface } from '$lib/shared/api-urls.js';
 import type { PlaybackProgress } from '$lib/schemas/api-playback-progress.js';
 import type { SearchResultItem, SuggestItem } from '$lib/server/services/search.service.js';
-import type { SearchResultItemSchema } from './search-item.schemas.js';
+import type { InternalSearchResultItemSchema } from './search-item.schemas.js';
 import { isCatalogUuid } from '$lib/server/services/media-handle.js';
 import { resolveImageSets } from '$lib/server/services/image-descriptor/resolver.js';
 
-type SearchPreview = z.infer<typeof SearchResultItemSchema>;
+type SearchPreview = z.infer<typeof InternalSearchResultItemSchema>;
 type Input = Omit<SearchResultItem, 'progress' | 'rank'> & {
     progress?: PlaybackProgress;
     rank?: number;
@@ -109,6 +109,9 @@ export async function searchPreviews(
             artists: row.artists?.flatMap(artistPreview),
             remixerArtists: row.remixerArtists?.flatMap(artistPreview),
             requestMediaType: row.requestMediaType,
+            ...(surface === 'internal' && row.requestStatus
+                ? { requestStatus: row.requestStatus }
+                : {}),
             libraryId: row.libraryId,
             author: row.author,
         };

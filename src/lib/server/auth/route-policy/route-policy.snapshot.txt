@@ -282,6 +282,7 @@
 /admin/library/sources/[id] GET admin  <- /admin/**
 /admin/library/upload GET admin  <- /admin/**
 /admin/notifications GET admin  <- /admin/**
+/admin/requests GET admin  <- /admin/**
 /admin/settings GET admin  <- /admin/**
 /admin/settings POST admin  <- /admin/**
 /admin/settings/access GET admin  <- /admin/**
@@ -381,6 +382,10 @@
 /api/admin/ai/assistant-test GET admin-scoped  <- /api/admin/**
 /api/admin/ai/embedding-test GET admin-scoped  <- /api/admin/**
 /api/admin/api-conformance GET admin  <- /api/admin/api-conformance
+/api/admin/arr-requests GET admin-scoped  <- /api/admin/**
+/api/admin/arr-requests/[id]/approve POST admin-scoped  <- /api/admin/**
+/api/admin/arr-requests/[id]/decline POST admin-scoped  <- /api/admin/**
+/api/admin/arr-title GET admin-scoped  <- /api/admin/**
 /api/admin/attention/ack DELETE admin-scoped  <- /api/admin/**
 /api/admin/attention/ack GET admin-scoped  <- /api/admin/**
 /api/admin/attention/ack HEAD admin-scoped  <- /api/admin/**

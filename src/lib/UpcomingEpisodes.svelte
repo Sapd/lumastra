@@ -36,7 +36,7 @@ import { pickVariantUrl } from '$lib/utils/image-utils.js';
         handleItemRequest as handleItemRequestShared,
         handleItemMore as handleItemMoreShared,
     } from '$lib/components/foryou/item-handlers';
-    import { env } from '$env/dynamic/public';
+    import { resolveRequestUrl } from '$lib/utils/request-url';
     import { FALLBACK_IMAGE } from '$lib/constants/images';
     import { page } from '$app/stores';
     import type { PageSection, UniversalMediaItem, Badge } from '$lib/types/server-driven-ui';
@@ -48,7 +48,7 @@ import { pickVariantUrl } from '$lib/utils/image-utils.js';
     // Feature flags for request permission
     let hasRequestPermission = $derived($page.data?.user?.hasRequestPermission !== false);
     let requestsEnabled = $derived($page.data?.features?.requests === true);
-    const requestUrl = env.PUBLIC_REQUESTURL || '';
+    let requestUrl = $derived(resolveRequestUrl($page.data));
 
     interface ExcludedSeries {
         /** Flag row id, the handle for unmuting. */

@@ -202,6 +202,7 @@ export const load: LayoutServerLoad = async ({ locals, parent, depends }) => {
             assessment: features.assessment && assessmentModuleOn,
             showcase: showcaseEnabled,
             libraryUpload,
+            arrAdminTools: config.FEATURE_ARR_ADMIN_TOOLS,
         },
         navPins,
         // Admin IA redesign (spec §4): per-user nav style + developer-tools gate.

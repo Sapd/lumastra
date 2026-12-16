@@ -46,6 +46,7 @@ import { resolveNavIcons } from '$lib/server/resolve-nav-icons.js';
 import { visibleNavItems } from '$lib/server/navigation/visible-nav-items.js';
 import { LIBRARY_TYPE_TEMPLATES } from '$lib/shared/library-type-templates.js';
 import { localsIsAdmin, localsIsAdminOrArrManager } from '$lib/server/auth/locals-admin.js';
+import { safeHttpBase } from '$lib/shared/safe-http-base.js';
 
 export interface SidebarLink {
     label: string;
@@ -361,6 +362,14 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
         // 'branding_removal' module is licensed (or enforcement is off). Otherwise
         // `brand` is the default Lumastra identity — computed above.
         branding: brand,
+        // Effective Seerr external URL: a saved admin value, overridden by an environment
+        // variable when one is set. Public by nature (the link users follow to request a
+        // title), and only ever a plain http(s) URL.
+        requestUrl: safeHttpBase(config.PUBLIC_REQUESTURL),
+        // FEATURE_ARR_ADMIN_TOOLS, resolved for this viewer: true only for a full admin
+        // (the credential's verdict; moderators are not admins). Everyone else gets false,
+        // so the setting itself is not disclosed.
+        arrAdminTools: localsIsAdmin(locals) && config.FEATURE_ARR_ADMIN_TOOLS,
         // Admin switch for the iPhone/iPad "Get the app" hint (AppInstallHint);
         // the device/HTTPS/dismiss rules are decided client-side after mount.
         appInstallHint: config.WEB_APP_INSTALL_HINT,

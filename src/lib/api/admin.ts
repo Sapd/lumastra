@@ -6,6 +6,11 @@ import {
     ExternalIdMutateResponseSchema,
     ExternalIdDeleteResponseSchema,
 } from '$lib/schemas/api-media-responses.js';
+import { ArrTitleResponseSchema } from '$lib/schemas/admin-arr-title.js';
+import {
+    ArrPendingRequestsResponseSchema,
+    ArrRequestDecisionResponseSchema,
+} from '$lib/schemas/admin-arr-requests.js';
 import { EpisodeTmdbExchangePreviewSchema } from '$lib/schemas/episode-tmdb-exchange.js';
 import { UserTokenListResponseSchema } from '$lib/schemas/api-user-responses';
 /**
@@ -1938,6 +1943,34 @@ export function getLibraryMetadataValues(mediaType: string, key: string) {
         `/api/admin/library-type/${encodeURIComponent(mediaType)}/metadata-values`,
         LibraryMetadataValuesResponseSchema,
         { params: { key } },
+    );
+}
+
+// =========================================================================
+// Sonarr / Radarr / Seerr view of one title (admin title modal)
+// =========================================================================
+
+export function getArrTitle(
+    params: { mediaType: 'movie' | 'tv'; tmdb: number; tvdb?: number },
+    signal?: AbortSignal,
+) {
+    return apiGet('/api/admin/arr-title', ArrTitleResponseSchema, { params, signal });
+}
+
+// =========================================================================
+// Seerr requests waiting for a decision (admin Requests page)
+// =========================================================================
+
+export function getPendingArrRequests(signal?: AbortSignal) {
+    return apiGet('/api/admin/arr-requests', ArrPendingRequestsResponseSchema, { signal });
+}
+
+/** A JSON body keeps the POST out of the form content types the origin guard checks. */
+export function decideArrRequest(id: number, decision: 'approve' | 'decline') {
+    return apiPost(
+        `/api/admin/arr-requests/${id}/${decision}`,
+        ArrRequestDecisionResponseSchema,
+        {},
     );
 }
 

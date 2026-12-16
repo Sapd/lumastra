@@ -26,7 +26,8 @@ import { redirect } from '@sveltejs/kit';
 import { z } from 'zod';
 import { defineEndpoint } from '$lib/server/api/define.js';
 import { ApiProblem } from '$lib/server/api/problem.js';
-import { env } from '$env/dynamic/public';
+import { config } from '$lib/server/config';
+import { safeHttpBase } from '$lib/shared/safe-http-base.js';
 import { providerResolutionService } from '$lib/server/services/provider-resolution.service.js';
 import { parseMediaId } from '$lib/server/utils/media-key-parser.js';
 import { isMovie, isSeries } from '$lib/server/utils/media-types.js';
@@ -68,7 +69,7 @@ export const def = defineEndpoint({
     },
     handlers: {
         GET: async (_event, ctx) => {
-            const requestUrl = env.PUBLIC_REQUESTURL;
+            const requestUrl = safeHttpBase(config.PUBLIC_REQUESTURL);
             if (!requestUrl) {
                 return ApiProblem.dependencyUnavailable('Jellyseerr is not configured');
             }

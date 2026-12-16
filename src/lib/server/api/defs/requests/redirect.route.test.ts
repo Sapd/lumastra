@@ -7,7 +7,7 @@ import { isRedirect, type RequestEvent } from '@sveltejs/kit';
 const requestEnv = vi.hoisted(() => ({ PUBLIC_REQUESTURL: 'https://requests.example.test' }));
 const resolveToTmdb = vi.hoisted(() => vi.fn());
 
-vi.mock('$env/dynamic/public', () => ({ env: requestEnv }));
+vi.mock('$lib/server/config', () => ({ config: requestEnv }));
 vi.mock('$lib/server/services/provider-resolution.service.js', () => ({
     providerResolutionService: { resolveToTmdb },
 }));
@@ -60,6 +60,37 @@ describe('GET /api/request/redirect (mounted)', () => {
         const response = await GET!(event('?id=tmdb%3A60625%3Atv'));
         expect(response.status).toBe(503);
         expect(await response.json()).toMatchObject({ code: 'dependency_unavailable' });
+        expect(resolveToTmdb).not.toHaveBeenCalled();
+    });
+
+    it('follows an admin-set URL and drops its trailing slash', async () => {
+        requestEnv.PUBLIC_REQUESTURL = 'https://seerr.admin-set.test/base/';
+        const thrown = await Promise.resolve(GET!(event('?id=tmdb%3A60625%3Atv'))).catch(
+            (err: unknown) => err,
+        );
+        expect(thrown).toMatchObject({
+            status: 302,
+            location: 'https://seerr.admin-set.test/base/tv/60625',
+        });
+    });
+
+    it('keeps a same-site root-relative URL (Seerr behind a path of the same host)', async () => {
+        requestEnv.PUBLIC_REQUESTURL = '/requests/';
+        const thrown = await Promise.resolve(GET!(event('?id=tmdb%3A60625%3Atv'))).catch(
+            (err: unknown) => err,
+        );
+        expect(thrown).toMatchObject({ status: 302, location: '/requests/tv/60625' });
+    });
+
+    it.each([
+        '//evil.example',
+        '///evil.example',
+        'javascript:alert(1)',
+        'https://user:pw@evil.example',
+    ])('refuses to redirect to the unsafe URL %j', async (unsafe) => {
+        requestEnv.PUBLIC_REQUESTURL = unsafe;
+        const response = await GET!(event('?id=tmdb%3A60625%3Atv'));
+        expect(response.status).toBe(503);
         expect(resolveToTmdb).not.toHaveBeenCalled();
     });
 

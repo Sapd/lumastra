@@ -397,7 +397,10 @@ function mapJellyseerrStatus(status: number | undefined): MediaItem['requestStat
 
 export function transformJellyseerrToMediaItem(items: JellyseerrSearchResult[]): MediaItem[] {
     return items
-        .filter((item) => isMovie(item.mediaType) || isSeries(item.mediaType))
+        .filter(
+            (item): item is JellyseerrSearchResult & { mediaType: 'movie' | 'tv' } =>
+                isMovie(item.mediaType) || isSeries(item.mediaType),
+        )
         .map((item) => {
             // The .filter() above already restricted this to movie/series, which
             // is exactly TMDB's vocabulary, so this cannot be null in practice.
@@ -417,7 +420,7 @@ export function transformJellyseerrToMediaItem(items: JellyseerrSearchResult[]):
                 externalIds,
                 overview: DataNormalizationService.normalizeOverview(item.overview),
                 year: DataNormalizationService.normalizeYear(item.releaseDate || item.firstAirDate),
-                requestStatus: mapJellyseerrStatus(item.status),
+                requestStatus: mapJellyseerrStatus(item.mediaInfo?.status ?? item.status),
                 requestMediaType: item.mediaType,
                 // Route through proxy for WebP conversion (provider-agnostic)
                 // Jellyseerr only ever requests movies and series, so its

@@ -48,6 +48,7 @@ import {
     ArrowUpTray,
     Swatch,
     ExclamationTriangle,
+    Inbox,
 } from 'svelte-hero-icons';
 import type { IconSource } from 'svelte-hero-icons';
 
@@ -69,6 +70,7 @@ type AdminRoute =
     | '/admin/notifications'
     | '/admin/users/activity'
     | '/admin/users/downloads'
+    | '/admin/requests'
     | '/admin/users/playback-quality'
     | '/admin/users/client-diagnostics'
     | '/admin/users/api-tokens'
@@ -124,6 +126,7 @@ export const adminPageIcons: Record<AdminRoute, IconSource> = {
     '/admin/notifications': Megaphone,
     '/admin/users/activity': ClipboardDocumentList,
     '/admin/users/downloads': ArrowDownTray,
+    '/admin/requests': Inbox,
     '/admin/users/playback-quality': ChartBar,
     '/admin/users/client-diagnostics': ExclamationTriangle,
     '/admin/users/api-tokens': Key,
