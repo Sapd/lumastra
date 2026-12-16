@@ -82,8 +82,12 @@ const REF_SHAPE =
  * Exported for unit testing.
  */
 export function repairRefLinks(text: string, surfaced: ReadonlyMap<string, unknown>): string {
-    return text.replace(/\[([^\]\n]+)\]\(([^)\s]*)\)/g, (match, title: string, target: string) => {
+    return text.replace(/\[([^\]\n]+)\]\(([^)\n]*)\)/g, (match, title: string, raw: string) => {
+        const target = raw.trim();
         const hasPrefix = /^ref(?::|$)/i.test(target);
+        // A target with spaces is only ours when it says ref: ("ref:Solo
+        // Leveling", Qwen 2026-12-17); anything else is left as written.
+        if (/\s/.test(target) && !hasPrefix) return match;
         const ref = hasPrefix ? target.replace(/^ref:?/i, '') : target;
         if (surfaced.has(ref)) return `[${title}](ref:${ref})`;
         if (hasPrefix || REF_SHAPE.test(ref)) return title;

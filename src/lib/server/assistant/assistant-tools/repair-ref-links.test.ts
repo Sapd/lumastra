@@ -36,4 +36,15 @@ describe('repairRefLinks', () => {
         const text = 'Docs: [Lumastra](https://lumastra.org) and [here](/watch/abc).';
         expect(repairRefLinks(text, surfaced)).toBe(text);
     });
+
+    it('turns a title written as a ref into plain text (ref:Solo Leveling)', () => {
+        expect(
+            repairRefLinks('Top: [Solo Leveling](ref:Solo Leveling) and [42](ref:42).', new Map()),
+        ).toBe('Top: Solo Leveling and 42.');
+    });
+
+    it('leaves an ordinary link with a space in its target alone', () => {
+        const text = 'See [the docs](https://example.org/a b).';
+        expect(repairRefLinks(text, new Map())).toBe(text);
+    });
 });
