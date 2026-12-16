@@ -194,7 +194,7 @@
         let finished = false;
         try {
             await aiApi.sendAssistantMessageStream(
-                { message: question, history, ui: true, origin },
+                { message: question, history, ui: true, origin, surface: 'home' },
                 {
                     onStatus: (status) => {
                         if (status.phase === 'tool') {

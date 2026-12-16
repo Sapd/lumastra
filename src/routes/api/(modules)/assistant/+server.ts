@@ -22,7 +22,7 @@ import { Logger } from '$lib/server/utils/logger';
 import { getAiConfig } from '$lib/server/config/domains/ai.js';
 import { getDailyTokenUsage } from '$lib/server/database/queries/assistant-rag.queries.js';
 import { withValidation } from '$lib/server/middleware/validate';
-import { chatMessageBodySchema } from '$lib/schemas/ai';
+import { chatMessageBodySchema, HOME_SURFACE_MAX_ROUNDS } from '$lib/schemas/ai';
 import { withErrorHandler } from '$lib/server/middleware/error-handler';
 import { AiUnavailableError } from '@sapd/lumastra-plugin-sdk';
 import {
@@ -110,7 +110,8 @@ export const POST: RequestHandler = withErrorHandler(
             const sql = sqlDb; // Non-nullable after check
 
             // 2. Get validated message + streaming preference
-            const { message, history, stream, ui, origin } = validated.body;
+            const { message, history, stream, ui, origin, surface } = validated.body;
+            const maxRounds = surface === 'home' ? HOME_SURFACE_MAX_ROUNDS : undefined;
             // The user's UI language: the answer is written in it. Read here, at
             // the top of the request, while paraglide's per-request context is set.
             const locale = getLocale();
@@ -196,7 +197,7 @@ export const POST: RequestHandler = withErrorHandler(
                         };
                         try {
                             const result = await runAssistant(
-                                { message, history, locale },
+                                { message, history, locale, maxRounds },
                                 {
                                     user,
                                     isAdmin,
@@ -293,7 +294,7 @@ export const POST: RequestHandler = withErrorHandler(
             // ── Non-streaming JSON path (byte-for-byte unchanged shape) ─────────
             try {
                 const result = await runAssistant(
-                    { message, history, locale },
+                    { message, history, locale, maxRounds },
                     { user, isAdmin, sql, signal, admission: slot, uiCapable, turnOrigin },
                 );
                 return typedJson(ChatMessageResponseSchema, buildChatPayload(result, isAdmin));

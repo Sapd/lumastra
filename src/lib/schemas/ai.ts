@@ -217,7 +217,19 @@ export const chatMessageBodySchema = z.object({
         .max(32)
         .optional()
         .describe('"typed" or "chip"; anything but "typed" is handled as a chip'),
+    /**
+     * The surface asking. `home` (the homepage box) gets at most
+     * {@link HOME_SURFACE_MAX_ROUNDS} model rounds: a short answer fast beats a
+     * long search there. It can only lower the configured cap.
+     */
+    surface: z
+        .enum(['home'])
+        .optional()
+        .describe('Calling surface; "home" limits the assistant to a few model rounds'),
 });
+
+/** Model rounds for the homepage box (`surface: 'home'`). */
+export const HOME_SURFACE_MAX_ROUNDS = 3;
 
 export type ChatMessageBody = z.infer<typeof chatMessageBodySchema>;
 

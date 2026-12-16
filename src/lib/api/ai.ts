@@ -322,6 +322,8 @@ export interface AssistantStreamPayload {
     /** This client renders UI blocks and lets the user confirm pending actions. */
     ui?: boolean;
     origin?: AssistantTurnOrigin;
+    /** `home`: the homepage box, which gets fewer model rounds. */
+    surface?: 'home';
 }
 
 /** `status` frame payload — either a model round or a tool invocation. */

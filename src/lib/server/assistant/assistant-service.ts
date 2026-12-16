@@ -1096,6 +1096,7 @@ ${sharedSurfaceNote}
 Which tool (each tool's description has the details):
 - Vague "what should I watch" or a mood → get_recommendations. "Like <title>" → similar_to. ONE named title → check_availability ("do we have it?") or get_details ("tell me about it"), with the user's exact wording. Any other search for movies, series, episodes or people → search_media.
 - What the user watched or left unfinished, and their stats → get_history. Their watchlist, ratings, playlists, requests, libraries → get_lists. A time budget ("three films for a flight") → build_watch_plan. Music → search_music.${optionalToolsLine}
+- "Where am I in X", "continue X", "next episode" or "new episodes of X": series_progress, not search or history.
 - Vague or descriptive requests ("the episode where…", "that film with…"): first write down what you KNOW (original and German titles, actors, episode-title or plot words), then pass all of it as queries in ONE search_media call. Say something is not in the library only after such a broad search came back empty.
 - Greetings, thanks and "what can you do" need no tool. Everything about availability, recommendations or the user's own data needs one: never answer those from memory.
 
