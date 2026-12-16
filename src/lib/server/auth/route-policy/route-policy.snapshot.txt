@@ -385,6 +385,8 @@
 /api/admin/arr-requests GET admin-scoped  <- /api/admin/**
 /api/admin/arr-requests/[id]/approve POST admin-scoped  <- /api/admin/**
 /api/admin/arr-requests/[id]/decline POST admin-scoped  <- /api/admin/**
+/api/admin/arr-requests/[id]/options GET admin-scoped  <- /api/admin/**
+/api/admin/arr-requests/[id]/retry POST admin-scoped  <- /api/admin/**
 /api/admin/arr-title GET admin-scoped  <- /api/admin/**
 /api/admin/attention/ack DELETE admin-scoped  <- /api/admin/**
 /api/admin/attention/ack GET admin-scoped  <- /api/admin/**

@@ -2,19 +2,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Admin view of the Seerr requests waiting for a decision, and approve/decline.
+ * Admin view of the Seerr requests waiting for a decision (and the ones Seerr
+ * marks as failed), approve with options, decline and retry.
  * Seerr stays the source of truth: nothing is stored here, and the API key
  * never leaves the server.
  */
 
 import {
     jellyseerrClient,
+    RequestStatus,
     type JellyseerrRequest,
     type JellyseerrSearchResult,
     type RequestDecisionResult,
+    type RequestOptionsUpdate,
+    type SeerrServiceDetails,
 } from '$lib/server/jellyseerr.js';
 import { Logger } from '$lib/server/utils/logger.js';
-import type { ArrPendingRequest } from '$lib/schemas/admin-arr-requests.js';
+import type {
+    ArrApproveOptions,
+    ArrPendingRequest,
+    ArrRequestOptions,
+} from '$lib/schemas/admin-arr-requests.js';
 
 const logger = Logger.for('ArrAdminRequests');
 
@@ -44,7 +52,14 @@ export function resetArrRequestDetailsCache(): void {
 }
 
 export type PendingRequestsOutcome =
-    | { ok: true; items: ArrPendingRequest[]; truncated: boolean; titlesIncomplete: boolean }
+    | {
+          ok: true;
+          items: ArrPendingRequest[];
+          truncatedPending: boolean;
+          truncatedFailed: boolean;
+          failedUnavailable: boolean;
+          titlesIncomplete: boolean;
+      }
     | { ok: false; reason: 'unavailable' };
 
 function lookupDetails(type: MediaKind, tmdbId: number): Promise<Details | null> {
@@ -136,6 +151,7 @@ export function toItem(req: JellyseerrRequest, details: Details | null): ArrPend
             '',
         requestedAt: nonEmpty(req.createdAt) ?? '',
         is4k: req.is4k === true,
+        status: req.status === RequestStatus.FAILED ? 'failed' : 'pending',
     };
 }
 
@@ -179,8 +195,15 @@ async function loadMissingDetails(
 }
 
 export async function listPendingRequests(): Promise<PendingRequestsOutcome> {
-    const listed = await jellyseerrClient.getPendingRequestsForReview();
-    if (listed === null) return { ok: false, reason: 'unavailable' };
+    const [pending, failed] = await Promise.all([
+        jellyseerrClient.getPendingRequestsForReview(),
+        jellyseerrClient.getFailedRequestsForReview(),
+    ]);
+    if (pending === null) return { ok: false, reason: 'unavailable' };
+    // The failed list is a second section: when only it cannot be read the pending
+    // list is still worth showing, with a notice (failedUnavailable).
+    const requests = [...pending.requests, ...(failed?.requests ?? [])];
+    const listed = { requests };
 
     const wanted: Array<{ index: number; type: MediaKind; tmdbId: number }> = [];
     listed.requests.forEach((req, index) => {
@@ -211,19 +234,23 @@ export async function listPendingRequests(): Promise<PendingRequestsOutcome> {
     return {
         ok: true,
         items,
-        truncated: listed.truncated,
+        truncatedPending: pending.truncated,
+        truncatedFailed: failed?.truncated ?? false,
+        failedUnavailable: failed === null,
         titlesIncomplete: items.some((item) => item.title === null),
     };
 }
 
 export async function decideRequest(
     requestId: number,
-    decision: 'approve' | 'decline',
+    decision: 'approve' | 'decline' | 'retry',
 ): Promise<RequestDecisionResult> {
     const result =
-        decision === 'approve'
-            ? await jellyseerrClient.approveRequest(requestId)
-            : await jellyseerrClient.declineRequest(requestId);
+        decision === 'retry'
+            ? await jellyseerrClient.retryRequest(requestId)
+            : decision === 'approve'
+              ? await jellyseerrClient.approveRequest(requestId)
+              : await jellyseerrClient.declineRequest(requestId);
     // The request is no longer pending (or Seerr says it already was not): the nav
     // badge must not keep counting it for up to a minute.
     if (result.success || result.reason === 'not_pending') invalidatePendingRequestCount();
@@ -323,4 +350,249 @@ export function getPendingRequestCount(): Promise<PendingRequestCount | null> {
         });
     countInflight = inflight;
     return inflight;
+}
+
+// ---------------------------------------------------------------------------
+// Approve with options
+// ---------------------------------------------------------------------------
+
+export type OptionsOutcome =
+    | {
+          ok: true;
+          options: ArrRequestOptions;
+          details: Map<number, SeerrServiceDetails>;
+          /** Fields of the request this page never edits, kept when it is updated. */
+          held: { languageProfileId?: number | null; tags?: number[] | null };
+      }
+    | { ok: false; reason: 'not_found' | 'not_pending' | 'unsupported' | 'unavailable' };
+
+type OptionField = 'seasons' | 'serverId' | 'profileId' | 'rootFolder';
+
+/** `applied`: the options written to the request (null for a plain approve). */
+export type ApproveOutcome = (
+    | RequestDecisionResult
+    | { success: false; reason: 'invalid_option'; field: OptionField; optionsApplied?: true }
+    | { success: false; reason: 'unsupported'; optionsApplied?: undefined }
+) & { applied?: ArrApproveOptions | null };
+
+function sameNumbers(a: number[], b: number[]): boolean {
+    const left = [...new Set(a)].sort((x, y) => x - y);
+    const right = [...new Set(b)].sort((x, y) => x - y);
+    return left.length === right.length && left.every((n, i) => n === right[i]);
+}
+
+function isId(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * What Seerr holds for a pending request, and what it offers instead: the
+ * Radarr/Sonarr servers of the request's kind (and 4K-ness) with their quality
+ * profiles and root folders, and for a series the seasons that can be on it.
+ * Everything is read through Seerr; Sonarr and Radarr are never called here.
+ * Seerr's answers are normalised here (bad ids dropped, names defaulted).
+ */
+export async function loadRequestOptions(requestId: number): Promise<OptionsOutcome> {
+    const req = await jellyseerrClient.getRequestForEdit(requestId);
+    if (req === null) return { ok: false, reason: 'unavailable' };
+    if (req === 'not_found') return { ok: false, reason: 'not_found' };
+    if (req.status !== RequestStatus.PENDING_APPROVAL) return { ok: false, reason: 'not_pending' };
+
+    const type = mediaKindOf(req);
+    const tmdbId = positiveInt(req.media?.tmdbId);
+    // A request this page cannot edit is not "Seerr unreachable".
+    if (type === null || (type === 'tv' && tmdbId === null)) {
+        return { ok: false, reason: 'unsupported' };
+    }
+    const is4k = req.is4k === true;
+    const currentSeasons = (req.seasons ?? [])
+        .map((s) => s?.seasonNumber)
+        .filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0);
+
+    const kind = type === 'movie' ? 'radarr' : 'sonarr';
+    const listed = await jellyseerrClient.getServiceServers(kind);
+    if (listed === null) return { ok: false, reason: 'unavailable' };
+    const matching = listed.filter((server) => server?.is4k === is4k && isId(server.id));
+    const loaded = await Promise.all(
+        matching.map((server) => jellyseerrClient.getServiceDetails(kind, server.id)),
+    );
+    const details = new Map<number, SeerrServiceDetails>();
+    loaded.forEach((d, i) => {
+        if (d) details.set(matching[i].id, d);
+    });
+    const serversIncomplete = details.size < matching.length;
+
+    let seasons: ArrRequestOptions['seasons'] = [];
+    if (type === 'tv' && tmdbId !== null) {
+        const offered = await jellyseerrClient.getRequestSeasons(tmdbId, { is4k });
+        if (offered === null) return { ok: false, reason: 'unavailable' };
+        // Seasons Seerr tracks elsewhere (another request, available) cannot be added;
+        // the ones already on this request stay selectable.
+        seasons = offered
+            .filter((s) => currentSeasons.includes(s.seasonNumber) || !s.isPending)
+            .map((s) => ({ seasonNumber: s.seasonNumber, name: nonEmpty(s.name) }));
+        for (const n of currentSeasons) {
+            if (!seasons.some((s) => s.seasonNumber === n)) seasons.push({ seasonNumber: n, name: null });
+        }
+        seasons.sort((a, b) => a.seasonNumber - b.seasonNumber);
+    }
+
+    return {
+        ok: true,
+        details,
+        held: { languageProfileId: req.languageProfileId, tags: req.tags },
+        options: {
+            id: requestId,
+            mediaType: type,
+            is4k,
+            current: {
+                serverId: isId(req.serverId) ? req.serverId : null,
+                profileId: isId(req.profileId) ? req.profileId : null,
+                rootFolder: nonEmpty(req.rootFolder),
+                seasons: currentSeasons,
+            },
+            seasons,
+            serversIncomplete,
+            servers: [...details.values()].map((d) => ({
+                id: d.server.id,
+                name: nonEmpty(d.server.name) ?? `#${d.server.id}`,
+                isDefault: d.server.isDefault === true,
+                defaultProfileId: isId(d.server.activeProfileId) ? d.server.activeProfileId : null,
+                defaultRootFolder: nonEmpty(d.server.activeDirectory),
+                profiles: d.profiles
+                    .filter((p) => isId(p?.id))
+                    .map((p) => ({ id: p.id, name: nonEmpty(p.name) ?? `#${p.id}` })),
+                rootFolders: d.rootFolders
+                    .map((f) => nonEmpty(f?.path))
+                    .filter((path): path is string => path !== null),
+            })),
+        },
+    };
+}
+
+/**
+ * Approve, first applying the options the admin changed. Untouched options (none
+ * sent, or all equal to what the request holds, a null value meaning the default
+ * server's) are a plain CAP-3 approve. A value Seerr does not offer is refused
+ * before Seerr is asked to change anything. `applied` says what was written.
+ */
+export async function approveRequestWithOptions(
+    requestId: number,
+    chosen: ArrApproveOptions,
+): Promise<ApproveOutcome> {
+    const result = await approveWithOptionsUncounted(requestId, chosen);
+    // Same as decideRequest: a request that left the pending list must leave the nav badge too.
+    if (result.success || result.reason === 'not_pending') invalidatePendingRequestCount();
+    return result;
+}
+
+async function approveWithOptionsUncounted(
+    requestId: number,
+    chosen: ArrApproveOptions,
+): Promise<ApproveOutcome> {
+    const loaded = await loadRequestOptions(requestId);
+    if (!loaded.ok) return { success: false, reason: loaded.reason, applied: null };
+    const { options, details } = loaded;
+    const current = options.current;
+
+    const invalid = (field: OptionField): ApproveOutcome => ({
+        success: false,
+        reason: 'invalid_option',
+        field,
+        applied: null,
+    });
+    const plain = async (): Promise<ApproveOutcome> => ({
+        ...(await jellyseerrClient.approveRequest(requestId)),
+        applied: null,
+    });
+
+    // Seerr falls back to the default server (and its profile and folder) where the request holds none.
+    const defaultServer = [...details.values()].find((d) => d.server.isDefault === true) ?? null;
+    const baseServerId = current.serverId ?? defaultServer?.server.id ?? null;
+    const baseServer = baseServerId === null ? null : (details.get(baseServerId) ?? null);
+    const baseProfile = current.profileId ?? nullableId(baseServer?.server.activeProfileId);
+    const baseFolder = current.rootFolder ?? nonEmpty(baseServer?.server.activeDirectory);
+
+    const serverId = chosen.serverId ?? baseServerId;
+    const serverChanged = serverId !== baseServerId;
+    const profileId = chosen.profileId ?? (serverChanged ? null : baseProfile);
+    const rootFolder = chosen.rootFolder ?? (serverChanged ? null : baseFolder);
+
+    const seasonsChanged =
+        chosen.seasons !== undefined && !sameNumbers(chosen.seasons, current.seasons);
+    const wantsPlacement =
+        chosen.serverId !== undefined ||
+        chosen.profileId !== undefined ||
+        chosen.rootFolder !== undefined;
+    const placementChanged =
+        wantsPlacement &&
+        (serverChanged ||
+            (chosen.profileId !== undefined && profileId !== baseProfile) ||
+            (chosen.rootFolder !== undefined && rootFolder !== baseFolder));
+
+    if (!seasonsChanged && !placementChanged) return plain();
+
+    const update: RequestOptionsUpdate = { mediaType: options.mediaType };
+    const applied: ArrApproveOptions = {};
+
+    if (options.mediaType === 'tv') {
+        // A request that names no seasons must not be widened silently: the admin picks them.
+        const seasons = chosen.seasons ?? current.seasons;
+        if (seasons.length === 0) return invalid('seasons');
+        const offered = new Set(options.seasons.map((s) => s.seasonNumber));
+        if (!seasons.every((n) => offered.has(n))) return invalid('seasons');
+        update.seasons = [...new Set(seasons)].sort((a, b) => a - b);
+        if (seasonsChanged) applied.seasons = update.seasons;
+    } else if (chosen.seasons !== undefined && chosen.seasons.length > 0) {
+        // A film has no seasons; refuse before asking Seerr anything.
+        return invalid('seasons');
+    }
+
+    if (placementChanged) {
+        if (serverId === null) return invalid('serverId');
+        const server = details.get(serverId);
+        if (!server) return invalid('serverId');
+        // A profile belongs to one server: after a server change the admin must pick one of its own.
+        if (profileId === null) return invalid('profileId');
+        if (!server.profiles.some((p) => p.id === profileId)) return invalid('profileId');
+        let folder = rootFolder;
+        if (chosen.rootFolder !== undefined) {
+            if (!server.rootFolders.some((f) => f.path === chosen.rootFolder)) {
+                return invalid('rootFolder');
+            }
+        } else if (serverChanged) {
+            // The old folder belongs to the old server.
+            folder = nonEmpty(server.server.activeDirectory);
+        }
+        update.serverId = serverId;
+        update.profileId = profileId;
+        if (folder !== null) update.rootFolder = folder;
+        applied.serverId = serverId;
+        applied.profileId = profileId;
+        if (folder !== null) applied.rootFolder = folder;
+        if (serverChanged) {
+            // Tags and the language profile belong to the old server.
+            update.tags = [];
+            const lang = server.server.activeLanguageProfileId;
+            if (options.mediaType === 'tv' && isId(lang)) update.languageProfileId = lang;
+        }
+    } else {
+        // Seerr's update overwrites placement with whatever the body holds: keep what the request has.
+        if (current.serverId !== null) update.serverId = current.serverId;
+        if (current.profileId !== null) update.profileId = current.profileId;
+        if (current.rootFolder !== null) update.rootFolder = current.rootFolder;
+    }
+    if (!serverChanged) {
+        // The same goes for the fields this page never edits.
+        const held = loaded.held;
+        if (isId(held.languageProfileId)) update.languageProfileId = held.languageProfileId;
+        if (Array.isArray(held.tags)) update.tags = held.tags;
+    }
+
+    const result = await jellyseerrClient.approveRequestWithOptions(requestId, update);
+    return { ...result, applied };
+}
+
+function nullableId(value: unknown): number | null {
+    return isId(value) ? value : null;
 }

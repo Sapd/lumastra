@@ -37,3 +37,18 @@ describe('decideArrRequest', () => {
         expect(new Headers(init.headers).get('content-type')).toBe('application/json');
     });
 });
+
+describe('decideArrRequest with options', () => {
+    it('sends the chosen options in the approve body', async () => {
+        await decideArrRequest(12, 'approve', { seasons: [1], profileId: 3, serverId: 2 });
+        const [, init] = monitoredFetch.mock.calls[0] as [string, RequestInit];
+        expect(JSON.parse(init.body as string)).toEqual({ seasons: [1], profileId: 3, serverId: 2 });
+    });
+
+    it('POSTs retry with an empty JSON body', async () => {
+        await decideArrRequest(12, 'retry');
+        const [url, init] = monitoredFetch.mock.calls[0] as [string, RequestInit];
+        expect(url).toContain('/api/admin/arr-requests/12/retry');
+        expect(init.body).toBe('{}');
+    });
+});

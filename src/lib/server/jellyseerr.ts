@@ -5,6 +5,7 @@ import { readSetting, type SettingSource } from '$lib/server/utils/live-setting.
 import { config } from './config.js';
 import { fetchWithTimeout, TIMEOUTS } from './utils/fetch-utils.js';
 import { isSeries } from './utils/media-types';
+import { encodePathSegment } from './utils/upstream-path.js';
 import { Logger } from './utils/logger';
 
 const logger = Logger.for('Seerr');
@@ -62,6 +63,7 @@ interface JellyseerrTvDetails {
         requests?: Array<{
             id: number;
             status: number;
+            is4k?: boolean;
             seasons: Array<{
                 id: number;
                 seasonNumber: number;
@@ -72,6 +74,7 @@ interface JellyseerrTvDetails {
             id: number;
             seasonNumber: number;
             status: number;
+            status4k?: number;
         }>;
     };
 }
@@ -96,6 +99,9 @@ export enum RequestStatus {
     PENDING_APPROVAL = 1,
     APPROVED = 2,
     DECLINED = 3,
+    /** Seerr's MediaRequestStatus.FAILED: approved, but Sonarr/Radarr did not take it. */
+    FAILED = 4,
+    COMPLETED = 5,
 }
 
 // Media status enum matching Jellyseerr
@@ -113,6 +119,12 @@ export interface JellyseerrRequest {
     seasons?: Array<{ seasonNumber: number }>;
     id: number;
     status: RequestStatus | number; // RequestStatus enum or 5 for completed
+    /** Radarr/Sonarr server, quality profile and root folder this request will use. */
+    serverId?: number | null;
+    profileId?: number | null;
+    rootFolder?: string | null;
+    languageProfileId?: number | null;
+    tags?: number[] | null;
     createdAt: string;
     updatedAt: string;
     type: 'movie' | 'tv';
@@ -199,8 +211,54 @@ export type RequestDecisionResult =
     | { success: true }
     | {
           success: false;
-          reason: 'not_found' | 'not_pending' | 'unauthorized' | 'unavailable' | 'failed';
+          reason:
+              | 'not_found'
+              | 'not_pending'
+              | 'not_failed'
+              | 'unauthorized'
+              | 'refused'
+              | 'unavailable'
+              | 'failed';
+          /** The options were saved on the request, but the approve that followed failed. */
+          optionsApplied?: true;
+      }
+    | {
+          success: false;
+          reason: 'invalid_option';
+          field: 'seasons';
+          /** Seerr kept only some of the chosen seasons and saved that; nothing was approved. */
+          optionsApplied?: true;
       };
+
+/** What an admin may change on a pending request before approving it. */
+export interface RequestOptionsUpdate {
+    mediaType: 'movie' | 'tv';
+    /** Series only; replaces the seasons of the request. */
+    seasons?: number[];
+    serverId?: number;
+    profileId?: number;
+    rootFolder?: string;
+    languageProfileId?: number;
+    tags?: number[];
+}
+
+/** One Radarr/Sonarr server as Seerr offers it (`GET /service/{radarr|sonarr}`). */
+export interface SeerrServiceServer {
+    id: number;
+    name: string;
+    is4k: boolean;
+    isDefault: boolean;
+    activeProfileId?: number;
+    activeDirectory?: string;
+    activeLanguageProfileId?: number;
+}
+
+/** Profiles and root folders of one server (`GET /service/{radarr|sonarr}/{id}`). */
+export interface SeerrServiceDetails {
+    server: SeerrServiceServer;
+    profiles: Array<{ id: number; name: string }>;
+    rootFolders: Array<{ path: string }>;
+}
 
 /** A non-2xx answer from Seerr. The message stays generic (status only). */
 export class SeerrHttpError extends Error {
@@ -794,13 +852,30 @@ class JellyseerrClient {
      * Returns `null` when Seerr is not configured or the call failed, so a
      * caller can tell "nothing pending" from "could not ask".
      */
-    async getPendingRequestsForReview(
+    getPendingRequestsForReview(
         take = 100,
+    ): Promise<{ requests: JellyseerrRequest[]; truncated: boolean } | null> {
+        return this.getRequestsForReview('pending', take);
+    }
+
+    /**
+     * Requests Seerr marks as failed (`GET /request?filter=failed`), newest
+     * first. Same `null` contract as the pending list.
+     */
+    getFailedRequestsForReview(
+        take = 20,
+    ): Promise<{ requests: JellyseerrRequest[]; truncated: boolean } | null> {
+        return this.getRequestsForReview('failed', take);
+    }
+
+    private async getRequestsForReview(
+        filter: 'pending' | 'failed',
+        take: number,
     ): Promise<{ requests: JellyseerrRequest[]; truncated: boolean } | null> {
         if (!this.isConfigured()) return null;
         try {
             const params = new URLSearchParams({
-                filter: 'pending',
+                filter,
                 sort: 'added',
                 take: String(take),
             });
@@ -814,7 +889,7 @@ class JellyseerrClient {
                 truncated: typeof total === 'number' ? total > requests.length : false,
             };
         } catch (error) {
-            this.handleError('getPendingRequestsForReview', error);
+            this.handleError(`getRequestsForReview ${filter}`, error);
             return null;
         }
     }
@@ -829,28 +904,173 @@ class JellyseerrClient {
         return this.decideRequest(requestId, 'decline');
     }
 
+    /**
+     * Retry a failed request (`POST /request/{id}/retry`). Seerr moves it back to
+     * approved and hands it to Sonarr/Radarr again; it answers 409 for any
+     * request that is not failed.
+     */
+    retryRequest(requestId: number): Promise<RequestDecisionResult> {
+        return this.decideRequest(requestId, 'retry');
+    }
+
+    /**
+     * Change the options of a pending request (`PUT /request/{id}`), then approve
+     * it (`POST /request/{id}/approve`). Seerr refuses the PUT for a request that
+     * is no longer pending (409), so nothing is approved with stale options.
+     * The two calls are not atomic: when the PUT lands and the approve fails, the
+     * request stays pending with the new options and the failure carries
+     * `optionsApplied: true`. Seerr's PUT drops seasons it cannot take (already
+     * available, held by another request); if the saved seasons differ from the
+     * ones sent, nothing is approved.
+     */
+    async approveRequestWithOptions(
+        requestId: number,
+        update: RequestOptionsUpdate,
+    ): Promise<RequestDecisionResult> {
+        if (!this.isConfigured()) return { success: false, reason: 'unavailable' };
+        let updated: { id?: unknown; seasons?: unknown } | null;
+        try {
+            updated = await this.makeRequest<{ id?: unknown; seasons?: unknown } | null>(
+                `/request/${encodePathSegment(requestId)}`,
+                { method: 'PUT', body: update },
+            );
+        } catch (error) {
+            if (error instanceof SeerrHttpError) return this.mapUpdateError(requestId, error);
+            // Unknown whether the change landed. It is idempotent: ask the admin to try again.
+            this.handleError(`updateRequest ${requestId}`, error);
+            return { success: false, reason: 'unavailable' };
+        }
+        // Seerr answers 202 `{ message: 'No seasons available to request' }` when
+        // the chosen seasons leave nothing to request: the request is unchanged.
+        if (updated?.id !== requestId) {
+            return { success: false, reason: 'invalid_option', field: 'seasons' };
+        }
+        if (update.seasons && Array.isArray(updated.seasons)) {
+            const saved = new Set(
+                (updated.seasons as Array<{ seasonNumber?: unknown }>).map((s) => s?.seasonNumber),
+            );
+            const sent = new Set(update.seasons);
+            if (saved.size !== sent.size || [...sent].some((n) => !saved.has(n))) {
+                return {
+                    success: false,
+                    reason: 'invalid_option',
+                    field: 'seasons',
+                    optionsApplied: true,
+                };
+            }
+        }
+        const approved = await this.decideRequest(requestId, 'approve');
+        return approved.success ? approved : { ...approved, optionsApplied: true };
+    }
+
+    /**
+     * Answer of the options PUT. Unlike approve/decline, a 403 here also means a quota
+     * or permission refusal ("Series Quota exceeded."), not a bad key, so only 401
+     * says the key was refused.
+     */
+    private async mapUpdateError(
+        requestId: number,
+        error: SeerrHttpError,
+    ): Promise<RequestDecisionResult> {
+        if (error.status === 409) return { success: false, reason: 'not_pending' };
+        if (error.status === 400) {
+            return { success: false, reason: 'invalid_option', field: 'seasons' };
+        }
+        if (error.status === 404) {
+            // Only a re-read proves the request is gone; the 404 may come from the update itself.
+            const current = await this.getRequestForEdit(requestId);
+            return { success: false, reason: current === 'not_found' ? 'not_found' : 'failed' };
+        }
+        this.handleError(`updateRequest ${requestId}`, error);
+        if (error.status === 401) return { success: false, reason: 'unauthorized' };
+        if (error.status === 403) return { success: false, reason: 'refused' };
+        return { success: false, reason: 'failed' };
+    }
+
+    /** One Radarr or Sonarr server list as Seerr offers it; null when Seerr cannot be asked. */
+    async getServiceServers(kind: 'radarr' | 'sonarr'): Promise<SeerrServiceServer[] | null> {
+        if (!this.isConfigured()) return null;
+        try {
+            const list = await this.makeRequest<unknown>(`/service/${encodePathSegment(kind)}`);
+            return Array.isArray(list) ? (list as SeerrServiceServer[]) : [];
+        } catch (error) {
+            this.handleError(`getServiceServers ${kind}`, error);
+            return null;
+        }
+    }
+
+    /** Profiles and root folders of one server; null when Seerr cannot be asked or has no such server. */
+    async getServiceDetails(
+        kind: 'radarr' | 'sonarr',
+        serverId: number,
+    ): Promise<SeerrServiceDetails | null> {
+        if (!this.isConfigured()) return null;
+        try {
+            const details = await this.makeRequest<Partial<SeerrServiceDetails> | null>(
+                `/service/${encodePathSegment(kind)}/${encodePathSegment(serverId)}`,
+            );
+            if (!details?.server) return null;
+            return {
+                server: details.server,
+                profiles: Array.isArray(details.profiles) ? details.profiles : [],
+                rootFolders: Array.isArray(details.rootFolders) ? details.rootFolders : [],
+            };
+        } catch (error) {
+            this.handleError(`getServiceDetails ${kind}/${serverId}`, error);
+            return null;
+        }
+    }
+
+    /**
+     * One request read straight from Seerr, to compare its options and status.
+     * `'not_found'` for a 404, `null` when Seerr cannot be asked.
+     */
+    async getRequestForEdit(requestId: number): Promise<JellyseerrRequest | 'not_found' | null> {
+        if (!this.isConfigured()) return null;
+        try {
+            return await this.makeRequest<JellyseerrRequest>(
+                `/request/${encodePathSegment(requestId)}`,
+            );
+        } catch (error) {
+            if (error instanceof SeerrHttpError && error.status === 404) return 'not_found';
+            this.handleError(`getRequestForEdit ${requestId}`, error);
+            return null;
+        }
+    }
+
+    private mapDecisionError(
+        requestId: number,
+        label: string,
+        error: SeerrHttpError,
+        decision: 'approve' | 'decline' | 'retry',
+    ): RequestDecisionResult {
+        // 404: no such request. 409: it is not in the state the action needs (decided elsewhere).
+        if (error.status === 404) return { success: false, reason: 'not_found' };
+        if (error.status === 409) {
+            return { success: false, reason: decision === 'retry' ? 'not_failed' : 'not_pending' };
+        }
+        // The configured API key is refused. Detail stays in the log.
+        this.handleError(`${label}Request ${requestId}`, error);
+        if (error.status === 401 || error.status === 403) {
+            return { success: false, reason: 'unauthorized' };
+        }
+        return { success: false, reason: 'failed' };
+    }
+
     private async decideRequest(
         requestId: number,
-        decision: 'approve' | 'decline',
+        decision: 'approve' | 'decline' | 'retry',
     ): Promise<RequestDecisionResult> {
         if (!this.isConfigured()) return { success: false, reason: 'unavailable' };
         try {
-            await this.makeRequest<unknown>(`/request/${requestId}/${decision}`, {
-                method: 'POST',
-            });
+            await this.makeRequest<unknown>(
+                `/request/${encodePathSegment(requestId)}/${decision}`,
+                { method: 'POST' },
+            );
             return { success: true };
         } catch (error) {
             if (error instanceof SeerrHttpError) {
-                // 404: no such request. 409: it is no longer pending (decided elsewhere).
-                if (error.status === 404) return { success: false, reason: 'not_found' };
-                if (error.status === 409) return { success: false, reason: 'not_pending' };
-                // The configured API key is refused. Detail stays in the log.
-                if (error.status === 401 || error.status === 403) {
-                    this.handleError(`${decision}Request ${requestId}`, error);
-                    return { success: false, reason: 'unauthorized' };
-                }
-                this.handleError(`${decision}Request ${requestId}`, error);
-                return { success: false, reason: 'failed' };
+                return this.mapDecisionError(requestId, decision, error, decision);
             }
             // A timeout, a dropped connection or a 2xx that is not JSON: Seerr may
             // have applied the change anyway. Read the request back before answering.
@@ -860,16 +1080,20 @@ class JellyseerrClient {
 
     private async confirmDecision(
         requestId: number,
-        decision: 'approve' | 'decline',
+        decision: 'approve' | 'decline' | 'retry',
         original: unknown,
     ): Promise<RequestDecisionResult> {
         this.handleError(`${decision}Request ${requestId}`, original);
         try {
             const current = await this.makeRequest<{ status?: number } | null>(
-                `/request/${requestId}`,
+                `/request/${encodePathSegment(requestId)}`,
             );
-            const wanted = decision === 'approve' ? RequestStatus.APPROVED : RequestStatus.DECLINED;
-            if (current?.status === wanted) return { success: true };
+            // A retried request goes back to approved; one still failed did not go through.
+            const done =
+                decision === 'decline'
+                    ? current?.status === RequestStatus.DECLINED
+                    : current?.status === RequestStatus.APPROVED;
+            if (done) return { success: true };
             return { success: false, reason: 'unavailable' };
         } catch (error) {
             if (error instanceof SeerrHttpError && error.status === 404) {
@@ -906,7 +1130,7 @@ class JellyseerrClient {
      * 4 = PARTIALLY_AVAILABLE (some episodes)
      * 5 = AVAILABLE (fully available)
      */
-    async getRequestSeasons(tmdbId: number) {
+    async getRequestSeasons(tmdbId: number, opts?: { is4k?: boolean }) {
         if (!this.isConfigured()) return null;
         try {
             const details = await this.makeRequest<JellyseerrTvDetails>(`/tv/${tmdbId}`);
@@ -920,12 +1144,15 @@ class JellyseerrClient {
                 ) {
                     continue;
                 }
+                // Seerr keeps 4K and regular seasons apart: a 4K request does not hold a regular season.
+                if (opts?.is4k !== undefined && (request.is4k === true) !== opts.is4k) continue;
                 for (const season of request.seasons ?? []) inOpenRequest.add(season.seasonNumber);
             }
             return (details.seasons ?? []).map((season) => {
-                const status = details.mediaInfo?.seasons?.find(
+                const tracked = details.mediaInfo?.seasons?.find(
                     (item) => item.seasonNumber === season.seasonNumber,
-                )?.status;
+                );
+                const status = opts?.is4k ? tracked?.status4k : tracked?.status;
                 const trackedAs = seasonTrackedAs(status, inOpenRequest.has(season.seasonNumber));
                 return {
                     seasonNumber: season.seasonNumber,

@@ -7,7 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('$env/dynamic/public', () => ({ env: {} }));
 vi.mock('$app/paths', () => ({ base: '', resolve: (path: string) => path }));
 
-const api = vi.hoisted(() => ({ getPendingArrRequests: vi.fn(), decideArrRequest: vi.fn() }));
+const api = vi.hoisted(() => ({
+    getPendingArrRequests: vi.fn(),
+    decideArrRequest: vi.fn(),
+    getArrRequestOptions: vi.fn(),
+}));
 vi.mock('$lib/api/admin', async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     ...api,
@@ -28,6 +32,7 @@ const show = {
     requestedBy: 'alice',
     requestedAt: '2026-12-01T10:00:00.000Z',
     is4k: false,
+    status: 'pending',
 };
 const film = {
     id: 13,
@@ -39,16 +44,46 @@ const film = {
     requestedBy: 'bob',
     requestedAt: '2026-12-02T10:00:00.000Z',
     is4k: false,
+    status: 'pending',
 };
+
+const seerrOptions = {
+    id: 12,
+    mediaType: 'tv',
+    is4k: false,
+    current: { serverId: 1, profileId: 10, rootFolder: '/tv', seasons: [1, 2] },
+    seasons: [
+        { seasonNumber: 1, name: 'Season 1' },
+        { seasonNumber: 2, name: 'Season 2' },
+        { seasonNumber: 3, name: 'Season 3' },
+    ],
+    servers: [
+        {
+            id: 1,
+            name: 'Main',
+            isDefault: true,
+            defaultProfileId: 10,
+            defaultRootFolder: '/tv',
+            profiles: [
+                { id: 10, name: 'HD' },
+                { id: 11, name: 'Ultra' },
+            ],
+            rootFolders: ['/tv', '/anime'],
+        },
+    ],
+};
+
+const failedFilm = { ...film, id: 14, title: 'Broken Film', status: 'failed' };
 
 beforeEach(() => {
     vi.clearAllMocks();
     api.getPendingArrRequests.mockResolvedValue({
-        data: { items: [show, film], truncated: false, titlesIncomplete: false },
+        data: { items: [show, film], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
         error: null,
         status: 200,
     });
     api.decideArrRequest.mockResolvedValue({ data: {}, error: null, status: 200 });
+    api.getArrRequestOptions.mockResolvedValue({ data: seerrOptions, error: null, status: 200 });
 });
 afterEach(cleanup);
 
@@ -117,7 +152,7 @@ describe('Admin requests page', () => {
 
     it('says so when nothing is waiting', async () => {
         api.getPendingArrRequests.mockResolvedValue({
-            data: { items: [], truncated: false, titlesIncomplete: false },
+            data: { items: [], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
             error: null,
             status: 200,
         });
@@ -156,7 +191,7 @@ describe('Admin requests page', () => {
         await fireEvent.click(screen.getAllByRole('button', { name: /Approve|Freigeben/ })[0]);
         await waitFor(() => expect(screen.queryByText(/Example Show/)).toBeNull());
         resolveRefresh({
-            data: { items: [show, film], truncated: false, titlesIncomplete: false },
+            data: { items: [show, film], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
             error: null,
             status: 200,
         });
@@ -173,7 +208,7 @@ describe('Admin requests page', () => {
                 }),
             )
             .mockResolvedValueOnce({
-                data: { items: [film], truncated: false, titlesIncomplete: false },
+                data: { items: [film], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
                 error: null,
                 status: 200,
             });
@@ -181,7 +216,7 @@ describe('Admin requests page', () => {
         await fireEvent.click(await screen.findByRole('button', { name: /Refresh|Aktualisieren/ }));
         await screen.findByText(/Example Film/);
         resolveOld({
-            data: { items: [show], truncated: false, titlesIncomplete: false },
+            data: { items: [show], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
             error: null,
             status: 200,
         });
@@ -191,7 +226,7 @@ describe('Admin requests page', () => {
 
     it('notes a truncated list and unloaded titles', async () => {
         api.getPendingArrRequests.mockResolvedValue({
-            data: { items: [{ ...film, title: null }], truncated: true, titlesIncomplete: true },
+            data: { items: [{ ...film, title: null }], truncatedPending: true, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: true },
             error: null,
             status: 200,
         });
@@ -204,7 +239,9 @@ describe('Admin requests page', () => {
         api.getPendingArrRequests.mockResolvedValue({
             data: {
                 items: [{ ...film, requestedBy: '', requestedAt: '' }],
-                truncated: false,
+                truncatedPending: false,
+                truncatedFailed: false,
+                failedUnavailable: false,
                 titlesIncomplete: false,
             },
             error: null,
@@ -217,7 +254,7 @@ describe('Admin requests page', () => {
     it('shows markup in a title as text, in the row and in the toast', async () => {
         const evil = { ...film, title: '<img src=x onerror=alert(1)>' };
         api.getPendingArrRequests.mockResolvedValue({
-            data: { items: [evil], truncated: false, titlesIncomplete: false },
+            data: { items: [evil], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
             error: null,
             status: 200,
         });
@@ -227,5 +264,186 @@ describe('Admin requests page', () => {
         await fireEvent.click(screen.getAllByRole('button', { name: /Approve|Freigeben/ })[0]);
         await waitFor(() => expect(toasts.success).toHaveBeenCalledOnce());
         expect(String(toasts.success.mock.calls[0][0])).toContain('<img src=x onerror=alert(1)>');
+    });
+});
+
+describe('Admin requests page: failed requests and approve options', () => {
+    const optionsButton = () => screen.getAllByRole('button', { name: /^(Options|Optionen)$/ })[0];
+    const approveWithOptions = () =>
+        screen.getByRole('button', {
+            name: /Approve with these options|Mit diesen Optionen freigeben/,
+        });
+
+    it('shows Try again only on failed requests, in their own section', async () => {
+        api.getPendingArrRequests.mockResolvedValue({
+            data: { items: [show, failedFilm], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
+            error: null,
+            status: 200,
+        });
+        render(Page);
+        await screen.findByText(/Broken Film/);
+        expect(screen.getAllByRole('button', { name: /Try again|Erneut versuchen/ })).toHaveLength(1);
+        expect(screen.getAllByRole('button', { name: /^(Approve|Freigeben)$/ })).toHaveLength(1);
+        expect(screen.getAllByRole('button', { name: /^(Decline|Ablehnen)$/ })).toHaveLength(1);
+    });
+
+    it('does not show Try again when nothing failed', async () => {
+        render(Page);
+        await screen.findByText(/Example Show/);
+        expect(screen.queryByRole('button', { name: /Try again|Erneut versuchen/ })).toBeNull();
+    });
+
+    it('retries a failed request and drops its row', async () => {
+        api.getPendingArrRequests.mockResolvedValue({
+            data: { items: [failedFilm], truncatedPending: false, truncatedFailed: false, failedUnavailable: false, titlesIncomplete: false },
+            error: null,
+            status: 200,
+        });
+        render(Page);
+        await fireEvent.click(await screen.findByRole('button', { name: /Try again|Erneut versuchen/ }));
+        await waitFor(() => expect(screen.queryByText(/Broken Film/)).toBeNull());
+        expect(api.decideArrRequest).toHaveBeenCalledWith(14, 'retry', undefined);
+    });
+
+    it('opens the options with the request values and approves untouched as a plain approve', async () => {
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        await waitFor(() => expect(screen.getByLabelText('Season 1')).toBeTruthy());
+        expect((screen.getByLabelText('Season 1') as HTMLInputElement).checked).toBe(true);
+        expect((screen.getByLabelText('Season 3') as HTMLInputElement).checked).toBe(false);
+        await fireEvent.click(approveWithOptions());
+        await waitFor(() => expect(api.decideArrRequest).toHaveBeenCalled());
+        expect(api.decideArrRequest).toHaveBeenCalledWith(12, 'approve', {});
+    });
+
+    it('sends only the changed seasons and profile', async () => {
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        await waitFor(() => expect(screen.getByLabelText('Season 3')).toBeTruthy());
+        await fireEvent.click(screen.getByLabelText('Season 3'));
+        await fireEvent.change(screen.getByLabelText(/Quality profile|Qualitätsprofil/), {
+            target: { value: '11' },
+        });
+        await fireEvent.click(approveWithOptions());
+        await waitFor(() => expect(api.decideArrRequest).toHaveBeenCalled());
+        expect(api.decideArrRequest).toHaveBeenCalledWith(12, 'approve', {
+            seasons: [1, 2, 3],
+            serverId: 1,
+            profileId: 11,
+        });
+    });
+
+    it('keeps the row and says so when Seerr no longer offers a choice', async () => {
+        api.decideArrRequest.mockResolvedValue({ data: null, error: 'x', status: 422 });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        await waitFor(() => expect(screen.getByLabelText('Season 1')).toBeTruthy());
+        await fireEvent.click(approveWithOptions());
+        await waitFor(() => expect(toasts.error).toHaveBeenCalledOnce());
+        expect(screen.getByText(/Example Show/)).toBeTruthy();
+    });
+
+    it('closes the options panel when Seerr no longer offers a choice, so reopening reloads it', async () => {
+        api.decideArrRequest.mockResolvedValue({ data: null, error: 'x', status: 422 });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        await waitFor(() => expect(screen.getByLabelText('Season 1')).toBeTruthy());
+        await fireEvent.click(approveWithOptions());
+        await waitFor(() => expect(screen.queryByTestId('request-options')).toBeNull());
+        await fireEvent.click(optionsButton());
+        await waitFor(() => expect(api.getArrRequestOptions).toHaveBeenCalledTimes(2));
+    });
+
+    it('reloads the options and says so when they were saved but approving failed', async () => {
+        api.decideArrRequest.mockResolvedValue({
+            data: null,
+            error: 'x',
+            status: 502,
+            details: 'seerr_options_saved',
+        });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        await waitFor(() => expect(screen.getByLabelText('Season 1')).toBeTruthy());
+        await fireEvent.click(approveWithOptions());
+        await waitFor(() => expect(toasts.error).toHaveBeenCalledOnce());
+        await waitFor(() => expect(api.getArrRequestOptions).toHaveBeenCalledTimes(2));
+        expect(screen.getByText(/Example Show/)).toBeTruthy();
+    });
+
+    it.each([
+        [404, 'seerr_request_missing'],
+        [409, 'seerr_request_not_pending'],
+    ])('drops the row when loading the options answers %i', async (status, details) => {
+        api.getArrRequestOptions.mockResolvedValue({ data: null, error: 'x', status, details });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        await waitFor(() => expect(screen.queryByText(/Example Show/)).toBeNull());
+        expect(toasts.error).toHaveBeenCalledOnce();
+    });
+
+    it('shows a notice, not a silent empty section, when the failed list could not be read', async () => {
+        api.getPendingArrRequests.mockResolvedValue({
+            data: {
+                items: [show],
+                truncatedPending: false,
+                truncatedFailed: false,
+                failedUnavailable: true,
+                titlesIncomplete: false,
+            },
+            error: null,
+            status: 200,
+        });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        expect(screen.getByText(/couldn't be added aren't available|nicht hinzugefügt werden konnten, sind gerade nicht/)).toBeTruthy();
+    });
+
+    it('notes truncation per section and shows the pending heading only with pending rows', async () => {
+        api.getPendingArrRequests.mockResolvedValue({
+            data: {
+                items: [failedFilm],
+                truncatedPending: false,
+                truncatedFailed: true,
+                failedUnavailable: false,
+                titlesIncomplete: false,
+            },
+            error: null,
+            status: 200,
+        });
+        render(Page);
+        await screen.findByText(/Broken Film/);
+        expect(screen.getByText(/20/)).toBeTruthy();
+        expect(screen.queryByText(/Waiting for a decision|Wartet auf Entscheidung/)).toBeNull();
+    });
+
+    it('shows the seasons unselected for a series that names none, and needs a pick before approving', async () => {
+        api.getArrRequestOptions.mockResolvedValue({
+            data: { ...seerrOptions, current: { ...seerrOptions.current, seasons: [] } },
+            error: null,
+            status: 200,
+        });
+        render(Page);
+        await screen.findByText(/Example Show/);
+        await fireEvent.click(optionsButton());
+        await waitFor(() => expect(screen.getByLabelText('Season 1')).toBeTruthy());
+        expect((screen.getByLabelText('Season 1') as HTMLInputElement).checked).toBe(false);
+        expect((approveWithOptions() as HTMLButtonElement).disabled).toBe(true);
+        await fireEvent.click(screen.getByLabelText('Season 2'));
+        await fireEvent.change(screen.getByLabelText(/Quality profile|Qualitätsprofil/), {
+            target: { value: '11' },
+        });
+        await fireEvent.click(approveWithOptions());
+        await waitFor(() => expect(api.decideArrRequest).toHaveBeenCalled());
+        expect(api.decideArrRequest).toHaveBeenCalledWith(12, 'approve', {
+            seasons: [2],
+            serverId: 1,
+            profileId: 11,
+        });
     });
 });

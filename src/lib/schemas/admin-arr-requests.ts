@@ -25,12 +25,18 @@ export const ArrPendingRequestSchema = z.object({
     /** Empty when Seerr gives no date. */
     requestedAt: z.string(),
     is4k: z.boolean(),
+    /** `failed`: Seerr approved it but could not hand it on; it can be tried again. */
+    status: z.enum(['pending', 'failed']),
 });
 
 export const ArrPendingRequestsResponseSchema = z.object({
     items: z.array(ArrPendingRequestSchema),
     /** Seerr holds more pending requests than the newest ones listed here. */
-    truncated: z.boolean(),
+    truncatedPending: z.boolean(),
+    /** Same for the failed section. */
+    truncatedFailed: z.boolean(),
+    /** The failed list could not be read; the pending list above is still complete. */
+    failedUnavailable: z.boolean(),
     /** Some titles could not be loaded in time; those rows carry no title or poster. */
     titlesIncomplete: z.boolean(),
 });
@@ -43,13 +49,74 @@ export const ARR_REQUEST_PROBLEM = {
     missing: 'seerr_request_missing',
     notPending: 'seerr_request_not_pending',
     keyRejected: 'seerr_key_rejected',
+    /** Retry of a request that Seerr no longer holds as failed. */
+    notFailed: 'seerr_request_not_failed',
+    /** A server, profile, folder or season that Seerr does not offer for this request. */
+    optionNotOffered: 'seerr_option_not_offered',
+    /** The options were saved on the request but the approve after them failed. */
+    optionsSaved: 'seerr_options_saved',
+    /** A request of a kind or shape this page cannot edit (no TMDB id, unknown media type). */
+    unsupported: 'seerr_request_unsupported',
 } as const;
 
 export const ArrRequestDecisionResponseSchema = z.object({
     id: z.number().int().positive(),
-    status: z.enum(['approved', 'declined']),
+    status: z.enum(['approved', 'declined', 'retried']),
 });
 
+/**
+ * Options an admin may change when approving. Every field is optional; a body
+ * with none of them is a plain approve. Seerr must offer each chosen value:
+ * the server refuses (422) one it does not.
+ */
+export const ArrApproveOptionsSchema = z
+    .object({
+    /** Series only: replaces the seasons of the request. */
+    seasons: z.array(z.number().int().min(0).max(999)).max(200).optional(),
+    serverId: z.number().int().min(0).optional(),
+    profileId: z.number().int().min(0).optional(),
+    rootFolder: z.string().min(1).max(1000).optional(),
+    })
+    // Strict on purpose: a misspelled option must not turn into a plain approve.
+    .strict();
+
+/** What Seerr offers for one pending request, and what it holds today. */
+export const ArrRequestOptionsSchema = z.object({
+    id: z.number().int().positive(),
+    mediaType: z.enum(['movie', 'tv']),
+    is4k: z.boolean(),
+    /** The request's own values; null where Seerr falls back to the server default. */
+    current: z.object({
+        serverId: z.number().int().nullable(),
+        profileId: z.number().int().nullable(),
+        rootFolder: z.string().nullable(),
+        seasons: z.array(z.number().int().min(0)),
+    }),
+    /** Seasons that can be on this request (series only). */
+    seasons: z.array(
+        z.object({
+            seasonNumber: z.number().int().min(0),
+            name: z.string().nullable(),
+        }),
+    ),
+    /** Some server's details could not be loaded; placement choices may be missing. */
+    serversIncomplete: z.boolean(),
+    servers: z.array(
+        z.object({
+            id: z.number().int().min(0),
+            name: z.string(),
+            isDefault: z.boolean(),
+            /** The server's own default profile and folder, used when the request holds none. */
+            defaultProfileId: z.number().int().nullable(),
+            defaultRootFolder: z.string().nullable(),
+            profiles: z.array(z.object({ id: z.number().int(), name: z.string() })),
+            rootFolders: z.array(z.string()),
+        }),
+    ),
+});
+
+export type ArrApproveOptions = z.infer<typeof ArrApproveOptionsSchema>;
+export type ArrRequestOptions = z.infer<typeof ArrRequestOptionsSchema>;
 export type ArrPendingRequest = z.infer<typeof ArrPendingRequestSchema>;
 export type ArrPendingRequestsResponse = z.infer<typeof ArrPendingRequestsResponseSchema>;
 export type ArrRequestDecisionResponse = z.infer<typeof ArrRequestDecisionResponseSchema>;

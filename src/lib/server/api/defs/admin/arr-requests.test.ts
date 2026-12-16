@@ -14,6 +14,8 @@ import { toUserId } from '$lib/shared/user-id.js';
 const flag = vi.hoisted(() => ({ on: true }));
 const listPendingRequests = vi.hoisted(() => vi.fn());
 const decideRequest = vi.hoisted(() => vi.fn());
+const approveRequestWithOptions = vi.hoisted(() => vi.fn());
+const loadRequestOptions = vi.hoisted(() => vi.fn());
 const auditLog = vi.hoisted(() => vi.fn());
 
 vi.mock('$lib/server/config.js', async (importOriginal) => {
@@ -36,12 +38,15 @@ vi.mock('$lib/server/utils/audit-log.js', () => ({
 vi.mock('$lib/server/services/arr-admin-requests.service.js', () => ({
     listPendingRequests,
     decideRequest,
+    approveRequestWithOptions,
+    loadRequestOptions,
 }));
 
 const { buildPrincipal } = await import('$lib/server/api/principal.js');
 const { mount } = await import('$lib/server/api/mount.js');
 const { def } = await import('./arr-requests.js');
-const { approveDef, declineDef } = await import('./arr-request-decision.js');
+const { approveDef, declineDef, retryDef } = await import('./arr-request-decision.js');
+const { def: optionsDef } = await import('./arr-request-options.js');
 
 const USER_ID = toUserId('00000000-0000-0000-0000-0000000000a1');
 type Kind = 'admin' | 'moderator' | 'user';
@@ -56,13 +61,13 @@ function principal(kind: Kind) {
     });
 }
 
-function event(kind: Kind, method: 'GET' | 'POST', path: string, id?: string) {
+function event(kind: Kind, method: 'GET' | 'POST', path: string, id?: string, body = '{}') {
     const url = new URL(`http://localhost${path}`);
     return {
         request: new Request(url, {
             method,
             headers: method === 'POST' ? { 'content-type': 'application/json' } : {},
-            body: method === 'POST' ? '{}' : undefined,
+            body: method === 'POST' ? body : undefined,
         }),
         url,
         params: id === undefined ? {} : { id },
@@ -77,6 +82,8 @@ function event(kind: Kind, method: 'GET' | 'POST', path: string, id?: string) {
 const list = mount(def, { surface: 'internal' }).GET!;
 const approve = mount(approveDef, { surface: 'internal' }).POST!;
 const decline = mount(declineDef, { surface: 'internal' }).POST!;
+const retry = mount(retryDef, { surface: 'internal' }).POST!;
+const options = mount(optionsDef, { surface: 'internal' }).GET!;
 
 const item = {
     id: 12,
@@ -88,24 +95,29 @@ const item = {
     requestedBy: 'alice',
     requestedAt: '2026-12-01T10:00:00.000Z',
     is4k: false,
+    status: 'pending' as const,
 };
 
 beforeEach(() => {
     flag.on = true;
     listPendingRequests.mockReset();
     decideRequest.mockReset();
+    approveRequestWithOptions.mockReset();
+    loadRequestOptions.mockReset();
     auditLog.mockReset();
     listPendingRequests.mockResolvedValue({
         ok: true,
         items: [item],
-        truncated: false,
+        truncatedPending: false,
+        truncatedFailed: false,
+        failedUnavailable: false,
         titlesIncomplete: false,
     });
     decideRequest.mockResolvedValue({ success: true });
 });
 
 describe('endpoint declarations', () => {
-    it.each([def, approveDef, declineDef])('is admin-only on the internal surface', (d) => {
+    it.each([def, approveDef, declineDef, retryDef, optionsDef])('is admin-only on the internal surface', (d) => {
         expect(d.auth).toEqual({ kind: 'admin' });
         expect(d.visibility).toBe('internal');
     });
@@ -136,7 +148,9 @@ describe('GET /api/admin/arr-requests', () => {
         expect(res.status).toBe(200);
         expect(await res.json()).toEqual({
             items: [item],
-            truncated: false,
+            truncatedPending: false,
+            truncatedFailed: false,
+            failedUnavailable: false,
             titlesIncomplete: false,
         });
     });
@@ -151,6 +165,7 @@ describe('GET /api/admin/arr-requests', () => {
 describe.each([
     ['approve', approve, 'approved'],
     ['decline', decline, 'declined'],
+    ['retry', retry, 'retried'],
 ] as const)('POST /api/admin/arr-requests/{id}/%s', (verb, handler, status) => {
     const path = (id: string) => `/api/admin/arr-requests/${id}/${verb}`;
 
@@ -189,6 +204,7 @@ describe.each([
     it.each([
         ['not_found', 404, 'seerr_request_missing'],
         ['not_pending', 409, 'seerr_request_not_pending'],
+        ['not_failed', 409, 'seerr_request_not_failed'],
         ['unauthorized', 502, 'seerr_key_rejected'],
         ['unavailable', 503, undefined],
         ['failed', 502, undefined],
@@ -238,5 +254,236 @@ describe.each([
     it.each(['moderator', 'user'] as const)('does not audit a refused %s', async (kind) => {
         await handler(event(kind, 'POST', path('12'), '12'));
         expect(auditLog).not.toHaveBeenCalled();
+    });
+});
+
+describe('POST /api/admin/arr-requests/{id}/approve with options', () => {
+    const path = '/api/admin/arr-requests/12/approve';
+    const body = JSON.stringify({ seasons: [1, 3], serverId: 2, profileId: 5, rootFolder: '/tv' });
+
+    it('hands the chosen options to the options approve, not the plain one', async () => {
+        approveRequestWithOptions.mockResolvedValue({ success: true });
+        const res = await approve(event('admin', 'POST', path, '12', body));
+        expect(res.status).toBe(200);
+        expect(approveRequestWithOptions).toHaveBeenCalledExactlyOnceWith(12, {
+            seasons: [1, 3],
+            serverId: 2,
+            profileId: 5,
+            rootFolder: '/tv',
+        });
+        expect(decideRequest).not.toHaveBeenCalled();
+    });
+
+    it('audits the chosen options', async () => {
+        approveRequestWithOptions.mockResolvedValue({ success: true });
+        await approve(event('admin', 'POST', path, '12', body));
+        expect(auditLog).toHaveBeenCalledWith(
+            'seerr.request.approve',
+            'seerr-request:12',
+            expect.anything(),
+            expect.objectContaining({
+                options: { seasons: [1, 3], serverId: 2, profileId: 5, rootFolder: '/tv' },
+                outcome: 'ok',
+            }),
+        );
+    });
+
+    it('answers 422 for an option Seerr does not offer, and audits the refusal', async () => {
+        approveRequestWithOptions.mockResolvedValue({
+            success: false,
+            reason: 'invalid_option',
+            field: 'profileId',
+        });
+        const res = await approve(event('admin', 'POST', path, '12', body));
+        expect(res.status).toBe(422);
+        expect(auditLog).toHaveBeenCalledWith(
+            'seerr.request.approve',
+            'seerr-request:12',
+            expect.anything(),
+            expect.objectContaining({ outcome: 'invalid_option' }),
+        );
+    });
+
+    it.each(['moderator', 'user'] as const)('403s a %s before reading the options', async (kind) => {
+        const res = await approve(event(kind, 'POST', path, '12', body));
+        expect(res.status).toBe(403);
+        expect(approveRequestWithOptions).not.toHaveBeenCalled();
+    });
+
+    it('404s while the flag is off', async () => {
+        flag.on = false;
+        const res = await approve(event('admin', 'POST', path, '12', body));
+        expect(res.status).toBe(404);
+        expect(approveRequestWithOptions).not.toHaveBeenCalled();
+    });
+
+    it('rejects a malformed option with 422 without calling Seerr', async () => {
+        const res = await approve(event('admin', 'POST', path, '12', '{"serverId":"x"}'));
+        expect(res.status).toBe(422);
+        expect(approveRequestWithOptions).not.toHaveBeenCalled();
+    });
+
+    it('keeps an empty body a plain approve', async () => {
+        await approve(event('admin', 'POST', path, '12', '{}'));
+        expect(decideRequest).toHaveBeenCalledExactlyOnceWith(12, 'approve');
+        expect(approveRequestWithOptions).not.toHaveBeenCalled();
+    });
+});
+
+describe('POST /api/admin/arr-requests/{id}/retry', () => {
+    it('is not audited as a decision other than retry', async () => {
+        await retry(event('admin', 'POST', '/api/admin/arr-requests/12/retry', '12'));
+        expect(auditLog.mock.calls[0][0]).toBe('seerr.request.retry');
+    });
+});
+
+describe('GET /api/admin/arr-requests/{id}/options', () => {
+    const path = '/api/admin/arr-requests/12/options';
+    const offered = {
+        id: 12,
+        mediaType: 'movie',
+        is4k: false,
+        current: { serverId: 1, profileId: 2, rootFolder: '/m', seasons: [] },
+        seasons: [],
+        serversIncomplete: false,
+        servers: [
+            {
+                id: 1,
+                name: 'Main',
+                isDefault: true,
+                defaultProfileId: 2,
+                defaultRootFolder: '/m',
+                profiles: [{ id: 2, name: 'HD' }],
+                rootFolders: ['/m'],
+            },
+        ],
+    };
+
+    it.each(['moderator', 'user'] as const)('403s a %s', async (kind) => {
+        const res = await options(event(kind, 'GET', path, '12'));
+        expect(res.status).toBe(403);
+        expect(loadRequestOptions).not.toHaveBeenCalled();
+    });
+
+    it('404s while the flag is off', async () => {
+        flag.on = false;
+        const res = await options(event('admin', 'GET', path, '12'));
+        expect(res.status).toBe(404);
+    });
+
+    it('returns what Seerr offers to an admin', async () => {
+        loadRequestOptions.mockResolvedValue({ ok: true, options: offered, details: new Map() });
+        const res = await options(event('admin', 'GET', path, '12'));
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual(offered);
+    });
+
+    it.each([
+        ['not_found', 404],
+        ['not_pending', 409],
+        ['unavailable', 503],
+    ] as const)('maps %s to %i', async (reason, code) => {
+        loadRequestOptions.mockResolvedValue({ ok: false, reason });
+        const res = await options(event('admin', 'GET', path, '12'));
+        expect(res.status).toBe(code);
+    });
+});
+
+describe('approve: strict body, empty bodies, applied options and failures', () => {
+    const path = '/api/admin/arr-requests/12/approve';
+
+    it('rejects an unknown (misspelled) option instead of approving plainly', async () => {
+        const res = await approve(event('admin', 'POST', path, '12', '{"serverID":3}'));
+        expect(res.status).toBe(422);
+        expect(decideRequest).not.toHaveBeenCalled();
+        expect(approveRequestWithOptions).not.toHaveBeenCalled();
+    });
+
+    it.each([['', 'empty string'], ['{}', 'empty object']])('approves plainly for a %s body', async (body) => {
+        const res = await approve(event('admin', 'POST', path, '12', body));
+        expect(res.status).toBe(200);
+        expect(decideRequest).toHaveBeenCalledExactlyOnceWith(12, 'approve');
+    });
+
+    it('audits what was actually applied', async () => {
+        approveRequestWithOptions.mockResolvedValue({ success: true, applied: { profileId: 5 } });
+        await approve(event('admin', 'POST', path, '12', '{"profileId":5,"serverId":1}'));
+        expect(auditLog).toHaveBeenCalledWith(
+            'seerr.request.approve',
+            'seerr-request:12',
+            expect.anything(),
+            expect.objectContaining({
+                options: { profileId: 5, serverId: 1 },
+                applied: { profileId: 5 },
+            }),
+        );
+    });
+
+    it('audits a plain approve fallback as applied: null', async () => {
+        approveRequestWithOptions.mockResolvedValue({ success: true, applied: null });
+        await approve(event('admin', 'POST', path, '12', '{"profileId":5}'));
+        expect(auditLog.mock.calls[0][3]).toMatchObject({ applied: null });
+    });
+
+    it('tells the page the options were saved when the approve after them failed', async () => {
+        approveRequestWithOptions.mockResolvedValue({
+            success: false,
+            reason: 'unavailable',
+            optionsApplied: true,
+            applied: { profileId: 5 },
+        });
+        const res = await approve(event('admin', 'POST', path, '12', '{"profileId":5,"serverId":1}'));
+        expect(res.status).toBe(503);
+        expect((await res.json()).details).toBe('seerr_options_saved');
+        expect(auditLog.mock.calls[0][3]).toMatchObject({ optionsApplied: true, outcome: 'unavailable' });
+    });
+
+    it('maps a request this page cannot edit to a tagged 409', async () => {
+        approveRequestWithOptions.mockResolvedValue({ success: false, reason: 'unsupported' });
+        const res = await approve(event('admin', 'POST', path, '12', '{"profileId":5}'));
+        expect(res.status).toBe(409);
+        expect((await res.json()).details).toBe('seerr_request_unsupported');
+    });
+
+    it('maps a refused change to 502 without the key tag', async () => {
+        approveRequestWithOptions.mockResolvedValue({ success: false, reason: 'refused' });
+        const res = await approve(event('admin', 'POST', path, '12', '{"profileId":5}'));
+        expect(res.status).toBe(502);
+        expect((await res.json()).details).toBeUndefined();
+    });
+
+    it('audits an attempt that threw, then fails with 500', async () => {
+        decideRequest.mockRejectedValue(new Error('boom'));
+        const res = await approve(event('admin', 'POST', path, '12', '{}'));
+        expect(res.status).toBe(500);
+        expect(auditLog).toHaveBeenCalledOnce();
+        expect(auditLog.mock.calls[0][3]).toMatchObject({ outcome: 'error' });
+    });
+
+    it('audits a successful retry', async () => {
+        decideRequest.mockResolvedValue({ success: true });
+        await retry(event('admin', 'POST', '/api/admin/arr-requests/12/retry', '12'));
+        expect(auditLog).toHaveBeenCalledWith(
+            'seerr.request.retry',
+            'seerr-request:12',
+            expect.anything(),
+            expect.objectContaining({ outcome: 'ok', decision: 'retry' }),
+        );
+    });
+});
+
+describe('GET options: unsupported and malformed answers', () => {
+    const path = '/api/admin/arr-requests/12/options';
+    it('maps unsupported to a tagged 409', async () => {
+        loadRequestOptions.mockResolvedValue({ ok: false, reason: 'unsupported' });
+        const res = await options(event('admin', 'GET', path, '12'));
+        expect(res.status).toBe(409);
+        expect((await res.json()).details).toBe('seerr_request_unsupported');
+    });
+
+    it('answers 503, not a bare 500, for a shape the schema refuses', async () => {
+        loadRequestOptions.mockResolvedValue({ ok: true, options: { id: 12 }, details: new Map() });
+        const res = await options(event('admin', 'GET', path, '12'));
+        expect(res.status).toBe(503);
     });
 });

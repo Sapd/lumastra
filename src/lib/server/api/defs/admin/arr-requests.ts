@@ -34,7 +34,9 @@ export const def = defineEndpoint({
             if (!outcome.ok) return ApiProblem.dependencyUnavailable('Seerr is not reachable');
             return json(ArrPendingRequestsResponseSchema.parse({
                 items: outcome.items,
-                truncated: outcome.truncated,
+                truncatedPending: outcome.truncatedPending,
+                truncatedFailed: outcome.truncatedFailed,
+                failedUnavailable: outcome.failedUnavailable,
                 titlesIncomplete: outcome.titlesIncomplete,
             }),);
         },

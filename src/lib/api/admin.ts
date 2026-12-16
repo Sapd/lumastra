@@ -10,6 +10,8 @@ import { ArrTitleResponseSchema } from '$lib/schemas/admin-arr-title.js';
 import {
     ArrPendingRequestsResponseSchema,
     ArrRequestDecisionResponseSchema,
+    ArrRequestOptionsSchema,
+    type ArrApproveOptions,
 } from '$lib/schemas/admin-arr-requests.js';
 import { EpisodeTmdbExchangePreviewSchema } from '$lib/schemas/episode-tmdb-exchange.js';
 import { UserTokenListResponseSchema } from '$lib/schemas/api-user-responses';
@@ -1966,12 +1968,21 @@ export function getPendingArrRequests(signal?: AbortSignal) {
 }
 
 /** A JSON body keeps the POST out of the form content types the origin guard checks. */
-export function decideArrRequest(id: number, decision: 'approve' | 'decline') {
+export function decideArrRequest(
+    id: number,
+    decision: 'approve' | 'decline' | 'retry',
+    options?: ArrApproveOptions,
+) {
     return apiPost(
         `/api/admin/arr-requests/${id}/${decision}`,
         ArrRequestDecisionResponseSchema,
-        {},
+        decision === 'approve' && options ? options : {},
     );
+}
+
+/** What Seerr holds for a pending request and the servers, profiles and seasons it offers. */
+export function getArrRequestOptions(id: number, signal?: AbortSignal) {
+    return apiGet(`/api/admin/arr-requests/${id}/options`, ArrRequestOptionsSchema, { signal });
 }
 
 // =========================================================================

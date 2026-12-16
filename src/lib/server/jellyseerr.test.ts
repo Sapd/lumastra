@@ -476,3 +476,231 @@ describe('jellyseerr.ts JellyseerrClient — approve, decline and pending review
         await expect(client.getPendingRequestsForReview()).resolves.toBeNull();
     });
 });
+
+describe('jellyseerr.ts JellyseerrClient — retry, options update and service lists', () => {
+    let stub: Awaited<ReturnType<typeof startServer>>;
+    let seen: Array<{ method?: string; url?: string; body: string }>;
+
+    async function clientWith(
+        answer: (req: http.IncomingMessage, body: string) => { status: number; body: unknown },
+    ) {
+        seen = [];
+        stub = await startServer((req, res) => {
+            let raw = '';
+            req.on('data', (c) => (raw += c));
+            req.on('end', () => {
+                seen.push({ method: req.method, url: req.url, body: raw });
+                const out = answer(req, raw);
+                res.writeHead(out.status, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(out.body));
+            });
+        });
+        return loadClient(stub.url);
+    }
+
+    beforeEach(() => vi.resetModules());
+    afterEach(async () => {
+        vi.doUnmock('$lib/server/config.js');
+        if (stub) await closeServer(stub.server);
+    });
+
+    it('retryRequest POSTs /request/{id}/retry', async () => {
+        const client = await clientWith(() => ({ status: 200, body: { id: 4, status: 2 } }));
+        await expect(client.retryRequest(4)).resolves.toEqual({ success: true });
+        expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual(['POST /api/v1/request/4/retry']);
+    });
+
+    it.each([
+        [404, 'not_found'],
+        [409, 'not_failed'],
+        [403, 'unauthorized'],
+        [500, 'failed'],
+    ] as const)('maps a Seerr %i on retry to %s', async (status, reason) => {
+        const client = await clientWith(() => ({ status, body: { message: 'x' } }));
+        await expect(client.retryRequest(4)).resolves.toEqual({ success: false, reason });
+    });
+
+    it('lists failed requests with filter=failed', async () => {
+        const client = await clientWith(() => ({
+            status: 200,
+            body: { pageInfo: { results: 1 }, results: [{ id: 3, status: 4 }] },
+        }));
+        await expect(client.getFailedRequestsForReview()).resolves.toEqual({
+            requests: [{ id: 3, status: 4 }],
+            truncated: false,
+        });
+        expect(new URL(seen[0].url ?? '', 'http://x').searchParams.get('filter')).toBe('failed');
+    });
+
+    it('PUTs the options, then approves', async () => {
+        const client = await clientWith((req) =>
+            req.method === 'PUT'
+                ? { status: 200, body: { id: 8, status: 1 } }
+                : { status: 200, body: { id: 8, status: 2 } },
+        );
+        const update = { mediaType: 'tv' as const, seasons: [1, 2], serverId: 2, profileId: 5, rootFolder: '/tv' };
+        await expect(client.approveRequestWithOptions(8, update)).resolves.toEqual({ success: true });
+        expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual([
+            'PUT /api/v1/request/8',
+            'POST /api/v1/request/8/approve',
+        ]);
+        expect(JSON.parse(seen[0].body)).toEqual(update);
+    });
+
+    it('does not approve when the PUT answers 409 (not pending)', async () => {
+        const client = await clientWith(() => ({ status: 409, body: { message: 'x' } }));
+        await expect(
+            client.approveRequestWithOptions(8, { mediaType: 'movie', serverId: 1, profileId: 2 }),
+        ).resolves.toEqual({ success: false, reason: 'not_pending' });
+        expect(seen).toHaveLength(1);
+    });
+
+    it('does not approve when Seerr answers the PUT with "no seasons available"', async () => {
+        const client = await clientWith(() => ({
+            status: 202,
+            body: { message: 'No seasons available to request' },
+        }));
+        await expect(
+            client.approveRequestWithOptions(8, { mediaType: 'tv', seasons: [1] }),
+        ).resolves.toEqual({ success: false, reason: 'invalid_option', field: 'seasons' });
+        expect(seen).toHaveLength(1);
+    });
+
+    it('does not approve when Seerr silently dropped some of the chosen seasons', async () => {
+        const client = await clientWith(() => ({
+            status: 200,
+            body: { id: 8, status: 1, seasons: [{ seasonNumber: 1 }] },
+        }));
+        await expect(
+            client.approveRequestWithOptions(8, { mediaType: 'tv', seasons: [1, 2] }),
+        ).resolves.toEqual({
+            success: false,
+            reason: 'invalid_option',
+            field: 'seasons',
+            optionsApplied: true,
+        });
+        expect(seen.map((r) => r.method)).toEqual(['PUT']);
+    });
+
+    it('approves when the saved seasons equal the chosen ones', async () => {
+        const client = await clientWith((req) =>
+            req.method === 'PUT'
+                ? { status: 200, body: { id: 8, seasons: [{ seasonNumber: 2 }, { seasonNumber: 1 }] } }
+                : { status: 200, body: { id: 8, status: 2 } },
+        );
+        await expect(
+            client.approveRequestWithOptions(8, { mediaType: 'tv', seasons: [1, 2] }),
+        ).resolves.toEqual({ success: true });
+    });
+
+    it.each([
+        [500, 'failed'],
+        [403, 'refused'],
+        [401, 'unauthorized'],
+        [409, 'not_pending'],
+    ] as const)('maps a Seerr %i on the PUT to %s and never approves', async (status, reason) => {
+        const client = await clientWith(() => ({ status, body: { message: 'Series Quota exceeded.' } }));
+        await expect(
+            client.approveRequestWithOptions(8, { mediaType: 'tv', seasons: [1] }),
+        ).resolves.toEqual({ success: false, reason });
+        expect(seen.map((r) => r.method)).toEqual(['PUT']);
+    });
+
+    it('maps a Seerr 400 on the PUT to an invalid seasons choice', async () => {
+        const client = await clientWith(() => ({ status: 400, body: { message: 'Missing seasons' } }));
+        await expect(
+            client.approveRequestWithOptions(8, { mediaType: 'tv', seasons: [1] }),
+        ).resolves.toEqual({ success: false, reason: 'invalid_option', field: 'seasons' });
+        expect(seen).toHaveLength(1);
+    });
+
+    it('reports not_found for a PUT 404 only when a re-read confirms the request is gone', async () => {
+        const gone = await clientWith(() => ({ status: 404, body: {} }));
+        await expect(
+            gone.approveRequestWithOptions(8, { mediaType: 'movie', serverId: 1, profileId: 2 }),
+        ).resolves.toEqual({ success: false, reason: 'not_found' });
+        expect(seen.map((r) => r.method)).toEqual(['PUT', 'GET']);
+        await closeServer(stub.server);
+        vi.resetModules();
+
+        const there = await clientWith((req) =>
+            req.method === 'PUT' ? { status: 404, body: {} } : { status: 200, body: { id: 8, status: 1 } },
+        );
+        await expect(
+            there.approveRequestWithOptions(8, { mediaType: 'movie', serverId: 1, profileId: 2 }),
+        ).resolves.toEqual({ success: false, reason: 'failed' });
+        expect(seen.map((r) => r.method)).toEqual(['PUT', 'GET']);
+    });
+
+    it('reports unavailable for a PUT answer that is not JSON, without approving', async () => {
+        seen = [];
+        stub = await startServer((req, res) => {
+            seen.push({ method: req.method, url: req.url, body: '' });
+            res.writeHead(200, { 'Content-Type': 'text/html' });
+            res.end('<html>proxy</html>');
+        });
+        const client = await loadClient(stub.url);
+        await expect(
+            client.approveRequestWithOptions(8, { mediaType: 'movie', serverId: 1, profileId: 2 }),
+        ).resolves.toEqual({ success: false, reason: 'unavailable' });
+        expect(seen).toHaveLength(1);
+    });
+
+    it('flags optionsApplied when the PUT landed and the approve failed', async () => {
+        const client = await clientWith((req) =>
+            req.method === 'PUT'
+                ? { status: 200, body: { id: 8, status: 1 } }
+                : { status: 409, body: { message: 'x' } },
+        );
+        await expect(
+            client.approveRequestWithOptions(8, { mediaType: 'movie', serverId: 1, profileId: 2 }),
+        ).resolves.toEqual({ success: false, reason: 'not_pending', optionsApplied: true });
+    });
+
+    describe('retry read-back after an untrustworthy answer', () => {
+        async function retryClient(status: number) {
+            seen = [];
+            stub = await startServer((req, res) => {
+                seen.push({ method: req.method, url: req.url, body: '' });
+                if (req.method === 'POST') {
+                    res.writeHead(200, { 'Content-Type': 'text/html' });
+                    res.end('<html>proxy</html>');
+                    return;
+                }
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ id: 4, status }));
+            });
+            return loadClient(stub.url);
+        }
+
+        it('counts approved as success', async () => {
+            const client = await retryClient(2);
+            await expect(client.retryRequest(4)).resolves.toEqual({ success: true });
+        });
+
+        it.each([4, 5])('does not count status %i as success', async (status) => {
+            const client = await retryClient(status);
+            await expect(client.retryRequest(4)).resolves.toEqual({
+                success: false,
+                reason: 'unavailable',
+            });
+        });
+    });
+
+    it('reads the servers and the details of one server', async () => {
+        const client = await clientWith((req) =>
+            req.url?.endsWith('/service/sonarr')
+                ? { status: 200, body: [{ id: 1, name: 'A', is4k: false, isDefault: true }] }
+                : {
+                      status: 200,
+                      body: { server: { id: 1, name: 'A' }, profiles: [{ id: 3, name: 'HD' }], rootFolders: [{ path: '/tv' }] },
+                  },
+        );
+        await expect(client.getServiceServers('sonarr')).resolves.toHaveLength(1);
+        await expect(client.getServiceDetails('sonarr', 1)).resolves.toMatchObject({
+            profiles: [{ id: 3, name: 'HD' }],
+            rootFolders: [{ path: '/tv' }],
+        });
+        expect(seen.map((r) => r.url)).toEqual(['/api/v1/service/sonarr', '/api/v1/service/sonarr/1']);
+    });
+});

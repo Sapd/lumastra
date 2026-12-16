@@ -8,8 +8,18 @@ const client = vi.hoisted(() => ({
     getMediaByTmdbId: vi.fn(),
     approveRequest: vi.fn(),
     declineRequest: vi.fn(),
+    retryRequest: vi.fn(),
+    getFailedRequestsForReview: vi.fn(),
+    getRequestForEdit: vi.fn(),
+    getServiceServers: vi.fn(),
+    getServiceDetails: vi.fn(),
+    getRequestSeasons: vi.fn(),
+    approveRequestWithOptions: vi.fn(),
 }));
-vi.mock('$lib/server/jellyseerr.js', () => ({ jellyseerrClient: client }));
+vi.mock('$lib/server/jellyseerr.js', () => ({
+    jellyseerrClient: client,
+    RequestStatus: { PENDING_APPROVAL: 1, APPROVED: 2, DECLINED: 3, FAILED: 4, COMPLETED: 5 },
+}));
 
 const {
     listPendingRequests,
@@ -18,8 +28,9 @@ const {
     resetArrRequestDetailsCache,
     getPendingRequestCount,
     invalidatePendingRequestCount,
-} =
-    await import('./arr-admin-requests.service.js');
+    approveRequestWithOptions,
+    loadRequestOptions,
+} = await import('./arr-admin-requests.service.js');
 
 function request(over: Record<string, unknown> = {}) {
     return {
@@ -62,6 +73,7 @@ describe('toItem', () => {
             requestedBy: 'Alice',
             requestedAt: '2026-12-01T10:00:00.000Z',
             is4k: false,
+            status: 'pending',
         });
     });
 
@@ -140,7 +152,7 @@ describe('listPendingRequests', () => {
         expect(client.getMediaByTmdbId).toHaveBeenCalledTimes(7);
         expect(client.getMediaByTmdbId).toHaveBeenCalledWith(1001, 'tv');
         expect(client.getMediaByTmdbId).toHaveBeenCalledWith(1002, 'movie');
-        expect(out).toMatchObject({ truncated: false, titlesIncomplete: false });
+        expect(out).toMatchObject({ truncatedPending: false, titlesIncomplete: false });
     });
 
     it('skips the lookup for rows whose list entry already has title and poster', async () => {
@@ -204,7 +216,7 @@ describe('listPendingRequests', () => {
 
     it('passes the truncation flag through', async () => {
         listed([], true);
-        await expect(listPendingRequests()).resolves.toMatchObject({ ok: true, truncated: true });
+        await expect(listPendingRequests()).resolves.toMatchObject({ ok: true, truncatedPending: true });
     });
 
     it('reports unavailable when Seerr could not be read', async () => {
@@ -298,5 +310,282 @@ describe('pending count', () => {
         await decideRequest(1, 'decline');
         listed(rows(1));
         expect(await getPendingRequestCount()).toEqual({ count: 3, truncated: false });
+    });
+});
+
+describe('failed requests', () => {
+    it('lists failed requests after the pending ones, marked as failed', async () => {
+        listed([request({ id: 1 })]);
+        client.getFailedRequestsForReview.mockResolvedValue({
+            requests: [request({ id: 2, status: 4 })],
+            truncated: false,
+        });
+        client.getMediaByTmdbId.mockResolvedValue(null);
+        const out = await listPendingRequests();
+        expect(out.ok && out.items.map((i) => [i.id, i.status])).toEqual([
+            [1, 'pending'],
+            [2, 'failed'],
+        ]);
+    });
+
+    it('still shows the pending list when only the failed list cannot be read', async () => {
+        listed([request({ id: 1 })]);
+        client.getFailedRequestsForReview.mockResolvedValue(null);
+        client.getMediaByTmdbId.mockResolvedValue(null);
+        const out = await listPendingRequests();
+        expect(out.ok && out.items).toHaveLength(1);
+    });
+
+    it('routes retry to the client', async () => {
+        client.retryRequest.mockResolvedValue({ success: true });
+        await decideRequest(5, 'retry');
+        expect(client.retryRequest).toHaveBeenCalledWith(5);
+    });
+});
+
+describe('approve with options', () => {
+    const tvRequest = {
+        id: 20,
+        status: 1,
+        type: 'tv',
+        is4k: false,
+        serverId: 1,
+        profileId: 10,
+        rootFolder: '/tv',
+        seasons: [{ seasonNumber: 1 }],
+        media: { tmdbId: 1396, mediaType: 'tv' },
+    };
+    const server = (id: number, profiles: number[], folders: string[]) => ({
+        server: { id, name: `S${id}`, is4k: false, isDefault: id === 1, activeProfileId: profiles[0], activeDirectory: folders[0] },
+        profiles: profiles.map((p) => ({ id: p, name: `P${p}` })),
+        rootFolders: folders.map((path) => ({ path })),
+    });
+
+    beforeEach(() => {
+        client.getRequestForEdit.mockResolvedValue(tvRequest);
+        client.getServiceServers.mockResolvedValue([
+            { id: 1, is4k: false },
+            { id: 2, is4k: false },
+            { id: 3, is4k: true },
+        ]);
+        client.getServiceDetails.mockImplementation(async (_k: string, id: number) =>
+            id === 1 ? server(1, [10, 11], ['/tv', '/anime']) : server(2, [20], ['/other']),
+        );
+        client.getRequestSeasons.mockResolvedValue([
+            { seasonNumber: 1, name: 'S1', isPending: true },
+            { seasonNumber: 2, name: 'S2', isPending: false },
+            { seasonNumber: 3, name: 'S3', isPending: true },
+        ]);
+        client.approveRequest.mockResolvedValue({ success: true });
+        client.approveRequestWithOptions.mockResolvedValue({ success: true });
+    });
+
+    it('offers only servers of the request kind and 4K-ness, and seasons Seerr can still take', async () => {
+        const out = await loadRequestOptions(20);
+        expect(out.ok && out.options.servers.map((s) => s.id)).toEqual([1, 2]);
+        expect(out.ok && out.options.seasons.map((s) => s.seasonNumber)).toEqual([1, 2]);
+        expect(client.getServiceServers).toHaveBeenCalledWith('sonarr');
+    });
+
+    it('forgets the cached nav count after an approve with options', async () => {
+        invalidatePendingRequestCount();
+        listed([request({ id: 1 }), request({ id: 2 })]);
+        await getPendingRequestCount();
+        await approveRequestWithOptions(20, { profileId: 11 });
+        listed([request({ id: 1 })]);
+        expect(await getPendingRequestCount()).toEqual({ count: 1, truncated: false });
+    });
+
+    it('behaves as a plain approve when the chosen options equal the current ones', async () => {
+        const out = await approveRequestWithOptions(20, { seasons: [1], serverId: 1, profileId: 10, rootFolder: '/tv' });
+        expect(out).toEqual({ success: true, applied: null });
+        expect(client.approveRequest).toHaveBeenCalledWith(20);
+        expect(client.approveRequestWithOptions).not.toHaveBeenCalled();
+    });
+
+    it('updates seasons and profile, then approves', async () => {
+        await approveRequestWithOptions(20, { seasons: [2, 1], serverId: 1, profileId: 11 });
+        expect(client.approveRequestWithOptions).toHaveBeenCalledWith(20, {
+            mediaType: 'tv',
+            seasons: [1, 2],
+            serverId: 1,
+            profileId: 11,
+            rootFolder: '/tv',
+        });
+        expect(client.approveRequest).not.toHaveBeenCalled();
+    });
+
+    it('moves to another server with its default folder', async () => {
+        await approveRequestWithOptions(20, { serverId: 2, profileId: 20 });
+        expect(client.approveRequestWithOptions).toHaveBeenCalledWith(
+            20,
+            expect.objectContaining({ serverId: 2, profileId: 20, rootFolder: '/other' }),
+        );
+    });
+
+    it.each([
+        ['unknown server', { serverId: 9, profileId: 10 }, 'serverId'],
+        ['4K server for a regular request', { serverId: 3, profileId: 10 }, 'serverId'],
+        ['unknown profile', { serverId: 1, profileId: 99 }, 'profileId'],
+        ['profile of another server', { serverId: 1, profileId: 20 }, 'profileId'],
+        ['server change without a profile', { serverId: 2 }, 'profileId'],
+        ['unknown folder', { serverId: 1, profileId: 11, rootFolder: '/nope' }, 'rootFolder'],
+        ['season not in the show', { seasons: [1, 9] }, 'seasons'],
+        ['season Seerr tracks elsewhere', { seasons: [3] }, 'seasons'],
+        ['no season at all', { seasons: [] }, 'seasons'],
+    ] as const)('refuses %s before changing anything', async (_why, chosen, field) => {
+        await expect(approveRequestWithOptions(20, chosen as never)).resolves.toEqual({
+            success: false,
+            reason: 'invalid_option',
+            field,
+            applied: null,
+        });
+        expect(client.approveRequestWithOptions).not.toHaveBeenCalled();
+        expect(client.approveRequest).not.toHaveBeenCalled();
+    });
+
+    it('reports a request that is no longer pending', async () => {
+        client.getRequestForEdit.mockResolvedValue({ ...tvRequest, status: 2 });
+        await expect(approveRequestWithOptions(20, { seasons: [2] })).resolves.toEqual({
+            success: false,
+            reason: 'not_pending',
+            applied: null,
+        });
+    });
+
+    it('treats a request without a TMDB id (series) as unsupported, not as Seerr being down', async () => {
+        client.getRequestForEdit.mockResolvedValue({ ...tvRequest, media: { mediaType: 'tv' } });
+        await expect(approveRequestWithOptions(20, { seasons: [2] })).resolves.toMatchObject({
+            success: false,
+            reason: 'unsupported',
+        });
+    });
+
+    it('keeps serverId, profileId, rootFolder, language profile and tags on a seasons-only edit', async () => {
+        client.getRequestForEdit.mockResolvedValue({ ...tvRequest, languageProfileId: 4, tags: [7] });
+        await approveRequestWithOptions(20, { seasons: [1, 2] });
+        expect(client.approveRequestWithOptions).toHaveBeenCalledWith(20, {
+            mediaType: 'tv',
+            seasons: [1, 2],
+            serverId: 1,
+            profileId: 10,
+            rootFolder: '/tv',
+            languageProfileId: 4,
+            tags: [7],
+        });
+    });
+
+    it('applies a root-folder-only change and keeps the seasons', async () => {
+        const out = await approveRequestWithOptions(20, { rootFolder: '/anime' });
+        expect(client.approveRequestWithOptions).toHaveBeenCalledWith(
+            20,
+            expect.objectContaining({ seasons: [1], serverId: 1, profileId: 10, rootFolder: '/anime' }),
+        );
+        expect(out).toMatchObject({ applied: { serverId: 1, profileId: 10, rootFolder: '/anime' } });
+    });
+
+    it('does not 422 a profile-only call for a request that holds the default server (null ids)', async () => {
+        client.getRequestForEdit.mockResolvedValue({
+            ...tvRequest,
+            serverId: null,
+            profileId: null,
+            rootFolder: null,
+        });
+        await approveRequestWithOptions(20, { profileId: 11 });
+        expect(client.approveRequestWithOptions).toHaveBeenCalledWith(
+            20,
+            expect.objectContaining({ serverId: 1, profileId: 11 }),
+        );
+    });
+
+    it('treats naming the default server as unchanged when the request holds none', async () => {
+        client.getRequestForEdit.mockResolvedValue({
+            ...tvRequest,
+            serverId: null,
+            profileId: null,
+            rootFolder: null,
+        });
+        await approveRequestWithOptions(20, { serverId: 1, profileId: 10, rootFolder: '/tv' });
+        expect(client.approveRequest).toHaveBeenCalledWith(20);
+        expect(client.approveRequestWithOptions).not.toHaveBeenCalled();
+    });
+
+    it('refuses a placement-only edit of a series that names no seasons, instead of widening it', async () => {
+        client.getRequestForEdit.mockResolvedValue({ ...tvRequest, seasons: [] });
+        await expect(
+            approveRequestWithOptions(20, { serverId: 1, profileId: 11 }),
+        ).resolves.toMatchObject({ success: false, reason: 'invalid_option', field: 'seasons' });
+        expect(client.approveRequestWithOptions).not.toHaveBeenCalled();
+    });
+
+    it('accepts that edit once seasons are picked', async () => {
+        client.getRequestForEdit.mockResolvedValue({ ...tvRequest, seasons: [] });
+        await approveRequestWithOptions(20, { serverId: 1, profileId: 11, seasons: [2] });
+        expect(client.approveRequestWithOptions).toHaveBeenCalledWith(
+            20,
+            expect.objectContaining({ seasons: [2], profileId: 11 }),
+        );
+    });
+
+    it('a film with seasons is refused without asking Seerr to change anything', async () => {
+        client.getRequestForEdit.mockResolvedValue({
+            id: 21,
+            status: 1,
+            type: 'movie',
+            is4k: false,
+            serverId: 1,
+            profileId: 10,
+            rootFolder: '/m',
+            media: { tmdbId: 603, mediaType: 'movie' },
+        });
+        await expect(approveRequestWithOptions(21, { seasons: [1] })).resolves.toMatchObject({
+            reason: 'invalid_option',
+            field: 'seasons',
+        });
+        expect(client.getRequestSeasons).not.toHaveBeenCalled();
+        expect(client.approveRequestWithOptions).not.toHaveBeenCalled();
+    });
+
+    it('carries the new server\'s language profile and clears tags on a server change', async () => {
+        client.getServiceDetails.mockImplementation(async (_k: string, id: number) =>
+            id === 1
+                ? server(1, [10, 11], ['/tv', '/anime'])
+                : {
+                      ...server(2, [20], ['/other']),
+                      server: { ...server(2, [20], ['/other']).server, activeLanguageProfileId: 8 },
+                  },
+        );
+        client.getRequestForEdit.mockResolvedValue({ ...tvRequest, languageProfileId: 4, tags: [7] });
+        await approveRequestWithOptions(20, { serverId: 2, profileId: 20, rootFolder: '/other' });
+        expect(client.approveRequestWithOptions).toHaveBeenCalledWith(
+            20,
+            expect.objectContaining({ serverId: 2, languageProfileId: 8, tags: [] }),
+        );
+    });
+
+    it('asks Seerr for seasons of the request\'s own 4K-ness', async () => {
+        await loadRequestOptions(20);
+        expect(client.getRequestSeasons).toHaveBeenCalledWith(1396, { is4k: false });
+    });
+
+    it('flags servers whose details could not be loaded', async () => {
+        client.getServiceDetails.mockImplementation(async (_k: string, id: number) =>
+            id === 1 ? server(1, [10], ['/tv']) : null,
+        );
+        const out = await loadRequestOptions(20);
+        expect(out.ok && out.options.serversIncomplete).toBe(true);
+    });
+
+    it('drops invalid ids and defaults empty names from Seerr', async () => {
+        client.getServiceDetails.mockImplementation(async (_k: string, id: number) => ({
+            ...server(id, [10], ['/tv']),
+            server: { ...server(id, [10], ['/tv']).server, name: '' },
+            profiles: [{ id: 10, name: '' }, { id: 'x', name: 'bad' }],
+        }));
+        const out = await loadRequestOptions(20);
+        expect(out.ok && out.options.servers[0]).toMatchObject({
+            name: '#1',
+            profiles: [{ id: 10, name: '#10' }],
+        });
     });
 });
