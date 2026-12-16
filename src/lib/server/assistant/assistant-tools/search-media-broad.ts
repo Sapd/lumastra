@@ -30,6 +30,36 @@ import { untrustedInline } from './untrusted-text.js';
 import type { AssistantToolContext, AssistantToolExecuteResult } from './types.js';
 
 export const MAX_QUERIES = 6;
+/** Searches one call may start, and how many run at the same time. */
+export const MAX_TASKS = 12;
+export const MAX_CONCURRENT = 4;
+
+/** Run `jobs` with at most `limit` in flight, settling like Promise.allSettled. */
+export async function settleLimited<T>(
+    jobs: ReadonlyArray<() => Promise<T>>,
+    limit: number,
+): Promise<PromiseSettledResult<T>[]> {
+    const out: PromiseSettledResult<T>[] = new Array(jobs.length);
+    let next = 0;
+    const worker = async (): Promise<void> => {
+        while (next < jobs.length) {
+            const index = next++;
+            try {
+                out[index] = { status: 'fulfilled', value: await jobs[index]() };
+            } catch (reason) {
+                out[index] = { status: 'rejected', reason };
+            }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, jobs.length) }, worker));
+    return out;
+}
+
+/** The episode arguments that a call without the episode kind cannot use. */
+export function unusedEpisodeArgs(args: SearchMediaArgs): string[] {
+    if (!args.kinds || args.kinds.includes('episode')) return [];
+    return (['series', 'season', 'episode'] as const).filter((k) => args[k] !== undefined);
+}
 const DEFAULT_LIMIT = 10;
 
 export interface BroadPlan {
@@ -223,6 +253,7 @@ export async function broadSearch(
                             episodeNumber: args.episode,
                             userId: ctx.userId,
                             limit,
+                            looseFallback: plan.queries.length <= 1,
                         },
                         options,
                     ),
@@ -239,11 +270,15 @@ export async function broadSearch(
         };
     }
 
-    const settled = await Promise.allSettled(tasks.map((t) => t.run()));
+    const skipped = tasks.splice(MAX_TASKS).map((t) => untrustedInline(t.label, 60));
+    const settled = await settleLimited(
+        tasks.map((t) => t.run),
+        MAX_CONCURRENT,
+    );
     const failed: string[] = [];
     const titleLists: Found<AssistantMovieRow>[] = [];
     const episodeLists: Found<AssistantMovieRow>[] = [];
-    const notApplied = new Set<string>();
+    const notApplied = new Set<string>(unusedEpisodeArgs(args));
     let filterNote: unknown;
     settled.forEach((outcome, index) => {
         const task = tasks[index];
@@ -321,9 +356,13 @@ export async function broadSearch(
     }
     if (notApplied.size > 0) {
         summary.filtersNotApplied = [...notApplied];
-        summary.notAppliedNote = `${[...notApplied].join(', ')} cannot be combined with a text search and had NO effect. Say so, or search again without the text.`;
+        summary.notAppliedNote = `${[...notApplied].join(', ')} had NO effect on these results (not combinable with the search, or the kind it belongs to was not searched). Say so, or search again.`;
     }
     if (filterNote !== undefined) summary.filterNote = filterNote;
+    if (skipped.length > 0) {
+        summary.skippedSearches = skipped;
+        summary.skippedNote = `Too many searches in one call: these were NOT run. Search them in a separate call if they matter.`;
+    }
     if (failed.length > 0) {
         summary.failedSearches = failed;
         summary.failedNote = 'These searches failed and are NOT covered by this result.';

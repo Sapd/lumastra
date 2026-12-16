@@ -1640,20 +1640,39 @@ describe('Episode Search Queries', () => {
             expect(byId.map((r) => r.title)).toEqual(['First']);
         });
 
-        it('falls back to a similar title and then to any word', async () => {
+        it('falls back to a similar title (typo), then to any word, only when stricter steps found nothing', async () => {
             await seedSeries('Office Tales', [{ title: 'Betriebsausflug' }]);
+            const typo = 'Betriebsausfluk';
+            // The strict full-text step really finds nothing: the fallback was needed.
+            expect(
+                await searchEpisodesFullText(
+                    sql,
+                    prepareSearchTerms(typo),
+                    10,
+                    undefined,
+                    TEST_ACCESS_OPTS,
+                ),
+            ).toEqual([]);
             const similar = await searchEpisodesForAssistant(
                 sql,
-                params({ text: 'Betriebsausflug!' }),
+                params({ text: typo }),
                 TEST_ACCESS_OPTS,
             );
-            expect(similar).toHaveLength(1);
-            const anyWord = await searchEpisodesForAssistant(
-                sql,
-                params({ text: 'Betriebsausflug nonexistentword' }),
-                TEST_ACCESS_OPTS,
-            );
-            expect(anyWord).toHaveLength(1);
+            expect(similar.map((r) => r.title)).toEqual(['Betriebsausflug']);
+
+            await seedSeries('Other Tales', [{ title: 'Xq', overview: 'A quokka visits' }]);
+            const mixed = 'quokka submarine';
+            expect(
+                await searchEpisodesForAssistant(sql, params({ text: mixed }), TEST_ACCESS_OPTS),
+            ).toHaveLength(1);
+            // Several candidates turn the any-word step off.
+            expect(
+                await searchEpisodesForAssistant(
+                    sql,
+                    params({ text: mixed, looseFallback: false }),
+                    TEST_ACCESS_OPTS,
+                ),
+            ).toEqual([]);
             expect(
                 await searchEpisodesForAssistant(
                     sql,
@@ -1661,6 +1680,23 @@ describe('Episode Search Queries', () => {
                     TEST_ACCESS_OPTS,
                 ),
             ).toEqual([]);
+        });
+
+        it('ranks the exact series name before a similar one, with and without text', async () => {
+            await seedSeries('The Office (UK)', [{ title: 'Pilot Day' }]);
+            await seedSeries('The Office', [{ title: 'Pilot Day' }]);
+            const byNumber = await searchEpisodesForAssistant(
+                sql,
+                params({ series: 'the office', seasonNumber: 1, episodeNumber: 1 }),
+                TEST_ACCESS_OPTS,
+            );
+            expect(byNumber.map((r) => r.seriesTitle)).toEqual(['The Office', 'The Office (UK)']);
+            const byText = await searchEpisodesForAssistant(
+                sql,
+                params({ series: 'The Office', text: 'pilot' }),
+                TEST_ACCESS_OPTS,
+            );
+            expect(byText[0].seriesTitle).toBe('The Office');
         });
 
         it('treats % and _ in a series name literally', async () => {
@@ -1701,6 +1737,13 @@ describe('Episode Search Queries', () => {
             ).toEqual([]);
 
             await sql`UPDATE media_items SET age_rating = 16 WHERE id = ${seriesId}::uuid`;
+            // An id lookup obeys the same boundary: no way around it by naming the id.
+            expect(
+                await searchEpisodesForAssistant(sql, params({ episodeId: episodeIds[0] }), {
+                    deniedGroupIds: null,
+                    ageRating: { maxAgeRating: 12, allowUnrated: false },
+                }),
+            ).toEqual([]);
             expect(
                 await searchEpisodesForAssistant(sql, text, {
                     deniedGroupIds: null,

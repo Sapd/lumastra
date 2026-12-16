@@ -102,6 +102,31 @@ export function buildPlayTool(caps: {
             args: PlayArgs,
             ctx: AssistantToolContext,
         ): Promise<AssistantToolExecuteResult> {
+            const result = await start(args, ctx);
+            if (args.title === undefined || args.episodeId === undefined) return result;
+            // Both given: the episode wins. Say so instead of dropping the title silently.
+            try {
+                const body = JSON.parse(result.summaryForModel) as Record<string, unknown>;
+                return {
+                    ...result,
+                    summaryForModel: JSON.stringify({
+                        ...body,
+                        titleIgnored: true,
+                        titleNote:
+                            'Both a title and an episodeId were given: only the episode was used and the title was ignored.',
+                    }),
+                };
+            } catch {
+                return result;
+            }
+        },
+    };
+
+    async function start(
+        args: PlayArgs,
+        ctx: AssistantToolContext,
+    ): Promise<AssistantToolExecuteResult> {
+        {
             if (!ctx.writesAllowed) return refuseWritesDisabled(NOTHING_HAPPENED);
 
             let target: PlayTarget;
@@ -224,6 +249,6 @@ export function buildPlayTool(caps: {
                 nothingHappened: NOTHING_HAPPENED,
                 extra: { ...shared, device: device.name, deviceOnline: device.online },
             });
-        },
-    };
+        }
+    }
 }

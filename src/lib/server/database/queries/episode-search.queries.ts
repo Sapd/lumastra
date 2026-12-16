@@ -473,6 +473,12 @@ export interface AssistantEpisodeSearchParams {
     episodeNumber?: number;
     /** One episode by its internal UUID (a lookup, e.g. to check access before playing it). */
     episodeId?: string;
+    /**
+     * Try the "any one word" step when the stricter ones found nothing. Default
+     * true; callers that run several candidate queries turn it off, because the
+     * other candidates already cover looseness.
+     */
+    looseFallback?: boolean;
     /** Whose watched state is attached. Null: nobody's, every row reads unwatched. */
     userId: string | null;
     limit: number;
@@ -504,7 +510,9 @@ export async function searchEpisodesForAssistant(
     if (text === '') return runAssistantEpisodeQuery(sql, params, options, null);
 
     const modes: AssistantTextMode[] = ['all_words', 'title_similar'];
-    if (prepareSearchTerms(text).includes(' & ')) modes.push('any_word');
+    if (params.looseFallback !== false && prepareSearchTerms(text).includes(' & ')) {
+        modes.push('any_word');
+    }
     for (const mode of modes) {
         const rows = await runAssistantEpisodeQuery(sql, params, options, { text, mode });
         if (rows.length > 0) return rows;
@@ -512,6 +520,10 @@ export async function searchEpisodesForAssistant(
     return [];
 }
 
+// Cost note: the all_words step ranks (ts_rank) every match before LIMIT. With a
+// series name the series condition already narrows the rows first; without one the
+// full-text index narrows them. A hard bound would need a two-stage query and is
+// not worth it at library sizes seen so far.
 async function runAssistantEpisodeQuery(
     sql: postgres.Sql,
     params: AssistantEpisodeSearchParams,
@@ -543,6 +555,17 @@ async function runAssistantEpisodeQuery(
             OR similarity(german_digraph_fold(series.title), german_digraph_fold(${series})) >= 0.4
         )`
         : sql``;
+    // Exact (unaccented, case-insensitive) name before substring before merely
+    // similar, so "The Office" does not lose to "The Office (UK)".
+    const seriesRank = series
+        ? sql`CASE
+            WHEN lower(immutable_unaccent(series.title)) = lower(immutable_unaccent(${series}))
+              OR lower(immutable_unaccent(COALESCE(series.original_title, ''))) = lower(immutable_unaccent(${series})) THEN 0
+            WHEN immutable_unaccent(series.title) ILIKE '%' || immutable_unaccent(${escapeLike(series)}) || '%'
+              OR immutable_unaccent(COALESCE(series.original_title, '')) ILIKE '%' || immutable_unaccent(${escapeLike(series)}) || '%' THEN 1
+            ELSE 2
+        END`
+        : sql`0::int`;
     const seasonCondition =
         params.seasonNumber !== undefined
             ? sql`AND COALESCE(eo.order_season_number, ep.season_number) = ${params.seasonNumber}`
@@ -583,7 +606,8 @@ async function runAssistantEpisodeQuery(
           ${idCondition}
           ${buildSearchableEpisodeFilter(sql, options.deniedGroupIds)}
           ${buildEpisodeAgeFilter(sql, options.ageRating)}
-        ORDER BY "relevanceScore" DESC,
+        ORDER BY ${seriesRank} ASC,
+                 "relevanceScore" DESC,
                  series.title ASC,
                  COALESCE(eo.order_season_number, ep.season_number) ASC,
                  COALESCE(eo.order_episode_number, ep.sort_order, ep.episode_number) ASC

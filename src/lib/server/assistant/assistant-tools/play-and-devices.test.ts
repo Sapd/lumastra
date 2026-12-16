@@ -279,6 +279,15 @@ describe('play', () => {
             expect(bogus.ui).toBeUndefined();
         });
 
+        it('says the title was ignored when both a title and an episode id are given', async () => {
+            const res = await play.execute(
+                { title: 'Paper Lantern', episodeId: EP },
+                assistantTestCtx(),
+            );
+            expect(body(res)).toMatchObject({ ok: true, titleIgnored: true });
+            expect(searchMediaByTitle).not.toHaveBeenCalled();
+        });
+
         it('still refuses when this run may not write', async () => {
             const res = await play.execute(
                 { episodeId: EP },

@@ -41,6 +41,7 @@ vi.mock('../../config.js', () => ({ config: { ASSISTANT_MAX_TOOL_RESULTS: 20 } }
 
 import { searchMediaArgsSchema } from '../../../schemas/assistant-merged-tools.js';
 import { searchMediaTool } from './search-media.tool.js';
+import { MAX_CONCURRENT, MAX_TASKS, settleLimited } from './search-media-broad.js';
 import { episodeRef } from './episode-row.js';
 import { assistantTestCtx } from './test-context.js';
 
@@ -92,7 +93,7 @@ beforeEach(() => {
 describe('search_media schema', () => {
     it('takes up to six queries and the four kinds, and nothing else', () => {
         const ok = searchMediaArgsSchema.safeParse({
-            queries: ['a', 'b', 'c', 'd', 'e', 'f'],
+            queries: ['aa', 'bb', 'cc', 'dd', 'ee', 'ff'],
             kinds: ['movie', 'series', 'episode', 'person'],
             series: 'Office Tales',
             season: 3,
@@ -290,5 +291,78 @@ describe('search_media: people', () => {
             'Film 2',
         ]);
         expect(out.titles.results[0].matchedQueries).toEqual(['person:Ada Wren']);
+    });
+});
+
+describe('search_media: fan-out limits', () => {
+    it('never runs more than MAX_CONCURRENT searches at once', async () => {
+        let inFlight = 0;
+        let peak = 0;
+        const jobs = Array.from({ length: 10 }, (_, i) => async () => {
+            inFlight++;
+            peak = Math.max(peak, inFlight);
+            await new Promise((r) => setTimeout(r, 2));
+            inFlight--;
+            if (i === 3) throw new Error('x');
+            return i;
+        });
+        const out = await settleLimited(jobs, MAX_CONCURRENT);
+        expect(peak).toBeLessThanOrEqual(MAX_CONCURRENT);
+        expect(out.map((o) => o.status)).toHaveLength(10);
+        expect(out[3].status).toBe('rejected');
+        expect(out[9]).toEqual({ status: 'fulfilled', value: 9 });
+    });
+
+    it('starts at most MAX_TASKS searches and says which were skipped', async () => {
+        const out = body(
+            await searchMediaTool.execute(
+                {
+                    queries: ['aa', 'bb', 'cc', 'dd', 'ee', 'ff'],
+                    kinds: ['movie', 'series', 'person', 'episode'],
+                },
+                assistantTestCtx(),
+            ),
+        );
+        // 6 title + 6 person + 6 episode searches asked for.
+        expect(
+            mocks.searchLibrary.mock.calls.length +
+                mocks.findByPerson.mock.calls.length +
+                mocks.searchEpisodes.mock.calls.length,
+        ).toBe(MAX_TASKS);
+        expect(out.skippedSearches).toHaveLength(18 - MAX_TASKS);
+    });
+
+    it('allows the any-word episode fallback only for a single candidate', async () => {
+        await searchMediaTool.execute({ queries: ['a b'], kinds: ['episode'] }, assistantTestCtx());
+        expect(mocks.searchEpisodes.mock.calls[0][1]).toMatchObject({ looseFallback: true });
+        mocks.searchEpisodes.mockClear();
+        await searchMediaTool.execute(
+            { queries: ['a b', 'c'], kinds: ['episode'] },
+            assistantTestCtx(),
+        );
+        expect(mocks.searchEpisodes.mock.calls[0][1]).toMatchObject({ looseFallback: false });
+    });
+});
+
+describe('search_media: episode arguments without the episode kind', () => {
+    it('reports series, season and episode as not applied (single search)', async () => {
+        mocks.searchLibrary.mockResolvedValue(page([film(1)]));
+        const out = body(
+            await searchMediaTool.execute(
+                { query: 'x', kinds: ['movie', 'series'], series: 'Office Tales', season: 1 },
+                assistantTestCtx(),
+            ),
+        );
+        expect(out.filtersNotApplied).toEqual(expect.arrayContaining(['series', 'season']));
+    });
+
+    it('reports them in the broad branch too', async () => {
+        const out = body(
+            await searchMediaTool.execute(
+                { queries: ['a', 'b'], kinds: ['movie'], series: 'Office Tales' },
+                assistantTestCtx(),
+            ),
+        );
+        expect(out.filtersNotApplied).toContain('series');
     });
 });

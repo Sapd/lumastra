@@ -39,6 +39,7 @@ import {
     collectQueries,
     impliedMediaType,
     planBroadSearch,
+    unusedEpisodeArgs,
 } from './search-media-broad.js';
 import { untrustedInline } from './untrusted-text.js';
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
@@ -196,6 +197,30 @@ export const searchMediaTool: AssistantTool<SearchMediaArgs> = {
         input: SearchMediaArgs,
         ctx: AssistantToolContext,
     ): Promise<AssistantToolExecuteResult> {
+        const result = await route(input, ctx);
+        // The broad branch reports unused episode arguments itself.
+        const unused = planBroadSearch(input) ? [] : unusedEpisodeArgs(input);
+        if (unused.length === 0) return result;
+        const summary = parseSummary(result);
+        if (!summary || typeof summary !== 'object') return result;
+        const body = summary as Record<string, unknown>;
+        const already = Array.isArray(body.filtersNotApplied) ? body.filtersNotApplied : [];
+        return {
+            ...result,
+            summaryForModel: JSON.stringify({
+                ...body,
+                filtersNotApplied: [...new Set([...already, ...unused])],
+                notAppliedNote: `${unused.join(', ')} only apply to episodes, and episodes were not searched: they had NO effect. Say so, or add kinds "episode".`,
+            }),
+        };
+    },
+};
+
+async function route(
+    input: SearchMediaArgs,
+    ctx: AssistantToolContext,
+): Promise<AssistantToolExecuteResult> {
+    {
         // Several candidate searches, episodes or people: the broad branch.
         const plan = planBroadSearch(input);
         if (plan) return broadSearch(input, plan, ctx, candidateSearch);
@@ -272,5 +297,5 @@ export const searchMediaTool: AssistantTool<SearchMediaArgs> = {
         const summary = parseSummary(result);
         if (!summary || typeof summary !== 'object') return result;
         return { ...result, summaryForModel: JSON.stringify({ ...summary, ...extra }) };
-    },
-};
+    }
+}
