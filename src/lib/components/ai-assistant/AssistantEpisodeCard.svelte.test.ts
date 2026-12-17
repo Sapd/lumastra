@@ -96,10 +96,10 @@ describe('episode card', () => {
         const card = screen.getByTestId('assistant-episode-card');
         expect(card.textContent).toContain('S29 E6 · City Endings · 13 min left');
         expect(screen.getByTestId('assistant-episode-open').getAttribute('aria-label')).toBe(
-            'Quillon Harbour S29 E6, City Endings, 13 minutes left',
+            'Quillon Harbour S29 E6, City Endings, 13 min left',
         );
         expect(screen.getByTestId('assistant-episode-play').getAttribute('aria-label')).toBe(
-            'Continue Quillon Harbour S29 E6, City Endings, 13 minutes left',
+            'Continue Quillon Harbour S29 E6, City Endings, 13 min left',
         );
         expect(screen.getByTestId('assistant-episode-progress').getAttribute('aria-hidden')).toBe(
             'true',

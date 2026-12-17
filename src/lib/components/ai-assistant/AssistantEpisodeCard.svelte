@@ -56,7 +56,7 @@
         [
             `${episode.seriesTitle} ${code}`,
             episode.title,
-            minutesLeft ? m.assistant_episode_left_long({ minutes: minutesLeft }) : '',
+            minutesLeft ? m.assistant_episode_left({ minutes: minutesLeft }) : '',
         ]
             .filter(Boolean)
             .join(', '),

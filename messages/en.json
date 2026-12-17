@@ -13507,7 +13507,6 @@
     "assistant_continue_left": "{label} · {minutes} min left",
     "assistant_play_card": "Play {title}",
     "assistant_episode_left": "{minutes} min left",
-    "assistant_episode_left_long": "{minutes} minutes left",
     "assistant_episode_runtime": "{minutes} min",
     "assistant_episode_continue_label": "Continue {what}",
     "assistant_followups_label": "Follow-up questions",
