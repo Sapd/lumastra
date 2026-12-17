@@ -37,7 +37,12 @@
     import { tick, untrack } from 'svelte';
     import { fade } from 'svelte/transition';
     import { page } from '$app/stores';
-    import { Icon, Sparkles, PaperAirplane, XMark } from 'svelte-hero-icons';
+    import { Icon, Sparkles, PaperAirplane, XMark, MagnifyingGlass } from 'svelte-hero-icons';
+    import {
+        addRecentSearch,
+        clearRecentSearches,
+        getRecentSearches,
+    } from '$lib/utils/search/recent-searches';
     import * as m from '$lib/paraglide/messages.js';
     import { resolve } from '$lib/paths';
     import * as aiApi from '$lib/api/ai';
@@ -272,6 +277,7 @@
     }
 
     async function openPanel(): Promise<void> {
+        recentSearches = getRecentSearches();
         if (open) return;
         // A new question starts fresh; a reply still on its way is kept.
         if (!waiting) {
@@ -601,7 +607,22 @@
     }
 
     /** Open a search result the way the ⌘F overlay does (modal, player, album…). */
+    /** Recent searches, the same list the search overlay keeps. */
+    let recentSearches = $state<string[]>([]);
+
+    function useRecent(query: string): void {
+        draft = query;
+        panelInputEl?.focus();
+    }
+
+    function clearRecent(): void {
+        clearRecentSearches();
+        recentSearches = [];
+    }
+
     function openResult(item: SearchResultItem): void {
+        // Opening a result means the text found something: keep it, as the overlay does.
+        recentSearches = addRecentSearch(searchText);
         const uiItem = transformSearchItem(item, searchText);
         closePanel();
         getItemOpenHandler(uiItem.mediaType)(uiItem, { closeSearch: closePanel });
@@ -609,6 +630,7 @@
 
     function openAllResults(): void {
         const query = searchText;
+        recentSearches = addRecentSearch(query);
         closePanel();
         onopensearch?.(query);
     }
@@ -1044,6 +1066,29 @@
                             {/each}
                         </div>
                     {/if}
+                    <!-- Shared with the search overlay: the same list in both places. -->
+                    {#if recentSearches.length > 0}
+                        <section class="recent" data-testid="home-assistant-recent">
+                            <div class="recent-head">
+                                <h3 class="recent-title">{m.search_recent_searches()}</h3>
+                                <button type="button" class="recent-clear" onclick={clearRecent}>
+                                    {m.search_clear_recent()}
+                                </button>
+                            </div>
+                            {#each recentSearches as recent (recent)}
+                                <button
+                                    type="button"
+                                    class="recent-item"
+                                    onclick={() => useRecent(recent)}>
+                                    <Icon
+                                        src={MagnifyingGlass}
+                                        class="w-4 h-4 shrink-0 text-surface-400"
+                                        aria-hidden="true" />
+                                    <span class="truncate">{recent}</span>
+                                </button>
+                            {/each}
+                        </section>
+                    {/if}
                 {/if}
 
                 {#each messages as message, messageIndex (messageIndex)}
@@ -1143,6 +1188,11 @@
                     event.preventDefault();
                     void send(draft, 'typed');
                 }}>
+                <!-- Search until a conversation starts, then the assistant's mark. -->
+                <Icon
+                    src={messages.length > 0 ? Sparkles : MagnifyingGlass}
+                    class="panel-input-icon w-4 h-4"
+                    aria-hidden="true" />
                 <textarea
                     bind:this={panelInputEl}
                     bind:value={draft}
@@ -1371,6 +1421,63 @@
 
     .turn-spacer {
         flex: none;
+    }
+
+    :global(.panel-input-icon) {
+        flex: none;
+        color: var(--color-surface-400);
+    }
+
+    /* Recent searches: the search overlay's empty-state list, compact. */
+    .recent {
+        display: flex;
+        flex-direction: column;
+        gap: 0.125rem;
+    }
+
+    .recent-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 0.125rem;
+    }
+
+    .recent-title {
+        font-size: 0.75rem;
+        font-weight: 500;
+        color: var(--color-surface-300);
+    }
+
+    .recent-clear {
+        padding: 0.25rem 0.5rem;
+        font-size: 0.75rem;
+        color: var(--color-surface-400);
+    }
+
+    .recent-clear:hover {
+        color: var(--color-surface-50);
+    }
+
+    .recent-item {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        min-width: 0;
+        padding: 0.5rem 0.75rem;
+        border-radius: 0.5rem;
+        text-align: left;
+        font-size: 0.875rem;
+        color: var(--color-surface-200);
+    }
+
+    .recent-item:hover {
+        background: rgb(255 255 255 / 0.05);
+    }
+
+    .recent-item:focus-visible,
+    .recent-clear:focus-visible {
+        outline: 2px solid var(--color-primary-400);
+        outline-offset: -2px;
     }
 
     .panel-chips {

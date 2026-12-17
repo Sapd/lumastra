@@ -10,6 +10,8 @@
         counts?: Record<string, number>;
         hasMore?: Record<string, boolean>;
         centered?: boolean;
+        /** Own padding (the search overlay); false where the host spaces it. */
+        inset?: boolean;
         /** Every source answered: a category without results is dimmed. */
         settled?: boolean;
         ontoggleFilter?: (key: string) => void;
@@ -21,6 +23,7 @@
         counts = {},
         hasMore = {},
         centered = false,
+        inset = true,
         settled = false,
         ontoggleFilter,
         onclearAll,
@@ -29,13 +32,15 @@
 
 <nav
     aria-label={m.search_filtering()}
-    class="flex shrink-0 flex-wrap items-center gap-1.5 px-4 py-3 sm:px-5 {centered
+    class="flex shrink-0 flex-wrap items-center gap-1.5 {inset ? 'px-4 py-3 sm:px-5' : ''} {centered
         ? 'justify-center'
         : ''}">
     <button
         type="button"
         aria-pressed={selectedCategoryFilters.size === 0}
-        onclick={() => onclearAll?.()}>{m.search_all_categories()}</button>
+        onclick={() => onclearAll?.()}>
+        {m.search_all_categories()}
+    </button>
     {#each displayCategories as cat (cat.key)}
         <button
             type="button"
@@ -44,15 +49,16 @@
             aria-pressed={selectedCategoryFilters.has(cat.key)}
             onclick={() => ontoggleFilter?.(cat.key)}>
             <Icon src={cat.icon} class="w-3 h-3 shrink-0 {cat.iconColor}" />
-            <span class="category-label"
-                >{cat.key === 'tvchannel'
+            <span class="category-label">
+                {cat.key === 'tvchannel'
                     ? m.tab_channels()
                     : cat.key === 'livetv_program'
                       ? m.search_tv_guide_compact()
-                      : cat.label}</span>
-            {#if counts[cat.key]}<span class="count"
-                    >{counts[cat.key]}{hasMore[cat.key] ? '+' : ''}</span
-                >{/if}
+                      : cat.label}
+            </span>
+            {#if counts[cat.key]}<span class="count">
+                    {counts[cat.key]}{hasMore[cat.key] ? '+' : ''}
+                </span>{/if}
         </button>
     {/each}
 </nav>

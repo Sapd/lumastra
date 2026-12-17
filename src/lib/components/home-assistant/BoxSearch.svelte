@@ -10,7 +10,9 @@
   the searching, the quick pass and the keyboard.
 -->
 <script lang="ts">
-    import { Icon, Sparkles, MagnifyingGlass } from 'svelte-hero-icons';
+    import { Icon, Sparkles, MagnifyingGlass, ChevronRight } from 'svelte-hero-icons';
+    import SearchFilterBar from '$lib/components/search/SearchFilterBar.svelte';
+    import { getSearchCategory, type SearchCategory } from '$lib/constants/search-categories';
     import * as m from '$lib/paraglide/messages.js';
     import type { SearchResultItem } from '$lib/api/content';
     import type { GroupedProgramSearchResult } from '$lib/schemas/livetv';
@@ -94,21 +96,33 @@
         }),
     );
 
-    function filterLabel(value: SearchFilter): string {
-        switch (value) {
-            case 'all':
-                return m.home_search_filter_all();
-            case 'series':
-                return m.search_series();
-            case 'episode':
-                return m.search_episodes();
-            case 'movie':
-                return m.search_movies();
-            case 'music':
-                return m.search_music();
-            case 'tv':
-                return m.home_search_guide();
-        }
+    /**
+     * The box's filters as the search overlay's categories, so both show the
+     * same chips (icon, colour, label).
+     */
+    const CATEGORY_OF: Record<Exclude<SearchFilter, 'all'>, string> = {
+        series: 'tv',
+        episode: 'episode',
+        movie: 'movie',
+        music: 'music',
+        tv: 'livetv_program',
+    };
+    const FILTER_OF: Record<string, SearchFilter> = Object.fromEntries(
+        Object.entries(CATEGORY_OF).map(([box, key]) => [key, box as SearchFilter]),
+    );
+
+    const categories = $derived(
+        filters
+            .filter((value): value is Exclude<SearchFilter, 'all'> => value !== 'all')
+            .map((value) => getSearchCategory(CATEGORY_OF[value]))
+            .filter((cat): cat is SearchCategory => cat !== undefined),
+    );
+    const selectedCategories = $derived(new Set(filter === 'all' ? [] : [CATEGORY_OF[filter]]));
+
+    function toggleCategory(key: string): void {
+        const next = FILTER_OF[key];
+        if (!next) return;
+        onfilter(next === filter ? 'all' : next);
     }
 
     function onAnswerClick(event: MouseEvent): void {
@@ -187,21 +201,13 @@
         </div>
     {/if}
 
-    <div
-        class="filters"
-        role="group"
-        aria-label={m.home_search_filters()}
-        data-testid="home-assistant-filters">
-        {#each filters as value (value)}
-            <button
-                type="button"
-                class="filter"
-                class:on={value === filter}
-                aria-pressed={value === filter}
-                onclick={() => onfilter(value)}>
-                {filterLabel(value)}
-            </button>
-        {/each}
+    <div class="filters" data-testid="home-assistant-filters">
+        <SearchFilterBar
+            inset={false}
+            selectedCategoryFilters={selectedCategories}
+            displayCategories={categories}
+            ontoggleFilter={toggleCategory}
+            onclearAll={() => onfilter('all')} />
     </div>
 
     {#if rows.length > 0}
@@ -235,6 +241,7 @@
                             </span>
                         {/if}
                     </span>
+                    <Icon src={ChevronRight} class="chevron h-4 w-4" aria-hidden="true" />
                 </li>
             {/each}
         </ul>
@@ -319,26 +326,7 @@
     }
 
     .filters {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.25rem;
-    }
-
-    .filter {
-        height: 1.75rem;
-        padding: 0 0.625rem;
-        border-radius: 0.5rem;
-        font-size: 0.8125rem;
-        color: var(--color-surface-300);
-    }
-
-    .filter:hover {
-        background: rgb(255 255 255 / 0.06);
-    }
-
-    .filter.on {
-        background: rgb(var(--color-primary-500-rgb, 99 102 241) / 0.2);
-        color: var(--color-primary-200);
+        min-width: 0;
     }
 
     .more-episodes {
@@ -352,44 +340,63 @@
         text-decoration: underline;
     }
 
+    /* Headings, rows and chips match the search overlay (SearchEmptyState,
+       SearchResultRow, SearchFilterBar), in the box's compact size. */
     .heading {
         font-size: 0.75rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--color-surface-400);
+        font-weight: 500;
+        color: var(--color-surface-300);
         margin-bottom: -0.25rem;
     }
 
     .results {
         display: flex;
         flex-direction: column;
+        gap: 0.375rem;
     }
 
     .result {
         display: flex;
         align-items: center;
         gap: 0.75rem;
-        padding: 0.375rem 0.5rem;
-        border-radius: 0.5rem;
+        padding: 0.5rem 0.625rem;
+        border-radius: 0.75rem;
+        border: 1px solid rgb(255 255 255 / 0.05);
+        background: rgb(255 255 255 / 0.025);
         cursor: pointer;
+        transition: background-color 150ms ease;
     }
 
     /* Hover is visual only: the picked row (Enter opens it) moves with the
        arrow keys alone, so a mouse resting where the list appears cannot
        turn Enter from "ask" into "open". */
-    .result:hover,
+    .result:hover {
+        background: rgb(255 255 255 / 0.045);
+    }
+
     .result.active {
-        background: rgb(255 255 255 / 0.08);
+        background: rgb(99 102 241 / 0.16);
+        border-color: rgb(129 140 248 / 0.45);
+    }
+
+    .result :global(.chevron) {
+        flex: none;
+        color: var(--color-surface-400);
     }
 
     .thumb {
-        width: 2.25rem;
-        height: 3.25rem;
+        width: 2.5rem;
+        height: 3.75rem;
         flex: none;
-        border-radius: 0.25rem;
+        border-radius: 0.375rem;
         object-fit: cover;
-        background: var(--color-surface-700);
+        background: rgb(255 255 255 / 0.05);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .result {
+            transition: none;
+        }
     }
 
     .footer {

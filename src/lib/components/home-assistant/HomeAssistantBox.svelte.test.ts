@@ -873,6 +873,23 @@ describe('streaming answer', () => {
     });
 });
 
+describe('recent searches', () => {
+    it('shows the searches the overlay keeps and puts one into the input', async () => {
+        localStorage.setItem(
+            'lumastra:recent-searches:v1',
+            JSON.stringify(['Harbour Night', 'Quiet Pines']),
+        );
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        const recent = await screen.findByTestId('home-assistant-recent');
+        expect(recent.textContent).toContain('Harbour Night');
+        await fireEvent.click(screen.getByRole('button', { name: 'Quiet Pines' }));
+        const panel = screen.getByTestId('home-assistant-panel');
+        expect((panel.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Quiet Pines');
+        localStorage.removeItem('lumastra:recent-searches:v1');
+    });
+});
+
 describe('search while typing', () => {
     async function typeInPanel(text: string) {
         render(HomeAssistantBox, { data });
