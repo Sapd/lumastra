@@ -252,12 +252,49 @@ const episodeCode = (season: number | null, episode: number | null): string | nu
  * (so the caller does not cache the result and the text never reads as an
  * empty user) and logs only the section name.
  */
+/**
+ * Sections running at once per build. Each may hold up to two connections (a
+ * few run a pair of queries in parallel), so a build takes at most ~6 of the
+ * pool instead of firing all ~19 queries at once; measured on prod data a
+ * build stays well under a second.
+ */
+export const DOSSIER_SECTION_CONCURRENCY = 3;
+
+/** One gate per build, keyed by that build's failed-section list. */
+const gates = new WeakMap<string[], Gate>();
+
+interface Gate {
+    active: number;
+    waiting: Array<() => void>;
+}
+
+async function acquire(gate: Gate): Promise<void> {
+    if (gate.active < DOSSIER_SECTION_CONCURRENCY) {
+        gate.active += 1;
+        return;
+    }
+    // The releasing section hands its slot over directly (active stays the same).
+    await new Promise<void>((resolve) => gate.waiting.push(resolve));
+}
+
+function release(gate: Gate): void {
+    const next = gate.waiting.shift();
+    if (next) next();
+    else gate.active -= 1;
+}
+
 async function section<T>(
     failed: string[],
     name: string,
     fallback: T,
     run: () => Promise<T>,
 ): Promise<T> {
+    let gate = gates.get(failed);
+    if (!gate) {
+        gate = { active: 0, waiting: [] };
+        gates.set(failed, gate);
+    }
+    await acquire(gate);
     try {
         return await run();
     } catch (err) {
@@ -267,6 +304,8 @@ async function section<T>(
             error: err instanceof Error ? err.message : String(err),
         });
         return fallback;
+    } finally {
+        release(gate);
     }
 }
 
