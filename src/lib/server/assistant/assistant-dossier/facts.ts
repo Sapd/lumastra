@@ -27,8 +27,6 @@ import {
     searchAccessBoundary,
     type SearchAccessContext,
 } from '$lib/server/utils/search-access-context.js';
-import { buildLibraryAccessFilter } from '$lib/server/database/queries/builders/library-access.builder.js';
-import { buildAgeRatingFilter } from '$lib/server/database/queries/builders/age-rating.builder.js';
 import { deniesEverything } from '$lib/server/database/queries/builders/media-access-boundary.js';
 import { listNextAiringForSeries } from '$lib/server/database/queries/series-progress.queries.js';
 import {
@@ -49,6 +47,7 @@ import {
     queryDossierWatchlistRows,
     queryRecentEpisodePlayRows,
     queryRecentMoviePlayRows,
+    dossierAccessFragments,
     type DossierAccessFragments,
     type DossierStartedSeriesRow,
 } from '$lib/server/database/queries/assistant-dossier.queries.js';
@@ -657,10 +656,7 @@ export async function computeDossierFacts(
 
     const limits = DOSSIER_LIMITS[size];
     const tz = appTimezone();
-    const fx: AccessFragments = {
-        lib: (alias) => buildLibraryAccessFilter(sql, access.library, alias),
-        age: (alias) => buildAgeRatingFilter(sql, access.age, alias),
-    };
+    const fx: AccessFragments = dossierAccessFragments(sql, access);
 
     // QUERY BUDGET per build (the calendar is read once, never per series):
     //   compact: preferences 1, habits 1, likes 1, dislikes 1, started series 1,
@@ -798,10 +794,7 @@ export async function loadRecentPlays(
 ): Promise<RecentPlay[]> {
     const access = searchAccessBoundary(accessCtx);
     if (deniesEverything(access)) return [];
-    const fx: AccessFragments = {
-        lib: (alias) => buildLibraryAccessFilter(sql, access.library, alias),
-        age: (alias) => buildAgeRatingFilter(sql, access.age, alias),
-    };
+    const fx: AccessFragments = dossierAccessFragments(sql, access);
     const [movies, episodes] = await Promise.all([
         queryRecentMoviePlayRows(sql, userId, fx, limit),
         // Episodes are judged by their series, like everywhere else.

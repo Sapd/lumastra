@@ -14,6 +14,9 @@
  * @module queries/assistant-dossier
  */
 
+import { buildLibraryAccessFilter } from './builders/library-access.builder.js';
+import { buildAgeRatingFilter } from './builders/age-rating.builder.js';
+import type { MediaAccessBoundary } from './builders/media-access-boundary.js';
 import type postgres from 'postgres';
 
 /** Most single lines one user can delete; a bound on the row, not a product limit. */
@@ -210,6 +213,21 @@ export interface DossierAccessFragments {
     age: (alias: string) => postgres.PendingQuery<postgres.Row[]>;
 }
 
+/**
+ * The caller's library groups and age limit as SQL fragments, for every
+ * dossier query that reads titles. Built here, next to the queries, so the
+ * access check sits in the same module as the SQL it guards.
+ */
+export function dossierAccessFragments(
+    sql: postgres.Sql,
+    access: MediaAccessBoundary,
+): DossierAccessFragments {
+    return {
+        lib: (alias) => buildLibraryAccessFilter(sql, access.library, alias),
+        age: (alias) => buildAgeRatingFilter(sql, access.age, alias),
+    };
+}
+
 /** Pattern a flag's target_id must match before it is cast to uuid. */
 const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 
@@ -375,7 +393,6 @@ export async function queryDossierRatedRows(
     ratingBounds: { like: number; dislike: number },
 ): Promise<DossierRatedRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items, callback-safety/require-has-files-with-active-status
     return sql<DossierRatedRow[]>`
         SELECT mi.id::text AS id, mi.title, mi.media_type, ur.rating::int AS rating
         FROM user_ratings ur
@@ -400,7 +417,6 @@ export async function queryDossierStartedSeriesRows(
     tz: string,
 ): Promise<DossierStartedSeriesRow[]> {
     // access boundary is the caller's `fx` (facts.ts applies the library and age filters to this alias); SQL moved verbatim
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items
     return sql<DossierStartedSeriesRow[]>`
         WITH ep_state AS (
             SELECT season.parent_id AS series_id, ep.season_number, ep.episode_number,
@@ -462,7 +478,6 @@ export async function queryDossierRewatchMovieRows(
     limit: number,
 ): Promise<DossierRewatchRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items, callback-safety/require-has-files-with-active-status
     return sql<DossierRewatchRow[]>`
             SELECT mi.id::text AS id, mi.title, st.watch_count AS times
             FROM user_media_state st
@@ -484,7 +499,6 @@ export async function queryDossierRewatchSeriesRows(
     // A series counts as rewatched when at least three of its episodes were
     // played twice or more; the figure is the median play count of those.
     // access boundary is the caller's `fx` (facts.ts applies the library and age filters to this alias); SQL moved verbatim
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items
     return sql<DossierRewatchRow[]>`
             SELECT mi.id::text AS id, mi.title,
                    percentile_disc(0.5) WITHIN GROUP (ORDER BY st.watch_count)::int AS times
@@ -512,7 +526,6 @@ export async function queryDossierMovieRows(
     // Movies are picked out of the user's state rows FIRST (EXISTS), so the
     // episode rows (most of them) are never joined to media_items twice.
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items, callback-safety/require-has-files-with-active-status
     return sql<DossierMovieRow[]>`
             WITH movie_state AS (
                 SELECT st.* FROM user_media_state st
@@ -547,7 +560,6 @@ export async function queryDossierTypicalMovieMinutesRows(
     fx: DossierAccessFragments,
 ): Promise<DossierTypicalRuntimeRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items, callback-safety/require-has-files-with-active-status
     return sql<DossierTypicalRuntimeRow[]>`
             SELECT (percentile_cont(0.5) WITHIN GROUP (ORDER BY mi.runtime_seconds) / 60)::int AS minutes
             FROM user_media_state st
@@ -568,7 +580,6 @@ export async function queryDossierFinishedMovieRows(
     limit: number,
 ): Promise<DossierDayTitleRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items, callback-safety/require-has-files-with-active-status
     return sql<DossierDayTitleRow[]>`
         SELECT mi.id::text AS id, mi.title,
                to_char(st.last_watched_at AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS day
@@ -591,7 +602,6 @@ export async function queryDossierWatchlistRows(
     limit: number,
 ): Promise<DossierWatchlistRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items, callback-safety/require-has-files-with-active-status
     return sql<DossierWatchlistRow[]>`
         SELECT mi.id::text AS id, mi.title, mi.media_type, COUNT(*) OVER ()::int AS total
         FROM playlists p
@@ -615,7 +625,6 @@ export async function queryDossierFavouriteRows(
     limit: number,
 ): Promise<DossierMediaRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items, callback-safety/require-has-files-with-active-status
     return sql<DossierMediaRow[]>`
         SELECT mi.id::text AS id, mi.title, mi.media_type
         FROM user_media_state st
@@ -637,7 +646,6 @@ export async function queryDossierFlagRows(
     limit: number,
 ): Promise<DossierFlagRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items, callback-safety/require-has-files-with-active-status
     return sql<DossierFlagRow[]>`
         SELECT f.flag_type, mi.id::text AS id, mi.title
         FROM user_media_flags f
@@ -669,7 +677,6 @@ export async function queryDossierMusicArtistRows(
     limit: number,
 ): Promise<DossierMusicArtistRow[]> {
     // access boundary is the caller's `fx` (facts.ts applies the library and age filters to this alias); SQL moved verbatim
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items
     return sql<DossierMusicArtistRow[]>`
             SELECT artist.id::text AS id, artist.title AS name,
                    COUNT(*) FILTER (WHERE mle.was_skipped = false)::int AS plays,
@@ -701,7 +708,6 @@ export async function queryDossierMusicTotalRows(
     windowDays: number,
 ): Promise<DossierMusicTotalsRow[]> {
     // access boundary is the caller's `fx` (facts.ts applies the library and age filters to this alias); SQL moved verbatim
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items
     return sql<DossierMusicTotalsRow[]>`
             SELECT COUNT(*) FILTER (WHERE mle.was_skipped = false)::int AS plays,
                    COUNT(*) FILTER (WHERE mle.was_skipped = true)::int AS skips
@@ -724,7 +730,6 @@ export async function queryDossierLiveTvRows(
     limit: number,
 ): Promise<DossierLiveTvRow[]> {
     // access boundary is the caller's `fx` (facts.ts applies the library and age filters to this alias); SQL moved verbatim
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items
     return sql<DossierLiveTvRow[]>`
         WITH watched AS (
             SELECT lc.id AS channel_id,
@@ -776,7 +781,6 @@ export async function queryRecentMoviePlayRows(
     limit: number,
 ): Promise<DossierRecentMovieRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items, callback-safety/require-has-files-with-active-status
     return sql<DossierRecentMovieRow[]>`
             SELECT mi.id, mi.title, GREATEST(st.last_watched_at, st.last_event_at) AS played_at
             FROM user_media_state st
@@ -797,7 +801,6 @@ export async function queryRecentEpisodePlayRows(
     limit: number,
 ): Promise<DossierRecentEpisodeRow[]> {
     // access boundary is the caller's `fx` (facts.ts applies the library and age filters to this alias); SQL moved verbatim
-    // eslint-disable-next-line callback-safety/no-unscoped-media-items
     return sql<DossierRecentEpisodeRow[]>`
             SELECT series.id, series.title, ep.season_number AS season, ep.episode_number AS episode,
                    GREATEST(st.last_watched_at, st.last_event_at) AS played_at
