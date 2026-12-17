@@ -57,9 +57,13 @@ const maskExempt = (text: string): string => text.replace(EXEMPT, (m) => ' '.rep
 const ENGLISH_IN_GERMAN =
     /(?<![\p{L}-])(?:the|seems|yet|much|however|really|maybe|because|which|would|could|should|your|about|just|very|with|from|have|has|and)(?![\p{L}-])/gu;
 
-/** Words that expose how the answer was found. */
+/**
+ * Words that expose how the answer was found, or that report a failed lookup
+ * in German ("konnte ich gerade nicht abrufen", "Die Suche ergab ...").
+ * Umlaut words sit outside `\b`, which does not treat "Ä" as a letter.
+ */
 const INTERNAL_WORDING =
-    /\b(?:similarity|keyword[- ]match(?:ing)?|fell back|fall(?:ing)? back to|fallback|tool pick|via addon|addon)\b|Similarity|Suchlauf|Stichwort-?Abgleich|Stichwortsuche|Fallback/iu;
+    /\b(?:similarity|keyword[- ]match(?:ing)?|fell back|fall(?:ing)? back to|fallback|tools?|tool pick|via addon|addon|suche ergab|nicht abrufen)\b|Ähnlichkeitssuche|Similarity|Suchlauf|Stichwort-?Abgleich|Stichwortsuche|Fallback/iu;
 
 export type GuardIssue = 'foreign-script' | 'english-in-german' | 'internal-wording';
 

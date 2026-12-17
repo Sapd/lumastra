@@ -17,7 +17,13 @@
     import * as m from '$lib/paraglide/messages.js';
     import type { SearchResultItem } from '$lib/api/content';
     import { transformSearchItem } from '$lib/utils/search/transformers';
-    import { canPlayResult, categoryKeyOf, rowSubtitle } from './box-search';
+    import {
+        canPlayResult,
+        categoryKeyOf,
+        episodeLabel,
+        rowSubtitle,
+        rowTypeLabel,
+    } from './box-search';
 
     interface Props {
         item: SearchResultItem;
@@ -33,6 +39,8 @@
     const subtitle = $derived(rowSubtitle(item));
     const categoryKey = $derived(categoryKeyOf(item));
     const category = $derived(getSearchCategory(categoryKey));
+    const typeLabel = $derived(rowTypeLabel(categoryKey) ?? category?.label);
+    const episodeCode = $derived(episodeLabel(item));
     const typeIcon = $derived(getCategoryIcon(categoryKey));
     const playable = $derived(canPlayResult(item));
     // Video the library has says "Available"; a title it lacks says so, and the
@@ -65,7 +73,10 @@
         <span class="block truncate font-medium">{item.title}</span>
         <span class="meta" data-testid="home-assistant-result-meta">
             <Icon src={typeIcon} class="h-3.5 w-3.5 shrink-0 {category?.iconColor ?? ''}" />
-            {#if category}<span>{category.label}</span>{/if}
+            {#if typeLabel}<span>{typeLabel}</span>{/if}
+            {#if episodeCode}<span aria-hidden="true">·</span><span class="tabular-nums">
+                    {episodeCode}
+                </span>{/if}
             {#if item.year}<span class="tabular-nums">{item.year}</span>{/if}
             {#if availability === 'available'}
                 <span class="badge badge-available">{m.card_available()}</span>

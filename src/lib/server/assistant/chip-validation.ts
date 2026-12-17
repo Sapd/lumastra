@@ -46,11 +46,36 @@ const UMLAUT_SPELLING_RE =
 const ENGLISH_WORD_RE =
     /\b(?:something|anything|tonight|movies?|similar\s+to|show\s+me|recommend(?:ation)?s?|surprise\s+me|the\s+best)\b/iu;
 
+/**
+ * English function words that give away an English chip in German ("Etwas
+ * like Spider-Man"). Lower case only: a capitalised word is part of a title
+ * ("Wo war ich bei The Long Harbour?").
+ */
+const ENGLISH_CHIP_WORD_RE =
+    /(?<![\p{L}\p{N}])(?:like|something|the|and|with|for|what|where|show|new)(?![\p{L}\p{N}])/u;
+
+/**
+ * Spans where English is part of a title: anything in quotes, and the title
+ * after "wie" ("Etwas wie The Lord of the Rings"), which runs over capitalised
+ * words and their connectors and ends at the first other word.
+ */
+const TITLE_SPAN_RE =
+    /[„“"«][^„“”"»]*["”“»]|\b[Ww]ie\s+(?:(?:\p{Lu}[^\s,;:!?()]*|of|the|and|a|an|in|on|at|to|for|with)\s+)*\p{Lu}[^\s,;:!?()]*/gu;
+
+/** An English function word outside the titles of a German chip. */
+const englishOutsideTitles = (text: string): boolean =>
+    ENGLISH_CHIP_WORD_RE.test(text.replace(TITLE_SPAN_RE, ' '));
+
 /** Why a chip is not allowed, or null. `language` enables the language-mix check. */
 export function chipContentProblem(text: string, language?: AnswerLanguage): string | null {
     if (UNANSWERABLE_RE.test(text)) return 'unanswerable';
     if (UMLAUT_SPELLING_RE.test(text)) return 'umlaut-spelling';
-    if (language === 'de' && (ENGLISH_WORD_RE.test(text) || detectMessageLanguage(text) === 'en')) {
+    if (
+        language === 'de' &&
+        (ENGLISH_WORD_RE.test(text) ||
+            englishOutsideTitles(text) ||
+            detectMessageLanguage(text) === 'en')
+    ) {
         return 'mixed-language';
     }
     if (language === 'en' && detectMessageLanguage(text) === 'de') return 'mixed-language';

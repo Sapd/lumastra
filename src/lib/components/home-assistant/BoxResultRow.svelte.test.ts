@@ -43,26 +43,38 @@ describe('BoxResultRow', () => {
         const li = screen.getByRole('option');
         expect(li.textContent).toContain('Quillon');
         expect(li.textContent).toContain('2021');
-        expect(li.textContent).toContain('Movies');
+        expect(li.textContent).toContain('Movie');
+        expect(li.textContent).not.toContain('Movies');
         expect(li.textContent).toContain('Available');
         expect(li.querySelector('svg')).not.toBeNull();
     });
 
-    it('names the episode and its series: "S2 E8 · Series title"', () => {
+    it('shows the singular type and the episode number: "Episode · S1 E7"', () => {
         show(
             row(
                 {
                     title: 'The Lighthouse Bet',
                     context: {
-                        seasonNumber: 2,
-                        episodeNumber: 8,
+                        seasonNumber: 1,
+                        episodeNumber: 7,
                         series: { id: 's', title: 'Long Harbour' },
                     },
                 },
                 'episode',
             ),
         );
-        expect(screen.getByRole('option').textContent).toContain('S2 E8 · Long Harbour');
+        const text = screen.getByRole('option').textContent ?? '';
+        expect(text).toContain('Episode');
+        expect(text).not.toContain('Episodes');
+        expect(text).toContain('S1 E7');
+        expect(text).toContain('Long Harbour');
+    });
+
+    it('uses the singular type for a series', () => {
+        show(row({ title: 'Long Harbour' }, 'series'));
+        const text = screen.getByRole('option').textContent ?? '';
+        expect(text).toContain('Series');
+        expect(text).not.toContain('Movie');
     });
 
     it('Play starts the title without opening the details; the row opens them', async () => {

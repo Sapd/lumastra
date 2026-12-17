@@ -25,6 +25,14 @@ describe('findIssues', () => {
         ['Es seems passend.', 'english-in-german'],
         ['Der Similarity-Suchlauf lief hier über gemeinsame Genres.', 'internal-wording'],
         ['Die Similarity-Suche fiel auf Stichwortsuche zurück.', 'internal-wording'],
+        [
+            'Die Details zur Serie selbst konnte ich gerade nicht abrufen, aber deine Position steht so in deiner Übersicht.',
+            'internal-wording',
+        ],
+        ['Die Suche ergab keinen passenden Titel.', 'internal-wording'],
+        ['Dafür nehme ich das Tool für Serien.', 'internal-wording'],
+        ['Die Ähnlichkeitssuche liefert gemeinsame Genres.', 'internal-wording'],
+        ['Hier greift der Fallback auf die Übersicht.', 'internal-wording'],
     ])('flags %s', (text, issue) => {
         expect(findIssues(text, 'de')).toContain(issue);
     });
@@ -40,6 +48,12 @@ describe('findIssues', () => {
         expect(findIssues('Probier [パラサイト](ref:a1) oder „Таксист“ heute.', 'de')).toEqual([]);
         expect(findIssues('Ich empfehle [The Menu](ref:x) für dich.', 'de')).toEqual([]);
         expect(findIssues('Heute Abend läuft nichts Neues.', 'de')).toEqual([]);
+    });
+
+    it('does not flag a normal German answer about progress', () => {
+        expect(
+            findIssues('Deine Position steht in der Übersicht: Folge 3 von Long Harbour.', 'de'),
+        ).toEqual([]);
     });
 
     it('allows the user script when the user wrote in it', () => {

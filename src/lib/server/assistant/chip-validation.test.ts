@@ -97,4 +97,18 @@ describe('content rules', () => {
     it('drops a German chip in an English set', () => {
         expect(validateChipText('Etwas für den Abend, bitte', 'en')).toBeNull();
     });
+
+    it('drops a German chip with a lower-case English word', () => {
+        expect(validateChipText('Etwas like Spider-Man: Across the Spider-Verse', 'de')).toBeNull();
+    });
+
+    it('keeps English words that are part of a title in a German chip', () => {
+        expect(validateChipText('Etwas wie The Lord of the Rings', 'de')).toBe(
+            'Etwas wie The Lord of the Rings',
+        );
+        expect(validateChipText('Was ist neu in der Bibliothek?', 'de')).toBe(
+            'Was ist neu in der Bibliothek?',
+        );
+        expect(validateChipText('Ähnlich wie "the long harbour"', 'de')).not.toBeNull();
+    });
 });

@@ -424,11 +424,29 @@ export function canPlayResult(item: SearchResultItem): boolean {
     return item.availability?.hasFile ?? item.availability?.isAvailable ?? false;
 }
 
-/** "S2 E8 · Series title" for an episode; the matched alias or author for others. */
-export function rowSubtitle(item: SearchResultItem): string {
-    if (item.type === 'episode') {
-        return [episodeLabel(item), item.context?.series?.title].filter(Boolean).join(' · ');
+/**
+ * The type a row shows, singular: "Movie", "Series", "Episode". Other kinds
+ * keep their category label (undefined here).
+ */
+export function rowTypeLabel(categoryKey: string): string | undefined {
+    switch (categoryKey) {
+        case 'movie':
+            return m.home_assistant_type_movie();
+        case 'tv':
+            return m.home_assistant_type_series();
+        case 'episode':
+            return m.home_assistant_type_episode();
+        default:
+            return undefined;
     }
+}
+
+/**
+ * The series title for an episode (its "S1 E7" sits in the type line, see
+ * `episodeLabel`); the matched alias or author for others.
+ */
+export function rowSubtitle(item: SearchResultItem): string {
+    if (item.type === 'episode') return item.context?.series?.title ?? '';
     return buildSubtitle(item);
 }
 

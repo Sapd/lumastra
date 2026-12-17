@@ -287,7 +287,7 @@ describe('canPlayResult', () => {
 });
 
 describe('rowSubtitle', () => {
-    it('reads "S2 E8 · Series title" for an episode', () => {
+    it('reads the series title for an episode (its number is in the type line)', () => {
         const episode = {
             ...item('The Lighthouse Bet', 'episode'),
             context: {
@@ -296,6 +296,7 @@ describe('rowSubtitle', () => {
                 series: { id: 's', title: 'Long Harbour' },
             },
         } as SearchResultItem;
-        expect(rowSubtitle(episode)).toBe('S2 E8 · Long Harbour');
+        expect(rowSubtitle(episode)).toBe('Long Harbour');
+        expect(episodeLabel(episode)).toBe('S2 E8');
     });
 });
