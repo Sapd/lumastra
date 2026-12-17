@@ -589,3 +589,206 @@ describe('"what is out this week" chip', () => {
         fetchSpy.mockRestore();
     });
 });
+
+describe('opening and closing motion', () => {
+    /**
+     * happy-dom finishes every animation at once, so a close would look
+     * instant. Hold the timed ones (duration > 0) until the test lets go.
+     */
+    function holdAnimations() {
+        type Fake = { onfinish: (() => void) | null; cancel: () => void; effect: unknown };
+        const held: Fake[] = [];
+        const spy = vi
+            .spyOn(Element.prototype, 'animate')
+            .mockImplementation((_keyframes, options) => {
+                const fake: Fake = { onfinish: null, cancel: () => {}, effect: {} };
+                const duration = typeof options === 'number' ? options : (options?.duration ?? 0);
+                if (Number(duration) > 0) held.push(fake);
+                else queueMicrotask(() => fake.onfinish?.());
+                return fake as unknown as Animation;
+            });
+        return {
+            held,
+            restore: () => spy.mockRestore(),
+            async release() {
+                // Finishing one animation can start the next (delay, then main).
+                for (let round = 0; round < 5; round++) {
+                    const batch = held.splice(0);
+                    for (const fake of batch) fake.onfinish?.();
+                    await new Promise((resolve) => setTimeout(resolve, 0));
+                }
+            },
+        };
+    }
+
+    it('keeps the panel mounted while it closes, then removes it, and focus returns to the slot', async () => {
+        const hold = holdAnimations();
+        try {
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            await waitFor(() => expect(layer()).not.toBeNull());
+            await hold.release();
+
+            await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            // The close transition is still running: the layer is still in the DOM.
+            expect(hold.held.length).toBeGreaterThan(0);
+            expect(layer()).not.toBeNull();
+            expect(slot().querySelector('[aria-expanded]')!.getAttribute('aria-expanded')).toBe(
+                'false',
+            );
+            await hold.release();
+            await waitFor(() => expect(layer()).toBeNull());
+            await waitFor(() => expect(document.activeElement).toBe(slotInput()));
+        } finally {
+            hold.restore();
+        }
+    });
+
+    it('gives the empty panel chips a capped stagger index', async () => {
+        const many: HomeAssistantData = {
+            chatbotName: 'Lumi',
+            chips: Array.from({ length: 8 }, (_, i) => ({
+                kind: 'ai' as const,
+                text: `Idea ${i}`,
+            })),
+        };
+        render(HomeAssistantBox, { data: many });
+        await fireEvent.click(slotInput());
+        const chips = (await screen.findByTestId('home-assistant-panel-chips')).querySelectorAll(
+            'button',
+        );
+        const staggers = [...chips].map((c) => c.getAttribute('style'));
+        expect(staggers[0]).toContain('--stagger: 0');
+        expect(staggers[5]).toContain('--stagger: 5');
+        expect(staggers[7]).toContain('--stagger: 5');
+    });
+});
+
+describe('rotating placeholder', () => {
+    const overlays = () => screen.queryAllByTestId('home-assistant-placeholder');
+    const texts = () => overlays().map((o) => o.textContent?.trim());
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
+
+    it('cycles through the chip texts every 4 s, keeps the real placeholder, and stops on focus', async () => {
+        vi.useFakeTimers();
+        render(HomeAssistantBox, { data });
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(texts()).toEqual(['Ask: Continue The Long Harbour']);
+        expect(overlays()[0].getAttribute('aria-hidden')).toBe('true');
+        // The static placeholder stays for assistive technology.
+        expect(slotInput().getAttribute('placeholder')).toBe('Ask anything about your library…');
+
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(texts()).toContain('Ask: A short film tonight');
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(texts()).toContain('Ask: Surprise me');
+
+        // Focus: the overlay goes away and the index no longer moves.
+        slotInput().focus();
+        await fireEvent.focus(slotInput());
+        await vi.advanceTimersByTimeAsync(0);
+        expect(overlays()).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(12_000);
+        await fireEvent.blur(slotInput());
+        await vi.advanceTimersByTimeAsync(0);
+        expect(texts()).toContain('Ask: Surprise me');
+    });
+
+    it('pauses while hovered', async () => {
+        vi.useFakeTimers();
+        render(HomeAssistantBox, { data });
+        await vi.advanceTimersByTimeAsync(0);
+        await fireEvent.mouseEnter(slotInput());
+        await vi.advanceTimersByTimeAsync(12_000);
+        expect(texts()).toEqual(['Ask: Continue The Long Harbour']);
+        await fireEvent.mouseLeave(slotInput());
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(texts()).toContain('Ask: A short film tonight');
+    });
+
+    it('does not rotate with fewer than two chips', async () => {
+        vi.useFakeTimers();
+        render(HomeAssistantBox, { data: { ...data, chips: [data.chips[1]] } });
+        await vi.advanceTimersByTimeAsync(8000);
+        expect(overlays()).toHaveLength(0);
+    });
+
+    it('does not rotate with reduced motion, and keeps the static placeholder visible', async () => {
+        vi.useFakeTimers();
+        vi.stubGlobal(
+            'matchMedia',
+            vi.fn((query: string) => ({
+                matches: query.includes('prefers-reduced-motion'),
+                media: query,
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn(),
+            })),
+        );
+        render(HomeAssistantBox, { data });
+        await vi.advanceTimersByTimeAsync(8000);
+        expect(overlays()).toHaveLength(0);
+        expect(slotInput().classList.contains('placeholder-hidden')).toBe(false);
+    });
+});
+
+describe('visible search process', () => {
+    async function ask() {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        return screen.findByTestId('home-assistant-waiting');
+    }
+
+    it('lists finished tool steps as checked items and clears them when text arrives', async () => {
+        const waiting = await ask();
+        expect(screen.getByTestId('home-assistant-running-light')).not.toBeNull();
+        expect(screen.queryByTestId('home-assistant-steps')).toBeNull();
+
+        sent[0].handlers.onStatus?.({ phase: 'tool', round: 1, tool: 'tv_guide' });
+        await waitFor(() =>
+            expect(screen.getByTestId('home-assistant-step').textContent).toContain(
+                "Checking what's on TV…",
+            ),
+        );
+        sent[0].handlers.onStatus?.({ phase: 'tool', round: 1, tool: 'search_media' });
+        await waitFor(() =>
+            expect(screen.getByTestId('home-assistant-step').textContent).toContain(
+                'Searching your library…',
+            ),
+        );
+        const steps = screen.getByTestId('home-assistant-steps');
+        expect(steps.textContent?.replace(/\s+/g, ' ').trim()).toBe("Checking what's on TV ✓");
+
+        sent[0].handlers.onText?.('Found it.');
+        await waitFor(() => expect(waiting.textContent).toContain('Found it.'));
+        expect(screen.queryByTestId('home-assistant-steps')).toBeNull();
+        expect(screen.queryByTestId('home-assistant-step')).toBeNull();
+        // The running light stops as soon as the answer text arrives.
+        expect(screen.queryByTestId('home-assistant-running-light')).toBeNull();
+        await answer(0, 'Found it.');
+    });
+
+    it('shows cards above the status row without waiting for the text', async () => {
+        const waiting = await ask();
+        sent[0].handlers.onUi?.({
+            type: 'pending_action',
+            id: 'action-2',
+            kind: 'create_request',
+            summary: 'Request Dawn (2024)',
+            display: { titles: ['Dawn (2024)'] },
+            expiresAt: Date.now() + 300_000,
+        });
+        const live = await screen.findByTestId('home-assistant-live-blocks');
+        expect(
+            live.compareDocumentPosition(waiting) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(live.textContent).toContain('Request Dawn (2024)');
+        await answer(0, 'Please confirm.');
+    });
+});

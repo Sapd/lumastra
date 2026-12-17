@@ -13467,6 +13467,7 @@
     "assistant_status_get_lists": "Sehe in deinen Listen nach…",
     "assistant_status_devices": "Sehe nach deinen Geräten…",
     "assistant_status_preparing_action": "Bereite das für dich vor…",
+    "home_assistant_placeholder_chip": "Frag: {text}",
     "assistant_action_confirm": "Bestätigen",
     "assistant_action_cancel": "Abbrechen",
     "assistant_action_undo": "Rückgängig",

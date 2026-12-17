@@ -13467,6 +13467,7 @@
     "assistant_status_get_lists": "Checking your lists…",
     "assistant_status_devices": "Checking your devices…",
     "assistant_status_preparing_action": "Preparing that for you…",
+    "home_assistant_placeholder_chip": "Ask: {text}",
     "assistant_action_confirm": "Confirm",
     "assistant_action_cancel": "Cancel",
     "assistant_action_undo": "Undo",

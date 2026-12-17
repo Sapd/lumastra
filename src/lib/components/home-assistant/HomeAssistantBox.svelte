@@ -24,10 +24,18 @@
 
   Waiting: the model first thinks for a second or three and then the whole
   answer arrives in one burst, so there is an explicit "Thinking…" line from
-  send until the first event, and no typewriter effect.
+  send until the first event, and no typewriter effect. While tools run, the
+  line names the current step and the finished ones stay as small checked
+  items; a thin light runs along the input row until text arrives.
+
+  Motion (box-motion.ts, CSS below): the panel grows out of the slot's rect
+  with `clip-path` (a sheet slide on a phone) and shrinks back on close; the
+  DOM stays until that ends. Only clip-path, transform and opacity move, so the
+  page never shifts. `prefers-reduced-motion` gets opacity fades only.
 -->
 <script lang="ts">
     import { tick } from 'svelte';
+    import { fade } from 'svelte/transition';
     import { page } from '$app/stores';
     import { Icon, Sparkles, PaperAirplane, XMark } from 'svelte-hero-icons';
     import * as m from '$lib/paraglide/messages.js';
@@ -47,6 +55,7 @@
     import { Z } from '$lib/utils/z-index';
     import AssistantMessage from '$lib/components/ai-assistant/AssistantMessage.svelte';
     import AssistantUiBlocks from '$lib/components/ai-assistant/AssistantUiBlocks.svelte';
+    import { BACKDROP_IN_MS, BACKDROP_OUT_MS, REDUCED_MS, panelIn, panelOut } from './box-motion';
     import {
         chipLabel,
         isSafeAssistantHref,
@@ -64,7 +73,17 @@
     const PANEL_ID = 'home-assistant-panel';
     const SLOT_INPUT_ID = 'home-assistant-input';
 
-    type BoxMessage = Message & { uiBlocks?: AssistantUiBlock[] };
+    /** How often the closed slot's placeholder moves on to the next chip. */
+    const PLACEHOLDER_ROTATE_MS = 4000;
+    const PLACEHOLDER_FADE_MS = 300;
+    /** Chips that stagger in; later ones share the last delay. */
+    const MAX_STAGGERED_CHIPS = 6;
+
+    type BoxMessage = Message & {
+        uiBlocks?: AssistantUiBlock[];
+        /** The cards were already on screen while the answer was coming. */
+        blocksShownLive?: boolean;
+    };
 
     let open = $state(false);
     let draft = $state('');
@@ -72,6 +91,13 @@
     let waiting = $state(false);
     /** '' while thinking; a tool line while a tool runs. */
     let statusLine = $state('');
+    /** Tool steps of this answer that have finished, oldest first. */
+    let doneSteps = $state<string[]>([]);
+    let reducedMotion = $state(false);
+    let placeholderIndex = $state(0);
+    let slotHovered = $state(false);
+    let slotFocused = $state(false);
+    let documentHidden = $state(false);
     let streamingText = $state('');
     let liveBlocks = $state<AssistantUiBlock[]>([]);
     let errorText = $state('');
@@ -86,6 +112,19 @@
     const chatbotName = $derived(data.chatbotName);
     const hasRequestPermission = $derived($page.data?.user?.hasRequestPermission !== false);
     const requestsEnabled = $derived($page.data?.features?.requests === true);
+    const rotationTexts = $derived(data.chips.map((chip) => chipLabel(chip)));
+    /** The overlay replaces the native placeholder only where it can rotate. */
+    const overlayShown = $derived(
+        rotationTexts.length >= 2 && !reducedMotion && !open && !slotFocused && draft === '',
+    );
+    const rotating = $derived(overlayShown && !slotHovered && !documentHidden);
+    const placeholderText = $derived(
+        rotationTexts.length > 0
+            ? m.home_assistant_placeholder_chip({
+                  text: rotationTexts[placeholderIndex % rotationTexts.length],
+              })
+            : '',
+    );
     const lastAssistantIndex = $derived(messages.findLastIndex((msg) => msg.role === 'assistant'));
 
     function portal(node: HTMLElement): { destroy: () => void } {
@@ -114,6 +153,23 @@
         panelStyle = `top: ${Math.round(top)}px; left: ${Math.round(rect.left)}px; width: ${Math.round(rect.width)}px; height: ${height}px;`;
     }
 
+    /** A finished step reads "Checking your lists ✓": the ellipsis gives way to the tick. */
+    function finishedLabel(label: string): string {
+        return label.replace(/[….]+$/u, '').trimEnd();
+    }
+
+    /** The current step is done: keep it as a checked item. */
+    function finishCurrentStep(): void {
+        const label = statusLine;
+        statusLine = '';
+        if (label && !doneSteps.includes(label)) doneSteps = [...doneSteps, label];
+    }
+
+    function clearSteps(): void {
+        statusLine = '';
+        doneSteps = [];
+    }
+
     async function openPanel(): Promise<void> {
         if (open) return;
         // A new question starts fresh; a reply still on its way is kept.
@@ -129,13 +185,23 @@
     }
 
     /**
-     * Closing returns focus to the slot's input. Focus alone never opens the
-     * panel (see the slot markup), so this cannot reopen it.
+     * Closing starts the close transition (the panel stays mounted until it
+     * ends); focus returns to the slot's input then, see `onPanelClosed`.
+     * Focus alone never opens the panel (see the slot markup), so this cannot
+     * reopen it.
      */
     function closePanel(): void {
         if (!open) return;
         open = false;
-        void tick().then(() => slotInputEl?.focus());
+    }
+
+    /**
+     * The panel's own focus trap hands focus back to whatever had it before
+     * opening when the panel is removed, which is now after the close
+     * transition. Take it back for the slot's input once that has happened.
+     */
+    function onPanelClosed(): void {
+        queueMicrotask(() => slotInputEl?.focus());
     }
 
     function onPanelKeydown(event: KeyboardEvent): void {
@@ -185,7 +251,7 @@
         draft = '';
         errorText = '';
         waiting = true;
-        statusLine = '';
+        clearSteps();
         streamingText = '';
         liveBlocks = [];
         scrollToEnd();
@@ -198,15 +264,18 @@
                 {
                     onStatus: (status) => {
                         if (status.phase === 'tool') {
-                            statusLine = toolStatusLabel(status.tool ?? '');
+                            const label = toolStatusLabel(status.tool ?? '');
+                            if (label !== statusLine) finishCurrentStep();
+                            statusLine = label;
                         } else {
                             // A new model round: earlier text was a preamble.
-                            statusLine = '';
+                            finishCurrentStep();
                             streamingText = '';
                         }
                     },
                     onText: (delta) => {
-                        statusLine = '';
+                        // The answer is coming: the search is over.
+                        clearSteps();
                         streamingText += delta;
                         scrollToEnd();
                     },
@@ -215,7 +284,8 @@
                         finished = true;
                         // Blocks were rendered as they arrived; a non-streaming
                         // answer delivers them here instead.
-                        const blocks = liveBlocks.length > 0 ? liveBlocks : (done.uiBlocks ?? []);
+                        const liveShown = liveBlocks.length > 0;
+                        const blocks = liveShown ? liveBlocks : (done.uiBlocks ?? []);
                         if (liveBlocks.length === 0) {
                             for (const block of done.uiBlocks ?? []) handleBlock(block);
                         }
@@ -228,6 +298,7 @@
                                 content: done.response,
                                 timestamp: new Date(),
                                 recommendedMovies: movies,
+                                blocksShownLive: liveShown,
                                 uiBlocks:
                                     hasCards || movies.length === 0
                                         ? blocks
@@ -258,7 +329,7 @@
             if (!aborted) errorText = m.home_assistant_error();
         } finally {
             waiting = false;
-            statusLine = '';
+            clearSteps();
             streamingText = '';
             liveBlocks = [];
             abortController = null;
@@ -375,6 +446,36 @@
     });
 
     $effect(() => () => abortController?.abort());
+
+    // Reduced motion: no rotating placeholder (and no grow, see box-motion.ts).
+    $effect(() => {
+        if (typeof window.matchMedia !== 'function') return;
+        const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+        reducedMotion = query.matches;
+        const onChange = (event: MediaQueryListEvent): void => {
+            reducedMotion = event.matches;
+        };
+        query.addEventListener?.('change', onChange);
+        return () => query.removeEventListener?.('change', onChange);
+    });
+
+    $effect(() => {
+        const onVisibility = (): void => {
+            documentHidden = document.hidden;
+        };
+        onVisibility();
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => document.removeEventListener('visibilitychange', onVisibility);
+    });
+
+    // Moves on every few seconds while the field is idle, empty and in view.
+    $effect(() => {
+        if (!rotating) return;
+        const timer = setInterval(() => {
+            placeholderIndex = (placeholderIndex + 1) % rotationTexts.length;
+        }, PLACEHOLDER_ROTATE_MS);
+        return () => clearInterval(timer);
+    });
 </script>
 
 <!-- The slot: in the page flow, fixed height, identical open or closed. -->
@@ -384,19 +485,39 @@
     </label>
     <div class="slot-input-row">
         <Icon src={Sparkles} class="w-5 h-5 text-primary-400 shrink-0" aria-hidden="true" />
-        <textarea
-            id={SLOT_INPUT_ID}
-            bind:this={slotInputEl}
-            bind:value={draft}
-            rows="1"
-            maxlength={MAX_MESSAGE_LENGTH}
-            placeholder={m.home_assistant_placeholder()}
-            aria-haspopup="dialog"
-            aria-controls={PANEL_ID}
-            class="slot-input"
-            onclick={() => void openPanel()}
-            oninput={() => void openPanel()}
-            onkeydown={onSlotKeydown}></textarea>
+        <div class="slot-input-wrap">
+            <textarea
+                id={SLOT_INPUT_ID}
+                bind:this={slotInputEl}
+                bind:value={draft}
+                rows="1"
+                maxlength={MAX_MESSAGE_LENGTH}
+                placeholder={m.home_assistant_placeholder()}
+                aria-haspopup="dialog"
+                aria-controls={PANEL_ID}
+                class="slot-input"
+                class:placeholder-hidden={overlayShown}
+                onclick={() => void openPanel()}
+                oninput={() => void openPanel()}
+                onkeydown={onSlotKeydown}
+                onfocus={() => (slotFocused = true)}
+                onblur={() => (slotFocused = false)}
+                onmouseenter={() => (slotHovered = true)}
+                onmouseleave={() => (slotHovered = false)}></textarea>
+            {#if overlayShown}
+                <!-- A native placeholder cannot cross-fade. The real one stays for screen readers. -->
+                {#key placeholderIndex}
+                    <span
+                        class="slot-placeholder"
+                        aria-hidden="true"
+                        data-testid="home-assistant-placeholder"
+                        in:fade={{ duration: PLACEHOLDER_FADE_MS }}
+                        out:fade={{ duration: PLACEHOLDER_FADE_MS }}>
+                        {placeholderText}
+                    </span>
+                {/key}
+            {/if}
+        </div>
         <button
             type="button"
             class="slot-send"
@@ -431,6 +552,8 @@
             class="home-assistant-backdrop"
             aria-label={m.home_assistant_close()}
             tabindex="-1"
+            in:fade={{ duration: reducedMotion ? REDUCED_MS : BACKDROP_IN_MS }}
+            out:fade={{ duration: reducedMotion ? REDUCED_MS : BACKDROP_OUT_MS }}
             onclick={closePanel}></button>
         <div
             id={PANEL_ID}
@@ -441,6 +564,9 @@
             aria-label={m.home_assistant_panel_label({ name: chatbotName })}
             tabindex="-1"
             use:trapFocus
+            in:panelIn={{ slot: slotEl }}
+            out:panelOut={{ slot: slotEl }}
+            onoutroend={onPanelClosed}
             onkeydown={onPanelKeydown}
             data-testid="home-assistant-panel">
             <header class="panel-header">
@@ -479,6 +605,10 @@
                                 <button
                                     type="button"
                                     class="slot-chip"
+                                    style="--stagger: {Math.min(
+                                        chipIndex,
+                                        MAX_STAGGERED_CHIPS - 1,
+                                    )}"
                                     onclick={() => chooseChip(chip)}>
                                     {chipLabel(chip)}
                                 </button>
@@ -488,13 +618,15 @@
                 {/if}
 
                 {#each messages as message, messageIndex (messageIndex)}
-                    <AssistantMessage
-                        {message}
-                        username={$page.data?.user?.username}
-                        {chatbotName}
-                        onmovieClick={handleMovieClick} />
+                    <div class="panel-enter">
+                        <AssistantMessage
+                            {message}
+                            username={$page.data?.user?.username}
+                            {chatbotName}
+                            onmovieClick={handleMovieClick} />
+                    </div>
                     {#if message.uiBlocks?.length}
-                        <div class="panel-blocks">
+                        <div class="panel-blocks" class:panel-enter={!message.blocksShownLive}>
                             <AssistantUiBlocks
                                 blocks={message.uiBlocks}
                                 {hasRequestPermission}
@@ -508,19 +640,11 @@
                 {/each}
 
                 {#if waiting}
-                    <!-- Announced once when it settles, not token by token. -->
-                    <div class="panel-waiting" role="status" data-testid="home-assistant-waiting">
-                        {#if streamingText}
-                            <p class="whitespace-pre-wrap break-words">{streamingText}</p>
-                        {:else}
-                            <p class="text-surface-300 flex items-center gap-2">
-                                <span class="thinking-dot" aria-hidden="true"></span>
-                                {statusLine || m.assistant_status_thinking()}
-                            </p>
-                        {/if}
-                    </div>
                     {#if liveBlocks.length > 0}
-                        <div class="panel-blocks">
+                        <!-- Cards show as they arrive, above the status row, without waiting for text. -->
+                        <div
+                            class="panel-blocks panel-enter"
+                            data-testid="home-assistant-live-blocks">
                             <AssistantUiBlocks
                                 blocks={liveBlocks}
                                 {hasRequestPermission}
@@ -530,6 +654,31 @@
                                 onmovieclick={handleMovieClick} />
                         </div>
                     {/if}
+                    <!-- Announced once when it settles, not token by token. -->
+                    <div class="panel-waiting" role="status" data-testid="home-assistant-waiting">
+                        {#if streamingText}
+                            <p class="whitespace-pre-wrap break-words">{streamingText}</p>
+                        {:else}
+                            <div class="panel-status" data-testid="home-assistant-status">
+                                {#if doneSteps.length > 0}
+                                    <ul class="panel-steps" data-testid="home-assistant-steps">
+                                        {#each doneSteps as step (step)}
+                                            <li class="panel-step">
+                                                {finishedLabel(step)}
+                                                <span aria-hidden="true">✓</span>
+                                            </li>
+                                        {/each}
+                                    </ul>
+                                {/if}
+                                <p class="text-surface-300 flex items-center gap-2">
+                                    <span class="thinking-dot" aria-hidden="true"></span>
+                                    <span class="status-current" data-testid="home-assistant-step">
+                                        {statusLine || m.assistant_status_thinking()}
+                                    </span>
+                                </p>
+                            </div>
+                        {/if}
+                    </div>
                 {/if}
 
                 {#if errorText}
@@ -560,6 +709,13 @@
                     disabled={waiting || !draft.trim()}>
                     <Icon src={PaperAirplane} class="w-5 h-5" aria-hidden="true" />
                 </button>
+                {#if waiting && !streamingText}
+                    <!-- Runs along the bottom border until the answer text arrives. -->
+                    <span
+                        class="running-light"
+                        aria-hidden="true"
+                        data-testid="home-assistant-running-light"></span>
+                {/if}
             </form>
         </div>
     </div>
@@ -592,6 +748,32 @@
     .slot-input-row:focus-within,
     .panel-input-row:focus-within {
         border-color: var(--color-primary-500);
+    }
+
+    .slot-input-wrap {
+        position: relative;
+        flex: 1;
+        min-width: 0;
+    }
+
+    .slot-input-wrap .slot-input {
+        width: 100%;
+    }
+
+    /* The rotating hint sits over the input; clicks go through to the input. */
+    .slot-placeholder {
+        position: absolute;
+        inset: 0;
+        line-height: 1.5rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        pointer-events: none;
+        color: var(--color-surface-400);
+    }
+
+    .slot-input.placeholder-hidden::placeholder {
+        color: transparent;
     }
 
     .slot-input {
@@ -668,6 +850,12 @@
         cursor: default;
     }
 
+    @supports (backdrop-filter: blur(1px)) {
+        .home-assistant-backdrop {
+            backdrop-filter: blur(4px);
+        }
+    }
+
     .home-assistant-panel {
         position: fixed;
         display: flex;
@@ -715,6 +903,116 @@
         min-height: 1.5rem;
     }
 
+    .panel-status {
+        display: flex;
+        flex-direction: column;
+        gap: 0.375rem;
+    }
+
+    .panel-steps {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.25rem 0.5rem;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+    }
+
+    .panel-step {
+        font-size: 0.75rem;
+        padding: 0.125rem 0.5rem;
+        border-radius: 9999px;
+        border: 1px solid var(--color-surface-700);
+        color: var(--color-surface-400);
+    }
+
+    .panel-step span {
+        color: var(--color-success-400, var(--color-primary-400));
+    }
+
+    /* A light sweeps over the current step. A moving overlay, not an animated
+       gradient, so only transform changes. */
+    .status-current {
+        position: relative;
+        overflow: hidden;
+    }
+
+    .status-current::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.22), transparent);
+        transform: translateX(-100%);
+        animation: home-assistant-shimmer 1.6s ease-in-out infinite;
+    }
+
+    @keyframes home-assistant-shimmer {
+        to {
+            transform: translateX(100%);
+        }
+    }
+
+    /* The thin running light under the input row while waiting. */
+    .panel-input-row {
+        position: relative;
+    }
+
+    .running-light {
+        position: absolute;
+        left: 0.75rem;
+        right: 0.75rem;
+        bottom: -1px;
+        height: 2px;
+        overflow: hidden;
+        pointer-events: none;
+    }
+
+    .running-light::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        width: 30%;
+        background: linear-gradient(90deg, transparent, var(--color-primary-400), transparent);
+        transform: translateX(-100%);
+        animation: home-assistant-run 1.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+
+    @keyframes home-assistant-run {
+        to {
+            transform: translateX(334%);
+        }
+    }
+
+    /* Chips and new blocks fade up; streaming text never does. */
+    .panel-chips .slot-chip {
+        animation: home-assistant-rise 200ms cubic-bezier(0.2, 0, 0, 1) both;
+        animation-delay: calc(120ms + var(--stagger, 0) * 30ms);
+    }
+
+    .panel-enter {
+        animation: home-assistant-enter 180ms cubic-bezier(0.2, 0, 0, 1) both;
+    }
+
+    @keyframes home-assistant-rise {
+        from {
+            opacity: 0;
+            transform: translateY(4px);
+        }
+    }
+
+    @keyframes home-assistant-enter {
+        from {
+            opacity: 0;
+            transform: translateY(6px);
+        }
+    }
+
+    @keyframes home-assistant-fade {
+        from {
+            opacity: 0;
+        }
+    }
+
     .thinking-dot {
         width: 0.5rem;
         height: 0.5rem;
@@ -734,8 +1032,21 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .thinking-dot {
+        .thinking-dot,
+        .status-current::after,
+        .running-light::before {
             animation: none;
+        }
+
+        .running-light::before {
+            width: 100%;
+            transform: none;
+            opacity: 0.6;
+        }
+
+        .panel-chips .slot-chip,
+        .panel-enter {
+            animation: home-assistant-fade 120ms linear both;
         }
     }
 </style>
