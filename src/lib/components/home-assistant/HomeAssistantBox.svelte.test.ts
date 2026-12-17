@@ -504,6 +504,24 @@ describe('UI blocks', () => {
         expect(sent[1].payload.message).toBe('Something shorter?');
         expect(sent[1].payload.origin).toBe('chip');
     });
+
+    it('offers the homepage chips again under a settled answer, minus what was asked', async () => {
+        await ask();
+        expect(screen.queryByTestId('home-assistant-thread-chips')).toBeNull();
+        sent[0].handlers.onUi?.({ type: 'followups', chips: ['A short film tonight'] });
+        await answer(0, 'x');
+        const row = await screen.findByTestId('home-assistant-thread-chips');
+        const labels = [...row.querySelectorAll('button')].map((b) => b.textContent?.trim());
+        // "Surprise me" was the question, "A short film tonight" is already a follow-up.
+        expect(labels).not.toContain('Surprise me');
+        expect(labels).not.toContain('A short film tonight');
+        expect(labels).toHaveLength(1);
+        await fireEvent.click(row.querySelector('button')!);
+        await waitFor(() => expect(sent).toHaveLength(2));
+        expect(sent[1].payload.origin).toBe('chip');
+        // While the next answer is on its way the row is gone.
+        expect(screen.queryByTestId('home-assistant-thread-chips')).toBeNull();
+    });
 });
 
 describe('answered chips', () => {

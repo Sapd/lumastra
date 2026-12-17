@@ -16,6 +16,10 @@
     import AssistantUiBlocks from '$lib/components/ai-assistant/AssistantUiBlocks.svelte';
     import BoxAnswer from './BoxAnswer.svelte';
     import { answerMovies, finishedLabel, type AssistantChat } from './assistant-chat.svelte.js';
+    import type { HomeChip } from '$lib/schemas/assistant-ui.js';
+    import { chipLabel } from '$lib/components/ai-assistant/assistant-ui-text.js';
+    import { dragScroll } from '$lib/actions/drag-scroll';
+    import { threadChips } from './thread-chips';
 
     interface Props {
         chat: AssistantChat;
@@ -28,6 +32,9 @@
         onmovieclick: (detail: { movie: RecommendedMovie }) => void;
         onstop: () => void;
         onretry: () => void;
+        /** The homepage's suggestion chips, offered again under the latest answer. */
+        chips?: readonly HomeChip[];
+        onchip?: (chip: HomeChip) => void;
     }
     let {
         chat,
@@ -40,11 +47,25 @@
         onmovieclick,
         onstop,
         onretry,
+        chips = [],
+        onchip,
     }: Props = $props();
 
     const lastAssistantIndex = $derived(
         chat.messages.findLastIndex((msg) => msg.role === 'assistant'),
     );
+
+    // Under the latest answer once it has settled: the homepage chips, minus
+    // what this conversation asked and what the answer's follow-ups offer.
+    const moreChips = $derived.by(() => {
+        const last = chat.messages.at(-1);
+        if (!onchip || chat.waiting || chat.errorText || last?.role !== 'assistant') return [];
+        const asked = chat.messages.filter((msg) => msg.role === 'user').map((msg) => msg.content);
+        const followups = (last.uiBlocks ?? []).flatMap((block) =>
+            block.type === 'followups' ? block.chips : [],
+        );
+        return threadChips(chips, chipLabel, asked, followups);
+    });
 </script>
 
 {#each chat.messages as message, messageIndex (messageIndex)}
@@ -137,6 +158,21 @@
     {/if}
 {/if}
 
+{#if moreChips.length > 0}
+    <div
+        class="thread-chips"
+        role="group"
+        aria-label={m.home_assistant_suggestions()}
+        data-testid="home-assistant-thread-chips"
+        use:dragScroll>
+        {#each moreChips as item (item.label)}
+            <button type="button" class="thread-chip" onclick={() => onchip?.(item.chip)}>
+                {item.label}
+            </button>
+        {/each}
+    </div>
+{/if}
+
 {#if chat.errorText}
     <p class="text-warning-400 text-sm flex flex-wrap items-center gap-3" role="alert">
         <span>{chat.errorText}</span>
@@ -161,6 +197,86 @@
 {/if}
 
 <style>
+    /* The homepage chips under an answer: one row, quieter than the
+       answer's own follow-ups, draggable like the slot's row. */
+    .thread-chips {
+        display: flex;
+        flex-wrap: nowrap;
+        gap: 0.5rem;
+        margin-top: 0.25rem;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: none;
+        animation: thread-chips-in 240ms ease-out both;
+    }
+
+    .thread-chips::-webkit-scrollbar {
+        display: none;
+    }
+
+    .thread-chips:global([data-overflow-end]) {
+        mask-image: linear-gradient(to right, #000 calc(100% - 3rem), transparent);
+    }
+
+    .thread-chips:global([data-overflow-start]) {
+        mask-image: linear-gradient(to right, transparent, #000 3rem);
+    }
+
+    .thread-chips:global([data-overflow-start][data-overflow-end]) {
+        mask-image: linear-gradient(
+            to right,
+            transparent,
+            #000 3rem,
+            #000 calc(100% - 3rem),
+            transparent
+        );
+    }
+
+    .thread-chips:global([data-dragging]) {
+        cursor: grabbing;
+        user-select: none;
+    }
+
+    .thread-chip {
+        flex: none;
+        height: 2rem;
+        padding: 0 0.75rem;
+        border-radius: 9999px;
+        border: 1px dashed var(--color-surface-600);
+        background: transparent;
+        color: var(--color-surface-300);
+        font-size: 0.8125rem;
+        white-space: nowrap;
+    }
+
+    .thread-chip:hover {
+        color: var(--color-surface-50);
+        border-style: solid;
+    }
+
+    .thread-chip:focus-visible {
+        outline: 2px solid var(--color-primary-400);
+        outline-offset: 2px;
+    }
+
+    @media (pointer: coarse) {
+        .thread-chip {
+            height: 2.75rem;
+        }
+    }
+
+    @keyframes thread-chips-in {
+        from {
+            opacity: 0;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .thread-chips {
+            animation: none;
+        }
+    }
+
     /* The question of a turn: a compact pill on the right. */
     .box-question {
         align-self: flex-end;

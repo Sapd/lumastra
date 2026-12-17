@@ -611,7 +611,9 @@
                     onrequest={cards.request}
                     onmovieclick={cards.open}
                     onstop={() => chat.stopWaiting()}
-                    onretry={retryLast} />
+                    onretry={retryLast}
+                    chips={data.chips}
+                    onchip={(chip) => chooseChip(chip)} />
             </div>
 
             {#if search.stripShown}
