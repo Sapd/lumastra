@@ -49,6 +49,10 @@ const DAY_SECONDS = 24 * 60 * 60;
 const HISTORY_TITLES = 20;
 const RATED_TITLES = 10;
 const MAX_QUEUE = 50;
+/** Model calls per generation: a set that validation empties is asked for once more. */
+const CHIP_ATTEMPTS = 2;
+/** An empty set is kept this long only, so one bad sample does not cost the whole day. */
+const EMPTY_TTL_MS = 30 * 60 * 1000;
 
 interface CachedAiChips {
     chips: string[];
@@ -204,26 +208,38 @@ export async function generateAiChips(
     const genres = topGenres(rated);
     const language: AnswerLanguage = args.locale === 'de' ? 'de' : 'en';
     const provider = deps.provider ?? getChatProvider();
-    const result = await provider.createChat({
-        system: SYSTEM_PROMPT,
-        messages: [
-            {
-                role: 'user',
-                content: `Language: ${language === 'de' ? 'German' : 'English'}\nTop genres: ${genres.length > 0 ? genres.join(', ') : 'unknown'}\nLive TV: ${args.accessCtx.liveTvAllowed ? 'yes' : 'no'}\n${fenceUntrusted('taste_data', lines.join('\n'))}`,
-            },
-        ],
-        maxOutputTokens: 400,
-        suppressThinking: true,
-    });
     // Titles only as given: the model translates them and invents new ones.
     const given = [
         ...watched.map((row) => row.title),
         ...rated.slice(0, RATED_TITLES).map((row) => row.title),
     ].map((title) => untrustedInline(title, 80));
-    return chipsAboutKnownTitles(
-        validateChips(parseChipArray(result.text), AI_CHIPS_MAX, language),
-        given,
-    );
+    // One unlucky sample (a set that is all English for a German user, a
+    // translated title in every chip) leaves nothing after validation, and an
+    // empty set is stored for the day: ask once more before settling for it.
+    for (let attempt = 1; attempt <= CHIP_ATTEMPTS; attempt++) {
+        const result = await provider.createChat({
+            system: SYSTEM_PROMPT,
+            messages: [
+                {
+                    role: 'user',
+                    content: `Language: ${language === 'de' ? 'German' : 'English'}\nTop genres: ${genres.length > 0 ? genres.join(', ') : 'unknown'}\nLive TV: ${args.accessCtx.liveTvAllowed ? 'yes' : 'no'}\n${fenceUntrusted('taste_data', lines.join('\n'))}`,
+                },
+            ],
+            maxOutputTokens: 400,
+            suppressThinking: true,
+        });
+        const parsed = parseChipArray(result.text);
+        const valid = validateChips(parsed, AI_CHIPS_MAX, language);
+        const chips = chipsAboutKnownTitles(valid, given);
+        if (chips.length > 0) return chips;
+        logger.warn('AI chips: every suggestion was rejected', {
+            attempt,
+            language,
+            parsed: Array.isArray(parsed) ? parsed.length : null,
+            valid: valid.length,
+        });
+    }
+    return [];
 }
 
 // ---------------------------------------------------------------------------
@@ -243,14 +259,14 @@ async function runJob(job: Job): Promise<void> {
     );
     if (!allowance.allowed) return;
     const chips = await generateAiChips(job);
-    // An empty set is stored too: it marks today as done, so a user without
-    // history (or a model that answers badly) is not retried on every visit.
+    // An empty set is stored too, briefly: a user without history (or a model
+    // that answers badly) is not retried on every visit.
     await cacheManager
         .for(CACHE_NAMESPACES.assistantHomeChips)
         .set(
             cacheKey(job.userId, job.accessCtx),
             { chips, fingerprint: job.fingerprint, day: today() } satisfies CachedAiChips,
-            CACHE_TTL_MS,
+            chips.length > 0 ? CACHE_TTL_MS : EMPTY_TTL_MS,
             String(job.userId),
         );
 }

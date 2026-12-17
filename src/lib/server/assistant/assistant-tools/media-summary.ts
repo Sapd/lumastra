@@ -88,6 +88,7 @@ export function toMediaSummary(row: AssistantMovieRow): AssistantToolMediaSummar
         // Whether THIS user has already watched the title. Lets the model avoid
         // presenting a seen title as a fresh discovery (null → treated as false).
         watched: Boolean(row.watched),
+        ...(row.in_progress ? { inProgress: true } : {}),
     };
 }
 

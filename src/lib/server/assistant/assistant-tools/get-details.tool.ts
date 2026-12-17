@@ -49,6 +49,7 @@ export const getDetailsTool: AssistantTool<GetDetailsArgs> = {
             // film/series won trigram similarity, and the film's details were
             // then described as the series'.
             limit: args.mediaType ? 5 : 1,
+            userId: ctx.userId,
             access: searchAccessBoundary(ctx.accessCtx),
         });
         const match: AssistantMovieRow | undefined = args.mediaType

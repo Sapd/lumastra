@@ -356,3 +356,31 @@ describe('generateAiChips prompt and filtering', () => {
         expect(req.messages[0].content).toContain('Live TV: yes');
     });
 });
+
+describe('an unlucky first sample', () => {
+    const germanArgs = { ...args, locale: 'de' };
+
+    it('asks once more when validation empties the first set', async () => {
+        const first = '["Something like The Long Harbour","What is new for me?"]';
+        const second = '["Etwas wie The Long Harbour","Wo war ich bei The Long Harbour?"]';
+        const createChat = vi
+            .fn()
+            .mockResolvedValueOnce({ text: first, toolCalls: [], providerRaw: {}, usage: {} })
+            .mockResolvedValueOnce({ text: second, toolCalls: [], providerRaw: {}, usage: {} });
+        const provider = { createChat } as unknown as ChatProvider;
+        await expect(generateAiChips(germanArgs, { provider })).resolves.toEqual([
+            'Etwas wie The Long Harbour',
+            'Wo war ich bei The Long Harbour?',
+        ]);
+        expect(createChat).toHaveBeenCalledTimes(2);
+    });
+
+    it('gives up after two attempts and keeps an empty set for half an hour only', async () => {
+        const { provider, createChat } = providerAnswering('["Something like The Long Harbour"]');
+        getProvider.mockReturnValue(provider);
+        scheduleAiChips({ ...germanArgs });
+        await aiChipsIdle();
+        expect(createChat).toHaveBeenCalledTimes(2);
+        expect(cacheSet.mock.calls[0][2]).toBe(30 * 60 * 1000);
+    });
+});

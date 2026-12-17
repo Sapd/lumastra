@@ -966,5 +966,7 @@ export const assistantToolMediaSummarySchema = z.object({
     canRequest: z.boolean(),
     /** Whether the calling user has already watched this title. */
     watched: z.boolean(),
+    /** A series the user started but has not finished: offer it as "continue", never as new. */
+    inProgress: z.boolean().optional(),
 });
 export type AssistantToolMediaSummary = z.infer<typeof assistantToolMediaSummarySchema>;

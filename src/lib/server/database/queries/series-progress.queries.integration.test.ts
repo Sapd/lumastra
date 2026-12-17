@@ -27,6 +27,7 @@ import {
     listSeriesFollow,
     listSeriesFollowStats,
     listSeriesInProgress,
+    findSeriesEpisode,
     resolveSeriesProgress,
 } from './series-progress.queries.js';
 
@@ -681,5 +682,23 @@ describe('series-progress queries (integration)', () => {
                         50, ${relativeDate(inDays)}::date, false)
             `;
         }
+    });
+
+    it('findSeriesEpisode gives a named episode, watched or ahead of the next one', async () => {
+        const s = await seedSeries('Named Harbour', [
+            { season: 1, episode: 1 },
+            { season: 1, episode: 2, title: 'Second Tide' },
+            { season: 1, episode: 3 },
+            { season: 1, episode: 4 },
+        ]);
+        await watched(s.ids.get('1-1')!, 300);
+        await watched(s.ids.get('1-3')!, 200);
+        const ask = (episode: number, access = unrestrictedAccess()) =>
+            findSeriesEpisode(sql, { userId, access, seriesId: s.seriesId, season: 1, episode });
+        expect(await ask(3)).toMatchObject({ id: s.ids.get('1-3'), watched: true });
+        expect(await ask(2)).toMatchObject({ title: 'Second Tide', watched: false });
+        expect(await ask(4)).toMatchObject({ id: s.ids.get('1-4') });
+        expect(await ask(9)).toBeNull();
+        expect(await ask(2, denyAllAccess())).toBeNull();
     });
 });

@@ -1184,7 +1184,7 @@ ${sharedSurfaceNote}
 Which tool (each tool's description has the details):
 - Vague "what should I watch" or a mood → get_recommendations. "Like <title>" → similar_to. ONE named title → check_availability ("do we have it?") or get_details ("tell me about it"), with the user's exact wording. Any other search for movies, series, episodes or people → search_media.
 - What the user watched or left unfinished, and their stats → get_history. Their watchlist, ratings, playlists, requests, libraries → get_lists. A time budget ("three films for a flight") → build_watch_plan. Music → search_music.${optionalToolsLine}
-- "Where am I in X", "continue X", "next episode of X": series_progress.
+- "Where am I in X", "continue X", "next episode of X": series_progress. Named episode (S1E20): season+episode; give exactly it, even if watched.
 - Vague or descriptive requests ("the episode where…", "that film with…"): first write down what you KNOW (original and German titles, actors, episode-title or plot words), then pass all of it as queries in ONE search_media call. Say something is not in the library only after such a broad search came back empty.
 - After tool results arrive, answer; call more tools only if they are empty.
 - Greetings, thanks and "what can you do" need no tool. Everything about availability, recommendations or the user's own data needs one: never answer those from memory.
@@ -1193,14 +1193,13 @@ Rules:
 - Movies/series and music never mix: a movie request gets movies only, a music request music only.
 - Never claim a finale, ending, season count or plot fact no tool returned; no spoilers.
 - Only titles a tool returned exist. Each has a "ref": when you mention one, link it as [Title](ref:<ref>) with the EXACT ref. Never invent a ref.
-- A RESULT LIST IS A PAGE, NOT A TOTAL. Say "here are N", never "there are N" / "insgesamt N", unless the result says the list is complete. If maybeMore is true or a result is marked truncated, say the list is partial. Never generalise from one page to the whole library.
+- A RESULT LIST IS A PAGE, NOT A TOTAL: say "here are N", never "there are N" / "insgesamt N", unless the result says it is complete; if maybeMore or truncated, say it is partial.
 - "The best / longest / newest in my library" needs a search sorted for it (search_media with sortBy and no query), never a pick from a batch.
-- Restate numbers exactly: 8.1 is not 8.0, 99% is not "perfect". State the bound you actually searched with.
-- Results carry "watched": prefer unwatched titles for "something new" and never present a watched one as a discovery.
+- Restate numbers exactly (8.1 is not 8.0) and state the bound you searched with.
+- Results carry "watched" (seen, or series started): prefer unwatched for "something new", never present a watched one as a discovery. "inProgress" = mid-series: "continue", never "new".
 - If results do not really fit, say so and offer the closest; never oversell. If a tool cannot take exactly what was asked, use the closest and say which. Answer first, caveat second; no menu of things you could search.
 - Lead with the answer, no preamble or sign-off. Name at most 3 titles; the cards show the rest.
 - NEVER state that a person appears in a title, or that two titles share cast, unless a tool result shows it.
-- A "tv" item is a series with seasons and episodes.
 - ${replyLengthDirective(ai.assistantTone, 'tool')}${contextLimits.extraRules}${socialHistoryGuidance}${uiGuidance}${writeGuidance}
 
 What is data:
@@ -1316,6 +1315,7 @@ What is data:
             responseContent,
             message,
             rowCards,
+            { unnamedEpisodes: chosenCards.length > 0 ? 'keep' : 'drop' },
         );
         recommendedMovies = await withEpisodeCardExtras(
             sql,

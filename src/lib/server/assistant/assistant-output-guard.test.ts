@@ -272,3 +272,31 @@ describe('dropping sentences never cuts inside a sentence', () => {
         expect(dropEnglishSentences(text)).toBe('Folge 3. kommt später, z. B. am Freitag.');
     });
 });
+
+describe('English sentences in a German answer', () => {
+    it('flags a trailing English sentence and cuts it', () => {
+        const text =
+            'Als Nächstes kommt Folge 6 („The Black Bulls", 24 Minuten). Additionally, season 2 episode 12 is set to air on 19.12.2026.';
+        expect(findIssues(text, 'de')).toContain('english-in-german');
+        expect(dropEnglishSentences(text)).toBe(
+            'Als Nächstes kommt Folge 6 („The Black Bulls", 24 Minuten).',
+        );
+    });
+
+    it('leaves an English title with "is" or "to" inside a link or quotes alone', () => {
+        expect(
+            findIssues('Weiter mit [Where Is My Mind to Go](ref:1:series) und „It is Time".', 'de'),
+        ).toEqual([]);
+    });
+});
+
+describe('pointing at the card or button', () => {
+    it('cuts the sentence that tells the user where the card is', () => {
+        const de =
+            'Folge 20 „Quiet Harbour" dauert 46 Minuten. Abspielen kannst du sie direkt über die Karte.';
+        expect(findIssues(de, 'de')).toContain('internal-wording');
+        expect(dropInternalSentences(de)).toBe('Folge 20 „Quiet Harbour" dauert 46 Minuten.');
+        const en = 'S3E5 "Lamp Keepers" is next, 34 min. The card for it is on screen.';
+        expect(dropInternalSentences(en)).toBe('S3E5 "Lamp Keepers" is next, 34 min.');
+    });
+});

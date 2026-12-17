@@ -58,13 +58,27 @@ export function mentionedInTextOrder<T>(
         if (!refPosition.has(match[2])) refPosition.set(match[2], match.index ?? 0);
     }
     const found: { item: T; at: number }[] = [];
-    for (const item of items) {
-        const { refs, title } = describe(item);
-        const positions = [
-            ...refs.flatMap((ref) => refPosition.get(ref) ?? []),
-            ...[title].flat().map((name) => titlePosition(text, name)),
-        ].filter((at) => at >= 0);
-        if (positions.length > 0) found.push({ item, at: Math.min(...positions) });
+    const described = items.map((item) => ({ item, ...describe(item) }));
+    // A linked item wins: its title is taken, so another item with the same
+    // title (other year or country) is not shown for the same written name.
+    const claimed = new Set<string>();
+    const linked = new Set<T>();
+    for (const { item, refs, title } of described) {
+        const at = refs.flatMap((ref) => refPosition.get(ref) ?? []);
+        if (at.length === 0) continue;
+        linked.add(item);
+        found.push({ item, at: Math.min(...at) });
+        for (const name of [title].flat()) claimed.add(normalize(name));
+    }
+    // Then titles written without a link: one item per written title.
+    for (const { item, title } of described) {
+        if (linked.has(item)) continue;
+        const names = [title].flat();
+        if (names.some((name) => claimed.has(normalize(name)))) continue;
+        const at = names.map((name) => titlePosition(text, name)).filter((p) => p >= 0);
+        if (at.length === 0) continue;
+        found.push({ item, at: Math.min(...at) });
+        for (const name of names) claimed.add(normalize(name));
     }
     return found.sort((a, b) => a.at - b.at).map((entry) => entry.item);
 }
@@ -130,6 +144,15 @@ export function filterCardsByText(
     userMessage = '',
     /** Further cards a linked title may be taken from (the surfaced rows). */
     pool: RecommendedMovie[] = [],
+    options: {
+        /**
+         * With none named: keep or drop episode cards. The surfaced rows of a
+         * calendar answer ("new episodes") hold episodes of series the text never
+         * mentions; cards the model chose itself (`show_cards`, a tool's UI
+         * block) stay.
+         */
+        unnamedEpisodes?: 'keep' | 'drop';
+    } = {},
 ): RecommendedMovie[] {
     const subject = likeSubject(userMessage);
     const withoutSubject = (list: RecommendedMovie[]): RecommendedMovie[] =>
@@ -149,7 +172,10 @@ export function filterCardsByText(
         }),
         subject,
     );
-    return picked.length > 0 ? withoutSubject(picked) : withoutSubject(cards);
+    if (picked.length > 0) return withoutSubject(picked);
+    return withoutSubject(
+        options.unnamedEpisodes === 'drop' ? cards.filter((card) => !card.episode) : cards,
+    );
 }
 
 /**

@@ -48,3 +48,56 @@ describe('repairRefLinks', () => {
         expect(repairRefLinks(text, new Map())).toBe(text);
     });
 });
+
+describe('repairRefLinks: links whose ref belongs to another title', () => {
+    const rows = new Map<string, unknown>([
+        ['501:series', { title: 'Moonlit Harbour' }],
+        ['502:series', { title: 'The Tin Orchard Returns', english_title: 'Tin Orchard' }],
+        ['503:series', { title: 'Paper Lanterns: Second Light' }],
+        ['504:movie', { title: 'Paper Lanterns' }],
+    ]);
+
+    it('re-points a link whose text names another result', () => {
+        expect(repairRefLinks('Try [Tin Orchard](ref:501:series).', rows)).toBe(
+            'Try [Tin Orchard](ref:502:series).',
+        );
+    });
+
+    it('unlinks a link whose text matches no result', () => {
+        expect(repairRefLinks('Try [Glass Meadow](ref:501:series).', rows)).toBe(
+            'Try Glass Meadow.',
+        );
+    });
+
+    it('keeps a link whose text names its row, in part or in full', () => {
+        expect(repairRefLinks('[Moonlit Harbour: Part 2](ref:501:series)', rows)).toBe(
+            '[Moonlit Harbour: Part 2](ref:501:series)',
+        );
+        expect(repairRefLinks('[Tin Orchard](ref:502:series)', rows)).toBe(
+            '[Tin Orchard](ref:502:series)',
+        );
+    });
+
+    it('turns tv:N:series and movie:N:movie into proper refs when the item exists', () => {
+        expect(
+            repairRefLinks(
+                '[Moonlit Harbour](tv:501:series) [Paper Lanterns](movie:504:movie)',
+                rows,
+            ),
+        ).toBe('[Moonlit Harbour](ref:501:series) [Paper Lanterns](ref:504:movie)');
+        expect(repairRefLinks('[Moonlit Harbour](ref:tv:501)', rows)).toBe(
+            '[Moonlit Harbour](ref:501:series)',
+        );
+    });
+
+    it('turns an odd form without a matching item into plain text', () => {
+        expect(repairRefLinks('[Glass Meadow](tv:999:series)', rows)).toBe('Glass Meadow');
+    });
+
+    it('does not check episode refs against series titles', () => {
+        const withEpisode = new Map<string, unknown>([[EP, { title: 'Moonlit Harbour' }]]);
+        expect(repairRefLinks('[Lost at Sea](ref:' + EP + ')', withEpisode)).toBe(
+            '[Lost at Sea](ref:' + EP + ')',
+        );
+    });
+});

@@ -165,3 +165,70 @@ describe('withFilteredCards', () => {
         expect(withFilteredCards([group([paw]), follow], [])).toEqual([follow]);
     });
 });
+
+describe('one card per written title', () => {
+    const invitationA = card('The Visitation', '61', 'movie');
+    const invitationB = card('The Visitation', '62', 'movie');
+    const officeUk = card('Desk Jockeys', '71', 'series');
+    const officeUs = card('Desk Jockeys', '72', 'series');
+    const officeAu = card('Desk Jockeys', '73', 'series');
+
+    it('a linked item wins over another with the same title', () => {
+        const out = filterCardsByText(
+            [invitationA, invitationB],
+            'Try [The Visitation](ref:62:movie), a slow burner.',
+        );
+        expect(out).toEqual([invitationB]);
+    });
+
+    it('a title written without a link picks one item only', () => {
+        expect(
+            filterCardsByText([officeUk, officeUs, officeAu], 'Closest is **Desk Jockeys**.'),
+        ).toEqual([officeUk]);
+    });
+
+    it('never repeats an id when the pool repeats a card', () => {
+        const out = filterCardsByText([officeUs, officeUs], 'Desk Jockeys [x](ref:72:series)', '', [
+            officeUs,
+        ]);
+        expect(out).toEqual([officeUs]);
+    });
+
+    it('keeps two linked items with different titles', () => {
+        expect(
+            filterCardsByText(
+                [invitationA, officeUk],
+                '[Desk Jockeys](ref:71:series) and [The Visitation](ref:61:movie)',
+            ),
+        ).toEqual([officeUk, invitationA]);
+    });
+});
+
+describe('cards of a calendar answer follow the text', () => {
+    const episode = (series: string, ext: string, n: number) =>
+        ({
+            ...card(`${series} S01E0${n}: Pilot`, ext, 'series'),
+            actionUrl: `/watch/ep-${ext}-${n}`,
+            episode: {
+                id: `ep-${ext}-${n}`,
+                seriesTitle: series,
+                seasonNumber: 1,
+                episodeNumber: n,
+            },
+        }) as RecommendedMovie;
+    const harbour1 = episode('Harbour Lights', '81', 1);
+    const harbour2 = episode('Harbour Lights', '81', 2);
+    const meadow = episode('Meadow Court', '82', 1);
+
+    it('drops episode cards of series the text does not name', () => {
+        const text = 'Only Orchard Nights airs next week, on Monday.';
+        expect(filterCardsByText([meadow], text, '', [], { unnamedEpisodes: 'drop' })).toEqual([]);
+        expect(filterCardsByText([meadow], text)).toEqual([meadow]);
+    });
+
+    it('keeps one card for a linked episode, not every episode of its series', () => {
+        const text = `[Harbour Lights](ref:episode:ep-81-1) has a new episode.`;
+        const out = filterCardsByText([harbour1, harbour2, meadow], text);
+        expect(out).toEqual([harbour1]);
+    });
+});

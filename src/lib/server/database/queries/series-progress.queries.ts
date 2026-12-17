@@ -262,6 +262,58 @@ async function findNextEpisode(
     };
 }
 
+/**
+ * One named episode (season and episode number as the user counts them) of a
+ * series, playable and visible to the caller, watched or not. For "S1E20",
+ * "episode 5": the user picked it, so a watched one is a rewatch.
+ */
+export async function findSeriesEpisode(
+    sql: postgres.Sql,
+    args: {
+        userId: UserId;
+        access: MediaAccessBoundary;
+        seriesId: string;
+        season: number;
+        episode: number;
+    },
+): Promise<(ProgressEpisode & { resumePositionSeconds: number | null; watched: boolean }) | null> {
+    const { userId, access, seriesId } = args;
+    if (deniesEverything(access)) return null;
+    const [row] = await sql<(EpisodeRow & { resume_ms: number | null; watched: boolean | null })[]>`
+        SELECT
+            ep.id,
+            COALESCE(eo.order_season_number, ep.season_number) AS season_number,
+            COALESCE(eo.order_episode_number, ep.episode_number) AS episode_number,
+            ep.title,
+            ep.runtime_seconds,
+            ep.premiere_date,
+            st.resume_position_ms AS resume_ms,
+            st.is_watched AS watched
+        FROM media_items ep
+        JOIN media_items season ON season.id = ep.parent_id AND season.media_type = 'season'
+        ${buildAutoEpisodeOrderingJoinFragment(sql, 'ep')}
+        LEFT JOIN user_media_state st ON st.user_id = ${userId} AND st.media_id = ep.id
+        WHERE ep.media_type = 'episode'
+          AND ep.status = 'active'
+          AND season.parent_id = ${seriesId}::uuid
+          AND COALESCE(eo.order_season_number, ep.season_number) = ${args.season}
+          AND COALESCE(eo.order_episode_number, ep.episode_number) = ${args.episode}
+          AND (seo.media_id IS NULL OR eo.episode_media_id IS NOT NULL)
+          ${buildSearchableEpisodeFilter(sql, access.library)}
+          ${buildEpisodeAgeFilter(sql, access.age)}
+        LIMIT 1
+    `;
+    if (!row) return null;
+    const watched = row.watched === true;
+    const resumeSeconds =
+        row.resume_ms != null && !watched ? Math.floor(Number(row.resume_ms) / 1000) : 0;
+    return {
+        ...toEpisode(row),
+        watched,
+        resumePositionSeconds: resumeSeconds >= MIN_RESUME_SECONDS ? resumeSeconds : null,
+    };
+}
+
 /** Playable regular episodes after `afterOrder` that the user has not watched. */
 async function countEpisodesLeft(
     sql: postgres.Sql,

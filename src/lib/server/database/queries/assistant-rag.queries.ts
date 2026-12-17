@@ -43,6 +43,7 @@
  * @module queries/assistant-rag
  */
 
+import { seenColumns, seenCondition } from './assistant-seen.fragment.js';
 import type postgres from 'postgres';
 import type { UserId } from '$lib/shared/user-id';
 import { buildOverrideAwareMetadataLateralJoinFragment } from './builders/provider-metadata.builder.js';
@@ -87,6 +88,8 @@ export type AssistantMovieRow = BaseMediaWithExtIdRow &
          * an already-seen title as a fresh discovery.
          */
         watched?: boolean | null;
+        /** A series the user started but has not finished: "continue", never "new". */
+        in_progress?: boolean | null;
         /**
          * Set only on the pseudo-rows `search_media` builds for EPISODES: the row
          * then describes the episode's SERIES (`media_id`, `title`) and carries the
@@ -208,7 +211,7 @@ export async function findRelevantMediaByVector(
     const mediaTypes =
         params.mediaTypes && params.mediaTypes.length > 0 ? params.mediaTypes : ['movie', 'tv'];
     const excludeWatchedFilter = params.excludeWatched
-        ? sql`AND NOT EXISTS (SELECT 1 FROM user_media_state uwh WHERE uwh.user_id = ${userId}::uuid AND uwh.media_id = mi.id AND uwh.is_watched = true)`
+        ? sql`AND NOT ${seenCondition(sql, userId)}`
         : sql``;
     return sql<AssistantMovieSimilarityRow[]>`
         SELECT
@@ -226,7 +229,7 @@ export async function findRelevantMediaByVector(
             ${isAvailableExpr(sql)} AS is_available,
             ${canRequestExpr(sql)} AS can_request,
             ur.rating AS user_rating,
-            COALESCE((SELECT uws.is_watched FROM user_media_state uws WHERE uws.media_id = mi.id AND uws.user_id = ${userId}::uuid), false) AS watched,
+            ${seenColumns(sql, userId)},
             (me.embedding <=> ${queryEmbeddingStr}::vector) AS similarity
         FROM media_items mi
         JOIN external_ids primary_ext ON primary_ext.media_id = mi.id
@@ -430,8 +433,8 @@ export async function findMediaByConstraints(
         params.watched === undefined
             ? sql``
             : params.watched
-              ? sql`AND EXISTS (SELECT 1 FROM user_media_state uws WHERE uws.user_id = ${params.userId}::uuid AND uws.media_id = mi.id AND uws.is_watched = true)`
-              : sql`AND NOT EXISTS (SELECT 1 FROM user_media_state uws WHERE uws.user_id = ${params.userId}::uuid AND uws.media_id = mi.id AND uws.is_watched = true)`;
+              ? sql`AND ${seenCondition(sql, params.userId)}`
+              : sql`AND NOT ${seenCondition(sql, params.userId)}`;
     const peerUnwatched = params.unwatchedByUsername
         ? sql`AND EXISTS (SELECT 1 FROM users peer WHERE lower(peer.username) = lower(${params.unwatchedByUsername}) ${buildSocialVisibilityFilter(sql, { viewerId: params.userId, subjectAlias: 'peer', media: { alias: 'mi', column: 'id' } })} AND NOT EXISTS (SELECT 1 FROM user_media_state peer_state WHERE peer_state.user_id = peer.id AND peer_state.media_id = mi.id AND peer_state.is_watched = true))`
         : sql``;
@@ -464,7 +467,7 @@ export async function findMediaByConstraints(
           CAST(pm.metadata->>'runtime_minutes' AS integer) AS runtime_minutes,
           CASE WHEN mi.year IS NOT NULL THEN (mi.year || '-01-01')::text ELSE NULL END AS release_date,
           ${isAvailableExpr(sql)} AS is_available, ${canRequestExpr(sql)} AS can_request,
-          COALESCE((SELECT uws.is_watched FROM user_media_state uws WHERE uws.media_id = mi.id AND uws.user_id = ${params.userId}::uuid), false) AS watched
+          ${seenColumns(sql, params.userId)}
         FROM media_items mi
         JOIN external_ids primary_ext ON primary_ext.media_id = mi.id AND primary_ext.provider = ${getPrimaryExternalIdProvider()} AND primary_ext.is_primary = true
         ${buildOverrideAwareMetadataLateralJoinFragment(sql)}
@@ -521,6 +524,13 @@ export async function getUserRecentRatings(
  * it made the correctness of an access filter depend on a fragment being inert
  * and reusable. Building per branch removes that coupling.
  */
+/** `watched` / `in_progress` columns for a lookup that may run without a user. */
+function seenOrUnknown(sql: postgres.Sql, userId: UserId | undefined) {
+    return userId
+        ? seenColumns(sql, userId)
+        : sql`NULL::boolean AS watched, NULL::boolean AS in_progress`;
+}
+
 export async function searchMediaByTitle(
     sql: postgres.Sql,
     params: {
@@ -538,6 +548,8 @@ export async function searchMediaByTitle(
         limit?: number;
         /** Required access boundary. Use `unrestrictedAccess()` to opt out explicitly. */
         access: MediaAccessBoundary;
+        /** When given, rows carry this user's `watched` / `in_progress` state. */
+        userId?: UserId;
     },
 ): Promise<AssistantMovieRow[]> {
     const { title, year, access } = params;
@@ -566,7 +578,8 @@ export async function searchMediaByTitle(
                 CAST(pm.metadata->>'runtime_minutes' AS INTEGER) AS runtime_minutes,
                 CASE WHEN mi.year IS NOT NULL THEN (mi.year || '-01-01')::text ELSE NULL END AS release_date,
                 ${isAvailableExpr(sql)} AS is_available,
-                ${canRequestExpr(sql)} AS can_request
+                ${canRequestExpr(sql)} AS can_request,
+                ${seenOrUnknown(sql, params.userId)}
             FROM media_items mi
             ${buildOverrideAwareMetadataLateralJoinFragment(sql)}
             WHERE mi.status = 'active'
@@ -604,7 +617,8 @@ export async function searchMediaByTitle(
             CAST(pm.metadata->>'runtime_minutes' AS INTEGER) AS runtime_minutes,
             CASE WHEN mi.year IS NOT NULL THEN (mi.year || '-01-01')::text ELSE NULL END AS release_date,
             ${isAvailableExpr(sql)} AS is_available,
-            ${canRequestExpr(sql)} AS can_request
+            ${canRequestExpr(sql)} AS can_request,
+                ${seenOrUnknown(sql, params.userId)}
         FROM media_items mi
         ${buildOverrideAwareMetadataLateralJoinFragment(sql)}
         WHERE mi.status = 'active'
@@ -777,7 +791,7 @@ export async function findMediaByGenre(
             CASE WHEN mi.year IS NOT NULL THEN (mi.year || '-01-01')::text ELSE NULL END AS release_date,
             ${isAvailableExpr(sql)} AS is_available,
             ${canRequestExpr(sql)} AS can_request,
-            COALESCE((SELECT uws.is_watched FROM user_media_state uws WHERE uws.media_id = mi.id AND uws.user_id = ${userId}::uuid), false) AS watched
+            ${seenColumns(sql, userId)}
         FROM media_items mi
         ${buildOverrideAwareMetadataLateralJoinFragment(sql)}
         WHERE mi.status = 'active'
@@ -833,7 +847,7 @@ export async function findMediaByKeyword(
             CASE WHEN mi.year IS NOT NULL THEN (mi.year || '-01-01')::text ELSE NULL END AS release_date,
             ${isAvailableExpr(sql)} AS is_available,
             ${canRequestExpr(sql)} AS can_request,
-            COALESCE((SELECT uws.is_watched FROM user_media_state uws WHERE uws.media_id = mi.id AND uws.user_id = ${userId}::uuid), false) AS watched
+            ${seenColumns(sql, userId)}
         FROM media_items mi
         ${buildOverrideAwareMetadataLateralJoinFragment(sql)}
         WHERE mi.status = 'active'
@@ -951,7 +965,7 @@ export async function findMediaByPerson(
             CASE WHEN mi.year IS NOT NULL THEN (mi.year || '-01-01')::text ELSE NULL END AS release_date,
             ${isAvailableExpr(sql)} AS is_available,
             ${canRequestExpr(sql)} AS can_request,
-            COALESCE((SELECT uws.is_watched FROM user_media_state uws WHERE uws.media_id = mi.id AND uws.user_id = ${userId}::uuid), false) AS watched
+            ${seenColumns(sql, userId)}
         FROM media_items mi
         ${buildOverrideAwareMetadataLateralJoinFragment(sql)}
         WHERE mi.status = 'active'

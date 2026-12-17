@@ -90,11 +90,78 @@ export function repairRefLinks(text: string, surfaced: ReadonlyMap<string, unkno
         // Leveling", Qwen 2026-12-17); anything else is left as written.
         if (/\s/.test(target) && !hasPrefix) return match;
         const ref = hasPrefix ? target.replace(/^ref:?/i, '') : target;
-        if (surfaced.has(ref)) return `[${title}](ref:${ref})`;
-        if (hasPrefix || REF_SHAPE.test(ref)) return title;
+        const known = surfaced.has(ref) ? ref : refFromOddForm(ref, surfaced);
+        if (known !== null) {
+            const row = surfaced.get(known);
+            if (known.startsWith('episode:') || linkTitleFits(title, row)) {
+                return `[${title}](ref:${known})`;
+            }
+            // The id belongs to another title (the model reused one): the
+            // link text decides which result it meant.
+            const other = refByTitle(title, surfaced);
+            return other !== null ? `[${title}](ref:${other})` : title;
+        }
+        if (hasPrefix || REF_SHAPE.test(ref) || ODD_REF_SHAPE.test(ref)) {
+            const other = refByTitle(title, surfaced);
+            return other !== null ? `[${title}](ref:${other})` : title;
+        }
         return match;
     });
 }
+
+/** `tv:2737:series`, `movie:55:movie`, `tv:12107`: a provider id with the type in front. */
+const ODD_REF_SHAPE = /^(?:tv|series|movie|film)[:_-]\d+(?::(?:tv|series|movie|film))?$/i;
+
+/** The surfaced ref an odd-looking ref names (`tv:2737:series` -> `2737:series`), or null. */
+function refFromOddForm(ref: string, surfaced: ReadonlyMap<string, unknown>): string | null {
+    const m = /^(tv|series|movie|film)[:_-](\d+)(?::(tv|series|movie|film))?$/i.exec(ref);
+    if (!m) return null;
+    for (const kind of [m[1], m[3]]) {
+        if (!kind) continue;
+        const type = /^(?:tv|series)$/i.test(kind) ? 'series' : 'movie';
+        const candidate = `${m[2]}:${type}`;
+        if (surfaced.has(candidate)) return candidate;
+    }
+    return null;
+}
+
+const normalizeTitle = (value: string): string =>
+    value
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+
+/** Whole-word containment either way ("Frieren" fits "Frieren: Beyond Journey's End"). */
+function sameName(a: string, b: string): boolean {
+    const x = normalizeTitle(a);
+    const y = normalizeTitle(b);
+    if (!x || !y) return false;
+    if (x === y) return true;
+    const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+    return short.length >= 4 && ` ${long} `.includes(` ${short} `);
+}
+
+/** True when the link text names the row (or the row has no title to check against). */
+function linkTitleFits(linkText: string, row: unknown): boolean {
+    const r = row as
+        { title?: unknown; original_title?: unknown; english_title?: unknown } | null | undefined;
+    const names = [r?.title, r?.original_title, r?.english_title].filter(
+        (n): n is string => typeof n === 'string' && n !== '',
+    );
+    return names.length === 0 || names.some((n) => sameName(linkText, n));
+}
+
+/** The one surfaced ref whose title the link text names (episode refs excluded), or null. */
+function refByTitle(linkText: string, surfaced: ReadonlyMap<string, unknown>): string | null {
+    const hits = [...surfaced.entries()].filter(
+        ([ref, row]) =>
+            !ref.startsWith('episode:') && linkTitleFits(linkText, row) && hasTitle(row),
+    );
+    return hits.length === 1 ? hits[0][0] : null;
+}
+
+const hasTitle = (row: unknown): boolean =>
+    typeof (row as { title?: unknown } | null | undefined)?.title === 'string';
 
 export type AssistantLoopEvent =
     | { readonly type: 'round'; readonly round: number }

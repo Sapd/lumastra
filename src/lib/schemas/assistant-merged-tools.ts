@@ -272,7 +272,9 @@ export const seriesProgressArgsSchema = z.object({
         .min(1)
         .max(80)
         .optional()
-        .describe('The series "ref" from an earlier tool result (e.g. "1100:series"), or its id.'),
+        .describe('Series "ref" from a tool result ("1100:series"), or its id.'),
+    season: z.number().int().min(1).max(100).optional(),
+    episode: z.number().int().min(1).max(2000).optional(),
 });
 export type SeriesProgressArgs = z.infer<typeof seriesProgressArgsSchema>;
 

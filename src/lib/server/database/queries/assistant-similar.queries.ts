@@ -14,6 +14,7 @@
 
 import type postgres from 'postgres';
 import type { UserId } from '$lib/shared/user-id';
+import { seenColumns } from './assistant-seen.fragment.js';
 import { buildOverrideAwareMetadataLateralJoinFragment } from './builders/provider-metadata.builder.js';
 import { isAvailableExpr, canRequestExpr } from './availability.queries.js';
 import { getPrimaryExternalIdProvider } from '../../utils/provider-config.js';
@@ -88,7 +89,7 @@ export async function findNeighboursOfStoredVector(
             ${isAvailableExpr(sql)} AS is_available,
             ${canRequestExpr(sql)} AS can_request,
             ur.rating AS user_rating,
-            COALESCE((SELECT uws.is_watched FROM user_media_state uws WHERE uws.media_id = mi.id AND uws.user_id = ${userId}::uuid), false) AS watched,
+            ${seenColumns(sql, userId)},
             (me.embedding <=> ${vec}::vector) AS similarity
         FROM media_items mi
         JOIN media_embeddings me ON me.media_id = mi.id AND me.source = ${EMBEDDING_SOURCE.LIBRARY}
@@ -150,7 +151,7 @@ export async function findMetadataCandidates(
             ${isAvailableExpr(sql)} AS is_available,
             ${canRequestExpr(sql)} AS can_request,
             ur.rating AS user_rating,
-            COALESCE((SELECT uws.is_watched FROM user_media_state uws WHERE uws.media_id = mi.id AND uws.user_id = ${userId}::uuid), false) AS watched,
+            ${seenColumns(sql, userId)},
             lab.genre_names,
             lab.tag_names
         FROM media_items mi

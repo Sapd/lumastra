@@ -12,11 +12,13 @@ import { seriesProgressArgsSchema } from '../../../schemas/assistant-merged-tool
 
 const searchMediaByTitle = vi.fn();
 const resolveSeriesProgress = vi.fn();
+const findSeriesEpisode = vi.fn();
 vi.mock('../../database/queries/assistant-rag.queries.js', () => ({
     searchMediaByTitle: (...a: unknown[]) => searchMediaByTitle(...a),
 }));
 vi.mock('../../database/queries/series-progress.queries.js', () => ({
     resolveSeriesProgress: (...a: unknown[]) => resolveSeriesProgress(...a),
+    findSeriesEpisode: (...a: unknown[]) => findSeriesEpisode(...a),
 }));
 vi.mock('../../config.js', () => ({ config: { SHOW_UNAVAILABLE_MEDIA: false } }));
 
@@ -84,7 +86,7 @@ describe('series_progress', () => {
             episodesLeft: 3,
             finished: false,
         });
-        expect(body.note).toContain('A card with a Play button is on screen');
+        expect(body.note).toContain('never mention a card');
         expect(body.note).toContain('never as a button label');
         expect(body.nextAiring).toBeUndefined();
 
@@ -305,5 +307,58 @@ describe('series_progress', () => {
             true,
         );
         expect(tool.description.length).toBeLessThanOrEqual(260);
+    });
+});
+
+describe('series_progress with a named episode', () => {
+    const NAMED = '55555555-5555-4555-8555-555555555555';
+    const named = {
+        id: NAMED,
+        seasonNumber: 5,
+        episodeNumber: 12,
+        title: 'Slack Water',
+        runtimeSeconds: 2400,
+        premiereDate: '2026-01-22',
+        resumePositionSeconds: null,
+    };
+
+    it('gives the named episode as card and next, even when it is already watched', async () => {
+        findSeriesEpisode.mockReset().mockResolvedValue({ ...named, watched: true });
+        const result = await tool.execute(
+            { series: 'long harbour', season: 5, episode: 12 },
+            assistantTestCtx(),
+        );
+        expect(findSeriesEpisode).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ seriesId: SERIES_ID, season: 5, episode: 12 }),
+        );
+        const body = JSON.parse(result.summaryForModel);
+        expect(body.requested).toBe(true);
+        expect(body.next).toMatchObject({ season: 5, episode: 12, ref: `episode:${NAMED}` });
+        expect(body.note).toContain('never refuse');
+        expect(body.note).toContain('rewatch');
+        expect(JSON.stringify(result.ui)).toContain(`/watch/${NAMED}`);
+        expect(JSON.stringify(result.ui)).not.toContain(EPISODE_ID);
+    });
+
+    it('takes the season of the next episode when only the episode number is given', async () => {
+        findSeriesEpisode.mockReset().mockResolvedValue({ ...named, watched: false });
+        await tool.execute({ series: 'long harbour', episode: 12 }, assistantTestCtx());
+        expect(findSeriesEpisode).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ season: 5, episode: 12 }),
+        );
+    });
+
+    it('says so when the episode is not in the library and keeps the next one', async () => {
+        findSeriesEpisode.mockReset().mockResolvedValue(null);
+        const result = await tool.execute(
+            { series: 'long harbour', season: 9, episode: 99 },
+            assistantTestCtx(),
+        );
+        const body = JSON.parse(result.summaryForModel);
+        expect(body.requested).toBeUndefined();
+        expect(body.next).toMatchObject({ season: 5, episode: 10 });
+        expect(body.note).toContain('not in the library');
     });
 });

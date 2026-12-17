@@ -35,6 +35,7 @@ export const checkAvailabilityTool: AssistantTool<CheckAvailabilityArgs> = {
         const rows: AssistantMovieRow[] = await searchMediaByTitle(ctx.sql, {
             title: args.title,
             year: args.year,
+            userId: ctx.userId,
             access: searchAccessBoundary(ctx.accessCtx),
         });
 

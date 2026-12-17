@@ -78,6 +78,13 @@ export const ANSWER_ENGLISH_EXTRAS: readonly string[] = [
     'actually',
     'pretty',
     'stuff',
+    'additionally',
+    'is',
+    'are',
+    'to',
+    'will',
+    'season',
+    'episodes?',
 ];
 
 /** Extras of the chip guard, words: English function words (lower case only: "The" starts a title). */

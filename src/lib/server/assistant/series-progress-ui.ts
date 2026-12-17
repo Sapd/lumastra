@@ -187,14 +187,27 @@ function episodeForModel(
 }
 
 /** What the model reads: short JSON, no overviews. */
-export function progressForModel(progress: SeriesProgress, hasCard: boolean): string {
+export function progressForModel(
+    progress: SeriesProgress,
+    hasCard: boolean,
+    asked: { requested: { watched: boolean } | null; requestedMissing: boolean } = {
+        requested: null,
+        requestedMissing: false,
+    },
+): string {
     const { lastWatched, next, nextAiring } = progress;
     const note = [
         'Season 0 (specials) is not counted.',
         hasCard
-            ? 'The app shows the card and Play button itself: answer in one or two plain sentences and never mention a card, button or link, or "here".'
+            ? 'The app shows the card and Play button: answer in one or two plain sentences, never mention a card, button or link.'
             : 'No card is on screen.',
-        'Say the next step in your own words in the answer language, never as a button label, and write each title once in quotes.',
+        'Say the next step in your own words in the answer language, never as a button label.',
+        asked.requested
+            ? `"next" is the episode the user ASKED for${asked.requested.watched ? ' (already watched: a rewatch)' : ''}. Give exactly that one, never refuse it or offer another. At most a few words on a skipped or watched state; do not say where the card is or how to start it.`
+            : '',
+        asked.requestedMissing
+            ? 'The episode the user named is not in the library: say so, then give "next".'
+            : '',
         progress.finished && !nextAiring
             ? 'The user has seen every available episode and none is announced.'
             : '',
@@ -216,6 +229,7 @@ export function progressForModel(progress: SeriesProgress, hasCard: boolean): st
                   }),
               }
             : {}),
+        ...(asked.requested ? { requested: true } : {}),
         ...(next
             ? {
                   next: episodeForModel(next, {

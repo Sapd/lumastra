@@ -38,7 +38,7 @@ const FOREIGN_RUN =
     /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Thai}\p{Script=Devanagari}\p{Script=Greek}]+/gu;
 
 /** Markdown links `[title](target)` and quoted text: titles keep their own script. */
-const EXEMPT = /\[[^\]]*\]\([^)]*\)|"[^"]*"|“[^”]*”|„[^“”]*[“”]|«[^»]*»|»[^«]*«/gu;
+const EXEMPT = /\[[^\]]*\]\([^)]*\)|"[^"]*"|“[^”]*”|„[^“”"]*[“”"]|«[^»]*»|»[^«]*«/gu;
 
 /** Scripts a user may legitimately get back when they wrote in it. */
 function scriptGroup(ch: string): string {
@@ -70,7 +70,7 @@ const ENGLISH_IN_GERMAN = buildEnglishWordMatcher([ENGLISH_FUNCTION_WORDS, ANSWE
  * Umlaut words sit outside `\b`, which does not treat "Ä" as a letter.
  */
 const INTERNAL_WORDING =
-    /\b(?:similarity|keyword[- ]match(?:ing)?|fell back|fall(?:ing)? back to|fallback|tools?|tool pick|via addon|addon|suche ergab|nicht abrufen)\b|Ähnlichkeitssuche|Similarity|Suchlauf|Stichwort-?Abgleich|Stichwortsuche|Fallback/iu;
+    /\b(?:similarity|keyword[- ]match(?:ing)?|fell back|fall(?:ing)? back to|fallback|tools?|tool pick|via addon|addon|suche ergab|nicht abrufen|card (?:is |below|above)|on[- ]screen)\b|(?:über|auf) (?:die|der) Karte|die Karte (?:dazu|oben|unten|hier)|Play-Button|Ähnlichkeitssuche|Similarity|Suchlauf|Stichwort-?Abgleich|Stichwortsuche|Fallback/iu;
 
 export type GuardIssue = 'foreign-script' | 'english-in-german' | 'internal-wording';
 

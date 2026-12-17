@@ -70,6 +70,7 @@ export const searchLibraryTool: AssistantTool<SearchLibraryArgs> = {
                   }),
             searchMediaByTitle(ctx.sql, {
                 title: args.query,
+                userId: ctx.userId,
                 access: searchAccessBoundary(ctx.accessCtx),
                 // One best match is enough next to the vector rows; alone it is the answer.
                 ...(keywordOnly ? { limit: Math.max(limit, KEYWORD_ONLY_POOL), mediaTypes } : {}),

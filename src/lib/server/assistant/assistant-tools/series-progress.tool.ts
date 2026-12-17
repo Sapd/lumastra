@@ -20,7 +20,10 @@ import {
 } from '../../../schemas/assistant-merged-tools.js';
 import { searchMediaByTitle } from '../../database/queries/assistant-rag.queries.js';
 import type { AssistantMovieRow } from '../../database/queries/assistant-rag.queries.js';
-import { resolveSeriesProgress } from '../../database/queries/series-progress.queries.js';
+import {
+    findSeriesEpisode,
+    resolveSeriesProgress,
+} from '../../database/queries/series-progress.queries.js';
 import { searchAccessBoundary } from '../../utils/search-access-context.js';
 import {
     cardsBlock,
@@ -45,8 +48,7 @@ export function buildSeriesProgressTool(caps: {
 }): AssistantTool<SeriesProgressArgs> {
     return {
         name: ASSISTANT_TOOL_NAMES.SERIES_PROGRESS,
-        description:
-            'Where the user is in ONE series: last watched, next episode (Play card), episodes left, new episodes.',
+        description: 'ONE series: last watched, next episode, episodes left, new episodes.',
         argsSchema: seriesProgressArgsSchema,
 
         async execute(
@@ -93,6 +95,28 @@ export function buildSeriesProgressTool(caps: {
             });
             if (!progress) return notFound('No accessible series found.');
 
+            // The user named an episode (S1E20, "episode 5"): that episode is the
+            // answer and the card, watched or not, skipping or not.
+            let requested: { watched: boolean } | null = null;
+            let requestedMissing = false;
+            if (args.episode !== undefined) {
+                const season = args.season ?? progress.next?.seasonNumber ?? 1;
+                const found = await findSeriesEpisode(ctx.sql, {
+                    userId: ctx.userId,
+                    access,
+                    seriesId: progress.seriesId,
+                    season,
+                    episode: args.episode,
+                });
+                if (found) {
+                    const { watched, ...episode } = found;
+                    progress.next = episode;
+                    requested = { watched };
+                } else {
+                    requestedMissing = true;
+                }
+            }
+
             ctx.logger?.debug('series_progress executed', {
                 started: progress.started,
                 left: progress.episodesLeft,
@@ -107,7 +131,10 @@ export function buildSeriesProgressTool(caps: {
             const play = caps.ui ? continueBlock(progress) : null;
             const ui = [block, play].filter((b) => b !== null);
             return {
-                summaryForModel: progressForModel(progress, block !== null),
+                summaryForModel: progressForModel(progress, block !== null, {
+                    requested,
+                    requestedMissing,
+                }),
                 ...(ui.length > 0 ? { ui } : {}),
             };
         },
