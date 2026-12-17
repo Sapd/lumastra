@@ -77,6 +77,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import { ENTRY_TSCONFIG, writeEntryTsconfig } from './typecheck/svelte-entry-config.mjs';
 
 /**
@@ -111,6 +112,12 @@ const SVELTE_CHECK_ARGS = [
 const RECORD = /^\d+\s+(ERROR|WARNING)\s+"((?:[^"\\]|\\.)*)"\s+(\d+):(\d+)\s+"((?:[^"\\]|\\.)*)"/;
 
 function run() {
+    // With --tsgo, svelte-check writes a `.ts` shadow per component under
+    // .svelte-kit/.svelte-check and never removes the shadow of a component
+    // that was deleted since the last run, so tsgo keeps type-checking files
+    // that no longer exist (2026-12-17: a reused runner slot failed on the
+    // retired AssistantOpener/AssistantWelcome). Start from an empty folder.
+    rmSync('.svelte-kit/.svelte-check', { recursive: true, force: true });
     const importers = writeEntryTsconfig(process.cwd());
     console.log(`svelte-check entry points: all components + ${importers} importing file(s).`);
 
