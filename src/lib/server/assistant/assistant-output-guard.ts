@@ -55,7 +55,7 @@ const maskExempt = (text: string): string => text.replace(EXEMPT, (m) => ' '.rep
 
 /** English words that do not occur in German sentences (lower-case only: titles are capitalised). */
 const ENGLISH_IN_GERMAN =
-    /(?<![\p{L}-])(?:the|seems|yet|much|however|really|maybe|because|which|would|could|should|your|about|just|very|with|from|have|has|and)(?![\p{L}-])/gu;
+    /(?<![\p{L}-])(?:the|seems|yet|much|however|really|maybe|because|which|would|could|should|your|about|just|very|with|from|have|has|and|though|closest|Closest|matches?|Match(?:es)?|vibes?|Vibes?|anyway|actually|pretty|stuff)(?![\p{L}-])/gu;
 
 /**
  * Words that expose how the answer was found, or that report a failed lookup
@@ -102,8 +102,27 @@ export function removeForeignScript(text: string, userMessage = ''): string {
     return out.replace(/[ \t]{2,}/g, ' ').replace(/ +([.,;:!?])/g, '$1');
 }
 
+/** The distinct link targets, sorted: a repair that merges a duplicated link keeps the same set. */
 const linkTargets = (text: string): string[] =>
-    [...text.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]).sort();
+    [...new Set([...text.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]))].sort();
+
+/**
+ * Last resort for internal wording the repair could not remove: drop the
+ * sentences that carry it, as long as the answer keeps at least one sentence
+ * and all of its links. Returns null when that is not possible.
+ */
+export function dropInternalSentences(text: string): string | null {
+    const sentences = text.match(/[^.!?\n]+(?:[.!?]+|$)|\n+/g) ?? [text];
+    const kept = sentences.filter((part) => !INTERNAL_WORDING.test(maskExempt(part)));
+    if (kept.length === sentences.length) return null;
+    const out = kept
+        .join('')
+        .replace(/^\s+/, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    if (!out || linkTargets(out).join('|') !== linkTargets(text).join('|')) return null;
+    return out;
+}
 
 export interface GuardResult {
     text: string;
@@ -157,13 +176,18 @@ export async function guardAnswer(args: {
             // fall through to the cut below
         }
     }
+    let text = clean;
+    let stripped = false;
     if (issues.includes('foreign-script')) {
-        return {
-            text: removeForeignScript(clean, userMessage),
-            issues,
-            repaired: false,
-            stripped: true,
-        };
+        text = removeForeignScript(text, userMessage);
+        stripped = true;
     }
-    return { text: clean, issues, repaired: false, stripped: false };
+    if (issues.includes('internal-wording')) {
+        const dropped = dropInternalSentences(text);
+        if (dropped !== null) {
+            text = dropped;
+            stripped = true;
+        }
+    }
+    return { text, issues, repaired: false, stripped };
 }

@@ -96,3 +96,12 @@ export function unwatchedFirst<T extends { watched?: boolean | null }>(
 ): T[] {
     return [...rows.filter((r) => !r.watched), ...rows.filter((r) => r.watched)].slice(0, limit);
 }
+
+/** Titles within the length limit; unknown lengths stay (better than dropping a good match). */
+export function withinRuntime<T extends { runtime_minutes?: number | null }>(
+    rows: T[],
+    maxMinutes?: number,
+): T[] {
+    if (!maxMinutes) return rows;
+    return rows.filter((row) => row.runtime_minutes == null || row.runtime_minutes <= maxMinutes);
+}

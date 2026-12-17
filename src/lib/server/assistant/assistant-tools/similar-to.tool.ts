@@ -33,9 +33,14 @@ import { searchAccessBoundary } from '../../utils/search-access-context.js';
 import { summarizeMediaForModel } from './media-summary.js';
 import { clampLimit } from './merged-helpers.js';
 import { withSummaryFields } from './name-match.js';
-import { resolveTitleForWrite } from './resolve-title.js';
-import { contentTags, rankByMetadataOverlap, unwatchedFirst } from './similar-ranking.js';
-import { refuseAmbiguous, refuseNotFound } from './write-result.js';
+import { resolveTitleForRead } from './resolve-title.js';
+import {
+    contentTags,
+    rankByMetadataOverlap,
+    unwatchedFirst,
+    withinRuntime,
+} from './similar-ranking.js';
+import { refuseNotFound } from './write-result.js';
 import type { AssistantMovieRow } from '../../database/queries/assistant-rag.queries.js';
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
 
@@ -50,21 +55,20 @@ const WATCHED_NOTE =
 export const similarToTool: AssistantTool<SimilarToArgs> = {
     name: ASSISTANT_TOOL_NAMES.SIMILAR_TO,
     description:
-        'Titles similar to ONE named movie or series ("something like X"). For "like X but shorter" use search_media with query and filters.',
+        'Titles similar to ONE named movie or series ("something like X"). "Like X but shorter": maxRuntimeMinutes.',
     argsSchema: similarToArgsSchema,
 
     async execute(
         args: SimilarToArgs,
         ctx: AssistantToolContext,
     ): Promise<AssistantToolExecuteResult> {
-        const resolved = await resolveTitleForWrite(ctx, args);
+        // A read: one of several same-named works is fine (the result names it).
+        const resolved = await resolveTitleForRead(ctx, args);
         if (resolved.kind === 'not_found') return refuseNotFound(args, NOTHING_HAPPENED);
-        if (resolved.kind === 'ambiguous') {
-            return refuseAmbiguous(resolved.candidates, NOTHING_HAPPENED);
-        }
         const source = resolved.row;
         const limit = clampLimit(ctx, args.n, DEFAULT_N);
-        const pool = Math.min(limit * POOL_FACTOR, POOL_MAX);
+        // A length limit throws candidates away: fetch more to keep the list full.
+        const pool = Math.min(limit * POOL_FACTOR * (args.maxRuntimeMinutes ? 2 : 1), POOL_MAX);
         const mediaTypes = args.mediaType ? [args.mediaType] : ['movie', 'tv'];
         const started = performance.now();
         const done = (path: string, result: AssistantToolExecuteResult) => {
@@ -84,7 +88,10 @@ export const similarToTool: AssistantTool<SimilarToArgs> = {
             limit: pool,
         });
         if (stored.rows.length > 0) {
-            return done('stored_vector', present(source, stored.rows, limit));
+            return done(
+                'stored_vector',
+                present(source, stored.rows, limit, args.maxRuntimeMinutes),
+            );
         }
         if (!stored.hasVector) {
             // The source was never embedded: embed its text, as before.
@@ -104,7 +111,11 @@ export const similarToTool: AssistantTool<SimilarToArgs> = {
                     .sort((a, b) => a.similarity - b.similarity)
                     .filter((row) => row.media_id !== source.media_id)
                     .slice(0, pool);
-                if (near.length > 0) return done('text_embedding', present(source, near, limit));
+                if (near.length > 0)
+                    return done(
+                        'text_embedding',
+                        present(source, near, limit, args.maxRuntimeMinutes),
+                    );
             }
         }
         return done('metadata', await metadataFallback(source, args, ctx, limit, pool));
@@ -116,8 +127,9 @@ function present(
     source: AssistantMovieRow,
     rows: AssistantMovieRow[],
     limit: number,
+    maxRuntimeMinutes?: number,
 ): AssistantToolExecuteResult {
-    const media = unwatchedFirst(rows, limit);
+    const media = unwatchedFirst(withinRuntime(rows, maxRuntimeMinutes), limit);
     const summary = JSON.parse(summarizeMediaForModel(media, limit)) as Record<string, unknown>;
     const result: AssistantToolExecuteResult = {
         summaryForModel: JSON.stringify({ similarTo: source.title, ...summary }),
@@ -159,7 +171,10 @@ async function metadataFallback(
     );
     if (ranked.length > 0) {
         const media = unwatchedFirst(
-            ranked.slice(0, pool).map((r) => r.row),
+            withinRuntime(
+                ranked.slice(0, pool).map((r) => r.row),
+                args.maxRuntimeMinutes,
+            ),
             limit,
         );
         const summary = JSON.parse(summarizeMediaForModel(media, limit)) as Record<string, unknown>;
@@ -180,9 +195,10 @@ async function metadataFallback(
         { mediaType, sortBy: 'rating', limit: Math.min(limit + 1, 20) },
         ctx,
     );
-    const media = (found.media ?? [])
-        .filter((row) => row.media_id !== source.media_id)
-        .slice(0, limit);
+    const media = withinRuntime(
+        (found.media ?? []).filter((row) => row.media_id !== source.media_id),
+        args.maxRuntimeMinutes,
+    ).slice(0, limit);
     const summary = JSON.parse(summarizeMediaForModel(media, limit)) as Record<string, unknown>;
     return markKeywordFallback(
         { summaryForModel: JSON.stringify({ similarTo: source.title, ...summary }), media },

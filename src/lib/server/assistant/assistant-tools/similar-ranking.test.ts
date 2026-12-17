@@ -3,7 +3,12 @@
 
 import { describe, expect, it } from 'vitest';
 import type { MetadataCandidateRow } from '../../database/queries/assistant-similar.queries.js';
-import { contentTags, rankByMetadataOverlap, unwatchedFirst } from './similar-ranking.js';
+import {
+    contentTags,
+    rankByMetadataOverlap,
+    unwatchedFirst,
+    withinRuntime,
+} from './similar-ranking.js';
 
 function cand(title: string, extra: Partial<MetadataCandidateRow> = {}): MetadataCandidateRow {
     return {
@@ -102,5 +107,17 @@ describe('unwatchedFirst', () => {
         ];
         expect(unwatchedFirst(rows, 3).map((r) => r.id)).toEqual([2, 4, 1]);
         expect(unwatchedFirst(rows, 10).map((r) => r.id)).toEqual([2, 4, 1, 3]);
+    });
+});
+
+describe('withinRuntime', () => {
+    it('keeps titles up to the limit and those with unknown length', () => {
+        const rows = [
+            { id: 'short', runtime_minutes: 95 },
+            { id: 'long', runtime_minutes: 140 },
+            { id: 'unknown', runtime_minutes: null },
+        ];
+        expect(withinRuntime(rows, 120).map((r) => r.id)).toEqual(['short', 'unknown']);
+        expect(withinRuntime(rows)).toBe(rows);
     });
 });

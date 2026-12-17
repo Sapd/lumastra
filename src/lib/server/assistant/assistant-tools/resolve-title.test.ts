@@ -16,7 +16,7 @@ vi.mock('../../database/queries/assistant-rag.queries.js', () => ({
 }));
 
 import { searchMediaByTitle } from '../../database/queries/assistant-rag.queries.js';
-import { resolveTitleForWrite } from './resolve-title.js';
+import { resolveTitleForRead, resolveTitleForWrite } from './resolve-title.js';
 import { assistantTestUser } from './test-context.js';
 
 const ALICE = toUserId('a1ce0000-0000-4000-a000-000000000000');
@@ -159,5 +159,55 @@ describe('resolveTitleForWrite', () => {
         vi.mocked(searchMediaByTitle).mockResolvedValue([row({})]);
         await resolveTitleForWrite(makeCtx(), { title: 'Fenwick', year: 1996 });
         expect(vi.mocked(searchMediaByTitle).mock.calls[0][1].year).toBe(1996);
+    });
+});
+
+describe('resolveTitleForRead', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it('matches a title without its leading article', async () => {
+        vi.mocked(searchMediaByTitle).mockResolvedValue([
+            row({ media_id: 'apo', title: 'The Apothecary Diaries', media_type: 'tv' }),
+        ]);
+        const r = await resolveTitleForRead(makeCtx(), { title: 'Apothecary Diaries' });
+        expect(r).toEqual({ kind: 'match', row: expect.objectContaining({ media_id: 'apo' }) });
+    });
+
+    it('threads the access boundary into the backing query', async () => {
+        vi.mocked(searchMediaByTitle).mockResolvedValue([]);
+        await resolveTitleForRead(makeCtx(), { title: 'Fenwick' });
+        const params = vi.mocked(searchMediaByTitle).mock.calls[0][1];
+        expect(params.access.library).toEqual({ kind: 'denyGroups', ids: ['g1'] });
+    });
+
+    it('picks one of two same-named works instead of refusing, preferring the asked type', async () => {
+        vi.mocked(searchMediaByTitle).mockResolvedValue([
+            row({ media_id: 'film', title: 'Fenwick', media_type: 'movie' }),
+            row({ media_id: 'show', title: 'Fenwick', media_type: 'tv' }),
+        ]);
+        expect(await resolveTitleForRead(makeCtx(), { title: 'Fenwick' })).toMatchObject({
+            kind: 'match',
+            row: { media_id: 'film' },
+        });
+        expect(
+            await resolveTitleForRead(makeCtx(), { title: 'Fenwick', mediaType: 'tv' }),
+        ).toMatchObject({ kind: 'match', row: { media_id: 'show' } });
+    });
+
+    it('prefers an exact match over a longer title that contains the query', async () => {
+        vi.mocked(searchMediaByTitle).mockResolvedValue([
+            row({ media_id: 'long', title: 'Harbour Lights Returns' }),
+            row({ media_id: 'exact', title: 'Harbour Lights' }),
+        ]);
+        expect(await resolveTitleForRead(makeCtx(), { title: 'Harbour Lights' })).toMatchObject({
+            row: { media_id: 'exact' },
+        });
+    });
+
+    it('never turns a short query into a longer neighbouring title', async () => {
+        vi.mocked(searchMediaByTitle).mockResolvedValue([row({ title: 'Dark Matter' })]);
+        expect(await resolveTitleForRead(makeCtx(), { title: 'Dark' })).toEqual({
+            kind: 'not_found',
+        });
     });
 });

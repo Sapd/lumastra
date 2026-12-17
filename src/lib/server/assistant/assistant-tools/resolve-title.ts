@@ -94,6 +94,56 @@ function toCandidate(row: AssistantMovieRow): AmbiguousCandidate {
     };
 }
 
+/** Leading articles that library titles carry and users drop ("Apothecary Diaries"). */
+const LEADING_ARTICLE = /^(?:the|a|an|der|die|das|le|la|les|el)(?=[a-z0-9])/;
+
+/** Shortest normalised query that may match inside a longer title on the read path. */
+const MIN_CONTAINED_LENGTH = 8;
+
+function readKey(title: string): string {
+    return normalizeTitle(title).replace(LEADING_ARTICLE, '');
+}
+
+/**
+ * Resolve a title for a READ (similar_to): the access-scoped title search,
+ * then the first row whose title matches ignoring a leading article, or whose
+ * title clearly contains the query (8+ characters, so "Dark" never becomes
+ * "Dark Matter"). A requested mediaType is preferred, not required. Unlike
+ * {@link resolveTitleForWrite} it picks one of several same-named works: the
+ * result names the title it used, and nothing is changed.
+ */
+export async function resolveTitleForRead(
+    ctx: AssistantToolContext,
+    args: ResolveTitleArgs,
+): Promise<{ kind: 'match'; row: AssistantMovieRow } | { kind: 'not_found' }> {
+    const rows = await searchMediaByTitle(ctx.sql, {
+        title: args.title,
+        year: args.year,
+        limit: CANDIDATE_LIMIT,
+        access: searchAccessBoundary(ctx.accessCtx),
+    });
+    const wanted = readKey(args.title);
+    if (!wanted) return { kind: 'not_found' };
+    const keys = (row: AssistantMovieRow): string[] =>
+        [row.title, row.original_title, row.english_title]
+            .filter((t): t is string => typeof t === 'string' && t.length > 0)
+            .map(readKey);
+    const matches = rows.filter(
+        (row) =>
+            row.media_id &&
+            keys(row).some(
+                (key) =>
+                    key === wanted ||
+                    (wanted.length >= MIN_CONTAINED_LENGTH && key.includes(wanted)),
+            ),
+    );
+    const exact = matches.filter((row) => keys(row).includes(wanted));
+    const pool = exact.length > 0 ? exact : matches;
+    const row =
+        (args.mediaType ? pool.find((r) => r.media_type === args.mediaType) : undefined) ?? pool[0];
+    return row ? { kind: 'match', row } : { kind: 'not_found' };
+}
+
 /**
  * Resolve a model-supplied title to exactly one library row the caller may
  * access, or refuse.

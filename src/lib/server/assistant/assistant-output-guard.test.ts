@@ -3,6 +3,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
+    dropInternalSentences,
     findIssues,
     guardAnswer,
     removeForeignScript,
@@ -98,5 +99,51 @@ describe('guardAnswer', () => {
         const r = await guardAnswer({ text: 'Alles gut.\u00AD', language: 'de', repair });
         expect(r.text).toBe('Alles gut.');
         expect(repair).not.toHaveBeenCalled();
+    });
+});
+
+describe('internal wording the repair could not remove', () => {
+    const LEAK =
+        'Eine echte Similarity-Suche ist hier nicht sauber möglich. ' +
+        'Am nächsten kommt [Parallel World Pharmacy](ref:1:series): Fachwissen rettet Leben. ' +
+        'Dazu passt [Frieren](ref:2:series).';
+
+    it('flags English filler like "Closest Matches" in German', () => {
+        expect(findIssues('Die Closest Matches sind diese hier.', 'de')).toContain(
+            'english-in-german',
+        );
+    });
+
+    it('drops only the sentences that carry it and keeps every link', () => {
+        const out = dropInternalSentences(LEAK);
+        expect(out).toBe(
+            'Am nächsten kommt [Parallel World Pharmacy](ref:1:series): Fachwissen rettet Leben. Dazu passt [Frieren](ref:2:series).',
+        );
+    });
+
+    it('keeps the text when dropping would lose a link or everything', () => {
+        expect(dropInternalSentences('Die Similarity-Suche fand [X](ref:1:movie).')).toBeNull();
+        expect(dropInternalSentences('Ein ganz normaler Satz.')).toBeNull();
+    });
+
+    it('drops the sentences when the repair still leaks', async () => {
+        const result = await guardAnswer({
+            text: LEAK,
+            language: 'de',
+            repair: async (_instruction, text) => text,
+        });
+        expect(result.text).not.toMatch(/Similarity/);
+        expect(result.text).toContain('[Frieren](ref:2:series)');
+        expect(result.stripped).toBe(true);
+    });
+
+    it('accepts a repair that merges a duplicated link target', async () => {
+        const dup = 'Nimm [A](ref:1:series) oder [B](ref:1:series), ganz ohne Similarity-Suche.';
+        const result = await guardAnswer({
+            text: dup,
+            language: 'de',
+            repair: async () => 'Nimm [A](ref:1:series).',
+        });
+        expect(result.repaired).toBe(true);
     });
 });
