@@ -1342,6 +1342,9 @@
         min-height: 0;
         overflow-y: auto;
         overflow-anchor: none;
+        /* Room for the scrollbar from the start: it appearing mid-answer must
+           not shift the question or the text sideways. */
+        scrollbar-gutter: stable;
         display: flex;
         flex-direction: column;
         gap: 0.875rem;
