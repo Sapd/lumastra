@@ -353,3 +353,39 @@ export function rankNumberedEpisodes(
         (parsed.episode === undefined || item.context?.episodeNumber === parsed.episode);
     return [...items.filter(fits), ...items.filter((item) => !fits(item))];
 }
+
+/**
+ * Fill in season / episode numbers the main search left out, from the
+ * episode search (same ids). Rows that already carry them are unchanged.
+ */
+export function withEpisodeNumbers(
+    items: readonly SearchResultItem[],
+    numbers: ReadonlyArray<{
+        id: string;
+        seasonNumber?: number | null;
+        episodeNumber?: number | null;
+    }>,
+): SearchResultItem[] {
+    const byId = new Map(numbers.map((n) => [n.id, n]));
+    return items.map((item) => {
+        if (item.type !== 'episode' || item.context?.episodeNumber != null) return item;
+        const found = byId.get(item.catalogId ?? item.id) ?? byId.get(item.id);
+        if (found?.episodeNumber == null) return item;
+        return {
+            ...item,
+            context: {
+                ...item.context,
+                seasonNumber: found.seasonNumber ?? undefined,
+                episodeNumber: found.episodeNumber,
+            },
+        } as SearchResultItem;
+    });
+}
+
+/** "S2 E8" for an episode row, when its numbers are known. */
+export function episodeLabel(item: SearchResultItem): string {
+    const season = item.context?.seasonNumber;
+    const episode = item.context?.episodeNumber;
+    if (item.type !== 'episode' || episode == null) return '';
+    return season != null ? `S${season} E${episode}` : `E${episode}`;
+}

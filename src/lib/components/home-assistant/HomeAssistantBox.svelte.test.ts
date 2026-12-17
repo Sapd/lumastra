@@ -66,6 +66,9 @@ const searchLibrary = vi.fn();
 vi.mock('$lib/api/content', () => ({
     search: (...a: unknown[]) => searchLibrary(...a),
 }));
+vi.mock('$lib/api/episode-numbers', () => ({
+    searchEpisodeNumbers: vi.fn(async () => ({ data: { items: [] }, error: null })),
+}));
 vi.mock('$lib/api/livetv-playback', () => ({
     searchPrograms: vi.fn(async () => ({ data: null, error: 'off' })),
     groupProgramAirings: () => [],

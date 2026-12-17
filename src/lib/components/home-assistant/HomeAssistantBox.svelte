@@ -57,6 +57,7 @@
     import AssistantUiBlocks from '$lib/components/ai-assistant/AssistantUiBlocks.svelte';
     import { BACKDROP_IN_MS, BACKDROP_OUT_MS, REDUCED_MS, panelIn, panelOut } from './box-motion';
     import * as contentApi from '$lib/api/content';
+    import { searchEpisodeNumbers } from '$lib/api/episode-numbers';
     import type { SearchResultItem } from '$lib/api/content';
     import { searchPrograms, groupProgramAirings } from '$lib/api/livetv-playback';
     import type { GroupedProgramSearchResult } from '$lib/schemas/livetv';
@@ -81,6 +82,7 @@
         NUMBERED_EPISODE_LIMIT,
         parseSearchText,
         rankNumberedEpisodes,
+        withEpisodeNumbers,
         instantQuestions,
         shouldAutoAsk,
         type QuickState,
@@ -667,7 +669,7 @@
         const controller = new AbortController();
         const timer = setTimeout(async () => {
             searchLoading = true;
-            const [library, guide] = await Promise.all([
+            const [library, guide, episodeNumbers] = await Promise.all([
                 withLibrary
                     ? contentApi
                           .search(parsed.query, {
@@ -683,10 +685,19 @@
                           .catch(() => null)
                     : Promise.resolve({ data: { items: [] } }),
                 withGuide ? searchPrograms(text, 30).catch(() => null) : Promise.resolve(null),
+                // Season and episode numbers, for "Folge 8" and the row labels.
+                filter === 'episode'
+                    ? searchEpisodeNumbers(parsed.query, {
+                          limit: NUMBERED_EPISODE_LIMIT,
+                          signal: controller.signal,
+                      }).catch(() => null)
+                    : Promise.resolve(null),
             ]);
             if (controller.signal.aborted) return;
             activeResult = -1;
-            const fetched = library?.data?.items;
+            const fetched = library?.data?.items
+                ? withEpisodeNumbers(library.data.items, episodeNumbers?.data?.items ?? [])
+                : undefined;
             const items = fetched
                 ? rankNumberedEpisodes(fetched, parsed).slice(
                       0,

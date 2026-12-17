@@ -10,8 +10,10 @@ import {
     QuickPassBudget,
     filterFromText,
     groupEpisodes,
+    episodeLabel,
     parseSearchText,
     rankNumberedEpisodes,
+    withEpisodeNumbers,
     hasTitleMatch,
     instantQuestions,
     looksLikeQuestion,
@@ -236,5 +238,21 @@ describe('rankNumberedEpisodes', () => {
             episode: 7,
         });
         expect(ranked.map((i) => i.title)).toEqual(['E2x7', 'E1x1', 'E1x7']);
+    });
+});
+
+describe('withEpisodeNumbers', () => {
+    it('fills in missing numbers by id, so "Folge 8" can rank', () => {
+        const rows = [item('Q 07', 'episode'), item('Q 08', 'episode')].map((row, i) => ({
+            ...row,
+            id: `e${i + 7}`,
+        })) as SearchResultItem[];
+        const filled = withEpisodeNumbers(rows, [
+            { id: 'e7', seasonNumber: 2, episodeNumber: 7 },
+            { id: 'e8', seasonNumber: 2, episodeNumber: 8 },
+        ]);
+        expect(filled.map(episodeLabel)).toEqual(['S2 E7', 'S2 E8']);
+        const ranked = rankNumberedEpisodes(filled, { query: 'Q', episode: 8 });
+        expect(ranked[0].title).toBe('Q 08');
     });
 });

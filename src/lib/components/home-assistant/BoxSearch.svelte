@@ -23,7 +23,7 @@
         resolveMovieByRef,
     } from '$lib/utils/assistant-utils';
     import { sanitizeAssistantHtml } from '$lib/components/ai-assistant/assistant-sanitize';
-    import type { QuickState, SearchFilter } from './box-search';
+    import { episodeLabel, type QuickState, type SearchFilter } from './box-search';
 
     interface Props {
         query: string;
@@ -87,7 +87,10 @@
     const rows = $derived(
         (results ?? []).map((item) => {
             const ui = transformSearchItem(item, query);
-            return { item, image: ui.image, subtitle: buildSubtitle(item) };
+            // The main subtitle names the series and numbers when it knows both;
+            // otherwise the numbers alone still tell the episodes apart.
+            const subtitle = buildSubtitle(item) || episodeLabel(item);
+            return { item, image: ui.image, subtitle };
         }),
     );
 
