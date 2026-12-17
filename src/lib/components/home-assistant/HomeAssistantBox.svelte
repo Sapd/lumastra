@@ -78,6 +78,9 @@
         SEARCH_RESULT_LIMIT,
         filterFromText,
         groupEpisodes,
+        NUMBERED_EPISODE_LIMIT,
+        parseSearchText,
+        rankNumberedEpisodes,
         instantQuestions,
         shouldAutoAsk,
         type QuickState,
@@ -657,6 +660,8 @@
             return;
         }
         const filter = activeFilter;
+        const parsed = parseSearchText(text, filter);
+        const numbered = parsed.season !== undefined || parsed.episode !== undefined;
         const withLibrary = filter !== 'tv';
         const withGuide = hasLiveTv && (filter === 'all' || filter === 'tv');
         const controller = new AbortController();
@@ -665,8 +670,13 @@
             const [library, guide] = await Promise.all([
                 withLibrary
                     ? contentApi
-                          .search(text, {
-                              limit: filter === 'all' ? SEARCH_FETCH_LIMIT : FILTERED_RESULT_LIMIT,
+                          .search(parsed.query, {
+                              limit:
+                                  filter === 'all'
+                                      ? SEARCH_FETCH_LIMIT
+                                      : numbered
+                                        ? NUMBERED_EPISODE_LIMIT
+                                        : FILTERED_RESULT_LIMIT,
                               types: filter === 'all' ? undefined : FILTER_TYPES[filter],
                               signal: controller.signal,
                           })
@@ -676,7 +686,13 @@
             ]);
             if (controller.signal.aborted) return;
             activeResult = -1;
-            const items = library?.data?.items;
+            const fetched = library?.data?.items;
+            const items = fetched
+                ? rankNumberedEpisodes(fetched, parsed).slice(
+                      0,
+                      filter === 'all' ? SEARCH_FETCH_LIMIT : FILTERED_RESULT_LIMIT,
+                  )
+                : undefined;
             searchResults = items ?? [];
             // A failed search is not "nothing matches": leave it undecided, so
             // the quick pass does not take it for a title missing from the library.

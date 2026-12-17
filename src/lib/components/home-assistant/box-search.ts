@@ -298,3 +298,58 @@ export function groupEpisodes(
     }
     return { items: kept, hiddenEpisodes };
 }
+
+/** What is sent to the search: the text without the filter's hint words. */
+export interface ParsedSearch {
+    readonly query: string;
+    readonly season?: number;
+    readonly episode?: number;
+}
+
+/** Episodes fetched when a season or episode number narrows them. */
+export const NUMBERED_EPISODE_LIMIT = 50;
+
+const STRIP: Readonly<Partial<Record<SearchFilter, RegExp>>> = {
+    episode:
+        /\b(s\d{1,2}\s*e\d{1,3}|(folgen?|episoden?|episodes?|staffel|season)(\s*\d+)?|von|of|der|die|das|the)\b/giu,
+    movie: /\b(film|filme|movie|movies|mit|with)\b/giu,
+    music: /\b(song|songs|lied|lieder|album|alben|albums|musik|music|playlist|von|by)\b/giu,
+};
+
+function firstNumber(text: string, pattern: RegExp): number | undefined {
+    const match = pattern.exec(text);
+    return match ? Number(match[1]) : undefined;
+}
+
+/**
+ * "Quillon Folge 7" under Episodes searches "Quillon" for episode 7: the hint
+ * words that chose the filter would otherwise match nothing. Falls back to
+ * the full text when stripping would leave too little to search.
+ */
+export function parseSearchText(text: string, filter: SearchFilter): ParsedSearch {
+    const trimmed = text.trim();
+    const pattern = STRIP[filter];
+    const stripped = pattern ? trimmed.replace(pattern, ' ').replace(/\s+/g, ' ').trim() : trimmed;
+    const query = stripped.length >= MIN_SEARCH_LENGTH ? stripped : trimmed;
+    if (filter !== 'episode') return { query };
+    const sxe = /\bs(\d{1,2})\s*e(\d{1,3})\b/iu.exec(trimmed);
+    return {
+        query,
+        season: sxe ? Number(sxe[1]) : firstNumber(trimmed, /\b(?:staffel|season)\s*(\d{1,2})\b/iu),
+        episode: sxe
+            ? Number(sxe[2])
+            : firstNumber(trimmed, /\b(?:folgen?|episoden?|episodes?)\s*(\d{1,3})\b/iu),
+    };
+}
+
+/** Episodes with the asked-for season / episode number first, the rest after. */
+export function rankNumberedEpisodes(
+    items: readonly SearchResultItem[],
+    parsed: ParsedSearch,
+): SearchResultItem[] {
+    if (parsed.season === undefined && parsed.episode === undefined) return [...items];
+    const fits = (item: SearchResultItem): boolean =>
+        (parsed.season === undefined || item.context?.seasonNumber === parsed.season) &&
+        (parsed.episode === undefined || item.context?.episodeNumber === parsed.episode);
+    return [...items.filter(fits), ...items.filter((item) => !fits(item))];
+}

@@ -993,8 +993,8 @@ describe('search while typing', () => {
         await typeInPanel('Quillon Folge 3');
         await waitFor(() =>
             expect(searchLibrary).toHaveBeenLastCalledWith(
-                'Quillon Folge 3',
-                expect.objectContaining({ types: 'episode' }),
+                'Quillon',
+                expect.objectContaining({ types: 'episode', limit: 50 }),
             ),
         );
     });

@@ -10,6 +10,8 @@ import {
     QuickPassBudget,
     filterFromText,
     groupEpisodes,
+    parseSearchText,
+    rankNumberedEpisodes,
     hasTitleMatch,
     instantQuestions,
     looksLikeQuestion,
@@ -185,5 +187,54 @@ describe('groupEpisodes', () => {
             'Quillon 2',
             'Harbour Lights',
         ]);
+    });
+});
+
+describe('parseSearchText', () => {
+    it('drops the episode hint and keeps the numbers', () => {
+        expect(parseSearchText('Quillon Folge 7', 'episode')).toEqual({
+            query: 'Quillon',
+            season: undefined,
+            episode: 7,
+        });
+        expect(parseSearchText('Quillon S2E4', 'episode')).toEqual({
+            query: 'Quillon',
+            season: 2,
+            episode: 4,
+        });
+        expect(parseSearchText('Staffel 3 von Quillon', 'episode')).toMatchObject({
+            query: 'Quillon',
+            season: 3,
+        });
+    });
+
+    it('drops movie and music hint words', () => {
+        expect(parseSearchText('ein Film mit Ada Vale', 'movie').query).toBe('ein Ada Vale');
+        expect(parseSearchText('Album von Orb', 'music').query).toBe('Orb');
+    });
+
+    it('keeps the full text when too little would be left', () => {
+        expect(parseSearchText('Folge 7', 'episode').query).toBe('Folge 7');
+    });
+
+    it('leaves All alone', () => {
+        expect(parseSearchText('Quillon Folge 7', 'all')).toEqual({ query: 'Quillon Folge 7' });
+    });
+});
+
+describe('rankNumberedEpisodes', () => {
+    const ep = (s: number, e: number) =>
+        ({
+            ...item(`E${s}x${e}`, 'episode'),
+            context: { seasonNumber: s, episodeNumber: e },
+        }) as SearchResultItem;
+
+    it('puts the asked-for episode first', () => {
+        const ranked = rankNumberedEpisodes([ep(1, 1), ep(1, 7), ep(2, 7)], {
+            query: 'x',
+            season: 2,
+            episode: 7,
+        });
+        expect(ranked.map((i) => i.title)).toEqual(['E2x7', 'E1x1', 'E1x7']);
     });
 });
