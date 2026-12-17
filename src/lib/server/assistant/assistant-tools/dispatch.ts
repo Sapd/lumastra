@@ -145,6 +145,13 @@ export interface AssistantToolLoopOptions {
     readonly maxRounds?: number;
     /** Skip thinking for this turn (e.g. trivial inputs) to save output tokens. */
     readonly suppressThinking?: boolean;
+    /**
+     * A line after each round's tool results, outside their fence: the last
+     * thing the model reads before it writes. The answer-language reminder
+     * ("Answer in German."), because English tool results made Qwen switch
+     * language mid-sentence (preprod 2026-12-17).
+     */
+    readonly afterToolResults?: string;
     readonly logger?: AssistantToolLogger;
     /**
      * Optional abort signal. Forwarded to every model round-trip so an aborted
@@ -309,6 +316,7 @@ export async function runAssistantToolLoop(
         maxCompletionTokens = DEFAULT_MAX_COMPLETION_TOKENS,
         maxRounds = DEFAULT_MAX_ROUNDS,
         suppressThinking,
+        afterToolResults,
         logger,
         signal,
         onEvent,
@@ -712,6 +720,13 @@ export async function runAssistantToolLoop(
                 content: fenceToolResult(outcome.name, content),
             });
             toolResultChars += content.length;
+        }
+        const lastResult = messages.at(-1);
+        if (afterToolResults && lastResult?.role === 'tool') {
+            messages[messages.length - 1] = {
+                ...lastResult,
+                content: `${lastResult.content}\n${afterToolResults}`,
+            };
         }
 
         // Too many failed calls: stop offering tools and go to the final answer.

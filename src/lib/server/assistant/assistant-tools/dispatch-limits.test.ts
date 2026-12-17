@@ -158,6 +158,36 @@ describe('a round that ends without text', () => {
     });
 });
 
+describe('the line after tool results', () => {
+    it('is appended to the last tool result of each round, outside the fence', async () => {
+        const createChat = vi
+            .fn()
+            .mockResolvedValueOnce(result(calls('search_library', 2)))
+            .mockResolvedValueOnce(result([], 'Fertig.'));
+        const provider = {
+            model: 'm',
+            supportsTools: () => true,
+            createChat,
+            createChatStream: vi.fn(),
+        } as unknown as ChatProvider;
+        await runAssistantToolLoop({
+            provider,
+            systemPrompt: 's',
+            userMessage: 'q',
+            tools: [makeTool('search_library', () => {})],
+            ctx: {} as AssistantToolContext,
+            afterToolResults: 'Answer in German.',
+        });
+        const second = createChat.mock.calls[1][0] as {
+            messages: { role: string; content?: string }[];
+        };
+        const toolMessages = second.messages.filter((m) => m.role === 'tool');
+        expect(toolMessages).toHaveLength(2);
+        expect(toolMessages[0].content).not.toContain('Answer in German.');
+        expect(toolMessages[1].content?.endsWith('</tool_result>\nAnswer in German.')).toBe(true);
+    });
+});
+
 describe('an empty forced final answer', () => {
     it('is asked once more without tools before giving up', async () => {
         const createChat = vi

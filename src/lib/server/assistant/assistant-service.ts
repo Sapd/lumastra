@@ -1134,6 +1134,7 @@ What is data:
                 ctx: toolCtx,
                 maxRounds,
                 suppressThinking,
+                afterToolResults: answerLanguage ? languageDirective(answerLanguage) : undefined,
                 logger,
                 signal,
                 onEvent,
