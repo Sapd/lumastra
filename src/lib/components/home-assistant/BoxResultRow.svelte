@@ -1,0 +1,179 @@
+<!--
+  SPDX-FileCopyrightText: 2026 Denis Arnst (Sapd)
+  SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+<!--
+  One library result in the homepage box, as rich as a row of the search
+  overlay: poster, type icon, year, "S2 E8 · Series title", availability and a
+  Play button that starts playback without opening the details. The row itself
+  opens the details. Used by the results list and the strip above the input
+  during a conversation. Keyboard users pick rows from the input
+  (aria-activedescendant), so the Play button is a pointer target only.
+-->
+<script lang="ts">
+    import { Icon, ChevronRight, Play } from 'svelte-hero-icons';
+    import { getCategoryIcon, getSearchCategory } from '$lib/constants/search-categories';
+    import * as m from '$lib/paraglide/messages.js';
+    import type { SearchResultItem } from '$lib/api/content';
+    import { transformSearchItem } from '$lib/utils/search/transformers';
+    import { canPlayResult, categoryKeyOf, rowSubtitle } from './box-search';
+
+    interface Props {
+        item: SearchResultItem;
+        query: string;
+        id: string;
+        active?: boolean;
+        onopen: (item: SearchResultItem) => void;
+        onplay: (item: SearchResultItem) => void;
+    }
+    let { item, query, id, active = false, onopen, onplay }: Props = $props();
+
+    const image = $derived(transformSearchItem(item, query).image);
+    const subtitle = $derived(rowSubtitle(item));
+    const categoryKey = $derived(categoryKeyOf(item));
+    const category = $derived(getSearchCategory(categoryKey));
+    const typeIcon = $derived(getCategoryIcon(categoryKey));
+    const playable = $derived(canPlayResult(item));
+    // Video the library has says "Available"; a title it lacks says so, and the
+    // details offer the request. Music and guide-less kinds carry no signal.
+    const availability = $derived(
+        item.availability?.isAvailable === true
+            ? 'available'
+            : item.availability?.isAvailable === false
+              ? 'missing'
+              : null,
+    );
+</script>
+
+<!-- Keyboard users pick options from the input (combobox, aria-activedescendant). -->
+<!-- svelte-ignore a11y_click_events_have_key_events -->
+<li
+    {id}
+    role="option"
+    aria-selected={active}
+    class="result"
+    class:active
+    data-testid="home-assistant-result"
+    onclick={() => onopen(item)}>
+    {#if image}
+        <img class="thumb" src={image} alt="" loading="lazy" />
+    {:else}
+        <span class="thumb thumb-empty" aria-hidden="true"></span>
+    {/if}
+    <span class="min-w-0 flex-1">
+        <span class="block truncate font-medium">{item.title}</span>
+        <span class="meta" data-testid="home-assistant-result-meta">
+            <Icon src={typeIcon} class="h-3.5 w-3.5 shrink-0 {category?.iconColor ?? ''}" />
+            {#if category}<span>{category.label}</span>{/if}
+            {#if item.year}<span class="tabular-nums">{item.year}</span>{/if}
+            {#if availability === 'available'}
+                <span class="badge badge-available">{m.card_available()}</span>
+            {:else if availability === 'missing'}
+                <span class="badge">{m.modal_not_available()}</span>
+            {/if}
+        </span>
+        {#if subtitle}
+            <span class="block truncate text-xs text-surface-400">{subtitle}</span>
+        {/if}
+    </span>
+    {#if playable}
+        <button
+            type="button"
+            class="play"
+            tabindex="-1"
+            data-testid="home-assistant-result-play"
+            aria-label={m.home_search_play({ title: item.title })}
+            title={m.home_search_play({ title: item.title })}
+            onclick={(event) => {
+                event.stopPropagation();
+                onplay(item);
+            }}>
+            <Icon src={Play} class="h-4 w-4" aria-hidden="true" />
+        </button>
+    {/if}
+    <Icon src={ChevronRight} class="chevron h-4 w-4" aria-hidden="true" />
+</li>
+
+<style>
+    .result {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.5rem 0.625rem;
+        border-radius: 0.75rem;
+        border: 1px solid rgb(255 255 255 / 0.05);
+        background: rgb(255 255 255 / 0.025);
+        cursor: pointer;
+        transition: background-color 150ms ease;
+    }
+
+    /* Hover is visual only: the picked row (Enter opens it) moves with the
+       arrow keys alone, so a mouse resting where the list appears cannot
+       turn Enter from "ask" into "open". */
+    .result:hover {
+        background: rgb(255 255 255 / 0.045);
+    }
+
+    .result.active {
+        background: rgb(99 102 241 / 0.16);
+        border-color: rgb(129 140 248 / 0.45);
+    }
+
+    .result :global(.chevron) {
+        flex: none;
+        color: var(--color-surface-400);
+    }
+
+    .thumb {
+        width: 2.5rem;
+        height: 3.75rem;
+        flex: none;
+        border-radius: 0.375rem;
+        object-fit: cover;
+        background: rgb(255 255 255 / 0.05);
+    }
+
+    .meta {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.25rem 0.5rem;
+        font-size: 0.75rem;
+        color: var(--color-surface-300);
+    }
+
+    .badge {
+        padding: 0 0.375rem;
+        border-radius: 9999px;
+        background: rgb(255 255 255 / 0.06);
+        font-size: 0.6875rem;
+    }
+
+    .badge-available {
+        background: rgb(34 197 94 / 0.15);
+        color: rgb(134 239 172);
+    }
+
+    .play {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        width: 2.25rem;
+        height: 2.25rem;
+        border-radius: 9999px;
+        background: rgb(99 102 241 / 0.9);
+        color: white;
+    }
+
+    .play:hover {
+        background: rgb(129 140 248);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .result {
+            transition: none;
+        }
+    }
+</style>

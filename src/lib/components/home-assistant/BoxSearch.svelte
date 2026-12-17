@@ -10,14 +10,13 @@
   the searching, the quick pass and the keyboard.
 -->
 <script lang="ts">
-    import { Icon, Sparkles, MagnifyingGlass, ChevronRight } from 'svelte-hero-icons';
+    import { Icon, Sparkles, MagnifyingGlass } from 'svelte-hero-icons';
     import SearchFilterBar from '$lib/components/search/SearchFilterBar.svelte';
     import { getSearchCategory, type SearchCategory } from '$lib/constants/search-categories';
     import * as m from '$lib/paraglide/messages.js';
     import type { SearchResultItem } from '$lib/api/content';
     import type { GroupedProgramSearchResult } from '$lib/schemas/livetv';
     import type { RecommendedMovie } from '$lib/types/assistant';
-    import { buildSubtitle, transformSearchItem } from '$lib/utils/search/transformers';
     import ProgramSearchResults from '$lib/components/livetv/ProgramSearchResults.svelte';
     import {
         parseMarkdownLinks,
@@ -25,7 +24,8 @@
         resolveMovieByRef,
     } from '$lib/utils/assistant-utils';
     import { sanitizeAssistantHtml } from '$lib/components/ai-assistant/assistant-sanitize';
-    import { episodeLabel, type QuickState, type SearchFilter } from './box-search';
+    import BoxResultRow from './BoxResultRow.svelte';
+    import type { QuickState, SearchFilter } from './box-search';
 
     interface Props {
         query: string;
@@ -47,6 +47,7 @@
         listboxId: string;
         optionId: (index: number) => string;
         onopen: (item: SearchResultItem) => void;
+        onplay: (item: SearchResultItem) => void;
         onask: (text: string) => void;
         onthink: () => void;
         onall: () => void;
@@ -70,11 +71,14 @@
         listboxId,
         optionId,
         onopen,
+        onplay,
         onask,
         onthink,
         onall,
         onmovieclick,
     }: Props = $props();
+
+    const rows = $derived(results ?? []);
 
     const answerHtml = $derived(
         quick.status === 'done'
@@ -84,16 +88,6 @@
                   ]),
               )
             : '',
-    );
-
-    const rows = $derived(
-        (results ?? []).map((item) => {
-            const ui = transformSearchItem(item, query);
-            // The main subtitle names the series and numbers when it knows both;
-            // otherwise the numbers alone still tell the episodes apart.
-            const subtitle = buildSubtitle(item) || episodeLabel(item);
-            return { item, image: ui.image, subtitle };
-        }),
     );
 
     /**
@@ -218,31 +212,14 @@
             role="listbox"
             aria-label={m.home_search_results()}
             data-testid="home-assistant-results">
-            {#each rows as row, index (row.item.type + row.item.id)}
-                <!-- Keyboard users pick options from the input (combobox, aria-activedescendant). -->
-                <!-- svelte-ignore a11y_click_events_have_key_events -->
-                <li
+            {#each rows as item, index (item.type + item.id)}
+                <BoxResultRow
+                    {item}
+                    {query}
                     id={optionId(index)}
-                    role="option"
-                    aria-selected={index === activeIndex}
-                    class="result"
-                    class:active={index === activeIndex}
-                    onclick={() => onopen(row.item)}>
-                    {#if row.image}
-                        <img class="thumb" src={row.image} alt="" loading="lazy" />
-                    {:else}
-                        <span class="thumb thumb-empty" aria-hidden="true"></span>
-                    {/if}
-                    <span class="min-w-0 flex-1">
-                        <span class="block truncate font-medium">{row.item.title}</span>
-                        {#if row.subtitle}
-                            <span class="block truncate text-xs text-surface-400">
-                                {row.subtitle}
-                            </span>
-                        {/if}
-                    </span>
-                    <Icon src={ChevronRight} class="chevron h-4 w-4" aria-hidden="true" />
-                </li>
+                    active={index === activeIndex}
+                    {onopen}
+                    {onplay} />
             {/each}
         </ul>
         {#if hiddenEpisodes > 0}
@@ -353,50 +330,6 @@
         display: flex;
         flex-direction: column;
         gap: 0.375rem;
-    }
-
-    .result {
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-        padding: 0.5rem 0.625rem;
-        border-radius: 0.75rem;
-        border: 1px solid rgb(255 255 255 / 0.05);
-        background: rgb(255 255 255 / 0.025);
-        cursor: pointer;
-        transition: background-color 150ms ease;
-    }
-
-    /* Hover is visual only: the picked row (Enter opens it) moves with the
-       arrow keys alone, so a mouse resting where the list appears cannot
-       turn Enter from "ask" into "open". */
-    .result:hover {
-        background: rgb(255 255 255 / 0.045);
-    }
-
-    .result.active {
-        background: rgb(99 102 241 / 0.16);
-        border-color: rgb(129 140 248 / 0.45);
-    }
-
-    .result :global(.chevron) {
-        flex: none;
-        color: var(--color-surface-400);
-    }
-
-    .thumb {
-        width: 2.5rem;
-        height: 3.75rem;
-        flex: none;
-        border-radius: 0.375rem;
-        object-fit: cover;
-        background: rgb(255 255 255 / 0.05);
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .result {
-            transition: none;
-        }
     }
 
     .footer {

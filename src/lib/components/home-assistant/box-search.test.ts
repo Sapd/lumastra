@@ -17,6 +17,9 @@ import {
     hasTitleMatch,
     instantQuestions,
     looksLikeQuestion,
+    looksLikeLookup,
+    canPlayResult,
+    rowSubtitle,
     shouldAutoAsk,
 } from './box-search';
 
@@ -254,5 +257,45 @@ describe('withEpisodeNumbers', () => {
         expect(filled.map(episodeLabel)).toEqual(['S2 E7', 'S2 E8']);
         const ranked = rankNumberedEpisodes(filled, { query: 'Q', episode: 8 });
         expect(ranked[0].title).toBe('Q 08');
+    });
+});
+
+describe('looksLikeLookup', () => {
+    it.each(['dune', 'the long harbour', 'a b c d'])('treats %s as a lookup', (text) => {
+        expect(looksLikeLookup(text)).toBe(true);
+    });
+
+    it.each(['why is that one so long?', 'is it good?', 'tell me more about the second one', ''])(
+        'treats %s as a sentence',
+        (text) => {
+            expect(looksLikeLookup(text)).toBe(false);
+        },
+    );
+});
+
+describe('canPlayResult', () => {
+    it('plays a movie the library has, not one it lacks, and never a series', () => {
+        const have = { ...item('A', 'movie'), availability: { isAvailable: true, hasFile: true } };
+        const lack = {
+            ...item('B', 'movie'),
+            availability: { isAvailable: false, canRequest: true },
+        };
+        expect(canPlayResult(have as SearchResultItem)).toBe(true);
+        expect(canPlayResult(lack as SearchResultItem)).toBe(false);
+        expect(canPlayResult(item('C', 'series'))).toBe(false);
+    });
+});
+
+describe('rowSubtitle', () => {
+    it('reads "S2 E8 · Series title" for an episode', () => {
+        const episode = {
+            ...item('The Lighthouse Bet', 'episode'),
+            context: {
+                seasonNumber: 2,
+                episodeNumber: 8,
+                series: { id: 's', title: 'Long Harbour' },
+            },
+        } as SearchResultItem;
+        expect(rowSubtitle(episode)).toBe('S2 E8 · Long Harbour');
     });
 });

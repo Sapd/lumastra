@@ -80,6 +80,8 @@
     import { transformSearchItem } from '$lib/utils/search/transformers';
     import { getItemOpenHandler } from '$lib/utils/search/item-open-handlers';
     import BoxSearch from './BoxSearch.svelte';
+    import BoxStrip from './BoxStrip.svelte';
+    import { getPlayableId } from '$lib/utils/media-id-helpers';
     import {
         FILTER_TYPES,
         FILTERED_RESULT_LIMIT,
@@ -92,6 +94,8 @@
         QuickAnswerCache,
         QuickPassBudget,
         SEARCH_DEBOUNCE_MS,
+        STRIP_RESULT_LIMIT,
+        looksLikeLookup,
         SEARCH_RESULT_LIMIT,
         filterFromText,
         groupEpisodes,
@@ -123,6 +127,8 @@
     const PANEL_ID = 'home-assistant-panel';
     const SLOT_INPUT_ID = 'home-assistant-input';
     const RESULTS_ID = 'home-assistant-results';
+    const STRIP_ID = 'home-assistant-strip-results';
+    const stripOptionId = (index: number): string => `${STRIP_ID}-${index}`;
     const resultOptionId = (index: number): string => `${RESULTS_ID}-${index}`;
 
     /** How often the closed slot's placeholder moves on to the next chip. */
@@ -221,6 +227,15 @@
     let quickPauseMs = QUICK_PAUSE_MS;
     let quickController: AbortController | null = null;
 
+    // ── Search during a conversation: a strip of rows above the input ────────
+    let stripResults = $state<SearchResultItem[]>([]);
+    /** The text `stripResults` belong to. */
+    let stripResultsFor = $state('');
+    /** The row the arrow keys picked in the strip; -1 is none (Enter sends). */
+    let stripActive = $state(-1);
+    /** Escape hid the strip for this text; typing on shows it again. */
+    let stripHiddenFor = $state('');
+
     const chatbotName = $derived(data.chatbotName);
     const hasRequestPermission = $derived($page.data?.user?.hasRequestPermission !== false);
     const requestsEnabled = $derived($page.data?.features?.requests === true);
@@ -247,6 +262,21 @@
      */
     const searchText = $derived(open && messages.length === 0 && !waiting ? draft.trim() : '');
     const searching = $derived(searchText.length >= MIN_SEARCH_LENGTH);
+    /**
+     * The draft during a conversation, when it looks like a title lookup: the
+     * strip searches it, the follow-up itself is unchanged.
+     */
+    const stripText = $derived.by(() => {
+        if (!open || messages.length === 0) return '';
+        const text = draft.trim();
+        return text.length >= MIN_SEARCH_LENGTH && looksLikeLookup(text) ? text : '';
+    });
+    const stripRows = $derived(
+        stripText && stripResultsFor === stripText && stripHiddenFor !== stripText
+            ? stripResults
+            : [],
+    );
+    const stripShown = $derived(stripRows.length > 0);
     const activeFilter = $derived<SearchFilter>(
         chosenFilter ?? filterFromText(searchText, hasLiveTv) ?? 'all',
     );
@@ -489,7 +519,10 @@
             event.stopPropagation();
             // Escape answers the question first: it cancels "Start over?".
             if (confirmingNew) cancelNewConversation();
-            else closePanel();
+            else if (stripShown) {
+                stripHiddenFor = stripText;
+                stripActive = -1;
+            } else closePanel();
         }
     }
 
@@ -838,6 +871,16 @@
         else await openPanel(false);
     }
 
+    /**
+     * Opens the modal in search mode (the hero's Search button, ⌘F, `?q=`):
+     * the text, when given, is the draft, so its results show; nothing is sent.
+     */
+    export async function openSearch(query?: string): Promise<void> {
+        const text = query?.trim();
+        if (text) draft = text.slice(0, MAX_MESSAGE_LENGTH);
+        await openPanel(false);
+    }
+
     function isEditable(target: EventTarget | null): boolean {
         return (
             target instanceof HTMLElement &&
@@ -869,6 +912,31 @@
 
     function onInputKeydown(event: KeyboardEvent): void {
         const results = shownResults ?? [];
+        const playPicked = event.key === 'Enter' && (event.metaKey || event.ctrlKey);
+        // The strip above a conversation: arrows pick a row, Enter opens it,
+        // and without a pick Enter sends the text on as a follow-up.
+        if (stripShown && !event.isComposing && !draft.includes('\n')) {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                const step = event.key === 'ArrowDown' ? 1 : -1;
+                const next = stripActive + step;
+                stripActive =
+                    next < -1 ? stripRows.length - 1 : next >= stripRows.length ? -1 : next;
+                document.getElementById(stripOptionId(stripActive))?.scrollIntoView({
+                    block: 'nearest',
+                });
+                return;
+            }
+            if (event.key === 'Enter' && !event.shiftKey && stripActive >= 0) {
+                event.preventDefault();
+                const item = stripRows[stripActive];
+                if (item) {
+                    if (playPicked) playResult(item, stripText);
+                    else openResult(item, stripText);
+                }
+                return;
+            }
+        }
         // A multi-line draft keeps the arrow keys for moving the caret.
         if (searching && results.length > 0 && !event.isComposing && !draft.includes('\n')) {
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -892,7 +960,10 @@
             ) {
                 event.preventDefault();
                 const item = results[activeResult];
-                if (item) openResult(item);
+                if (item) {
+                    if (playPicked) playResult(item);
+                    else openResult(item);
+                }
                 return;
             }
         }
@@ -916,12 +987,25 @@
         recentSearches = [];
     }
 
-    function openResult(item: SearchResultItem): void {
+    function openResult(item: SearchResultItem, query = searchText): void {
         // Opening a result means the text found something: keep it, as the overlay does.
-        recentSearches = addRecentSearch(searchText);
-        const uiItem = transformSearchItem(item, searchText);
+        recentSearches = addRecentSearch(query);
+        const uiItem = transformSearchItem(item, query);
         closePanel();
         getItemOpenHandler(uiItem.mediaType)(uiItem, { closeSearch: closePanel });
+    }
+
+    /** The row's Play button: start the title in the player, as the overlay does. */
+    function playResult(item: SearchResultItem, query = searchText): void {
+        const uiItem = transformSearchItem(item, query);
+        const playId = getPlayableId(uiItem);
+        if (!playId) {
+            openResult(item, query);
+            return;
+        }
+        recentSearches = addRecentSearch(query);
+        closePanel();
+        void navigateToWatch(playId);
     }
 
     function openAllResults(): void {
@@ -1132,6 +1216,33 @@
                   )
                 : [];
             searchLoading = false;
+        }, SEARCH_DEBOUNCE_MS);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    });
+
+    // The strip's rows: library only, a few, shortly after each keystroke.
+    $effect(() => {
+        const text = stripText;
+        stripActive = -1;
+        if (!text) {
+            stripResults = [];
+            stripResultsFor = '';
+            return;
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
+            const library = await contentApi
+                .search(text, { limit: SEARCH_FETCH_LIMIT, signal: controller.signal })
+                .catch(() => null);
+            if (controller.signal.aborted) return;
+            const items = library?.data?.items;
+            // A failed search leaves the strip as it was rather than empty.
+            if (!items) return;
+            stripResults = groupEpisodes(items, STRIP_RESULT_LIMIT).items;
+            stripResultsFor = text;
         }, SEARCH_DEBOUNCE_MS);
         return () => {
             clearTimeout(timer);
@@ -1367,7 +1478,8 @@
                         {chatbotName}
                         listboxId={RESULTS_ID}
                         optionId={resultOptionId}
-                        onopen={openResult}
+                        onopen={(item) => openResult(item)}
+                        onplay={(item) => playResult(item)}
                         onask={(text) => void send(text, 'chip')}
                         onthink={() => void send(searchText, 'typed')}
                         onall={openAllResults}
@@ -1534,6 +1646,18 @@
                 {/if}
             </div>
 
+            {#if stripShown}
+                <BoxStrip
+                    query={stripText}
+                    {chatbotName}
+                    results={stripRows}
+                    activeIndex={stripActive}
+                    listboxId={STRIP_ID}
+                    optionId={stripOptionId}
+                    onopen={(item) => openResult(item, stripText)}
+                    onplay={(item) => playResult(item, stripText)} />
+            {/if}
+
             <form
                 class="panel-input-row"
                 onsubmit={(event) => {
@@ -1553,13 +1677,17 @@
                     maxlength={MAX_MESSAGE_LENGTH}
                     placeholder={m.home_assistant_placeholder()}
                     aria-label={m.home_assistant_label({ name: chatbotName })}
-                    role={searching ? 'combobox' : undefined}
-                    aria-expanded={searching ? (shownResults?.length ?? 0) > 0 : undefined}
-                    aria-autocomplete={searching ? 'list' : undefined}
-                    aria-controls={searching ? RESULTS_ID : undefined}
+                    role={searching || stripShown ? 'combobox' : undefined}
+                    aria-expanded={searching
+                        ? (shownResults?.length ?? 0) > 0
+                        : stripShown || undefined}
+                    aria-autocomplete={searching || stripShown ? 'list' : undefined}
+                    aria-controls={searching ? RESULTS_ID : stripShown ? STRIP_ID : undefined}
                     aria-activedescendant={searching && activeResult >= 0
                         ? resultOptionId(activeResult)
-                        : undefined}
+                        : stripShown && stripActive >= 0
+                          ? stripOptionId(stripActive)
+                          : undefined}
                     class="slot-input"
                     onkeydown={onInputKeydown}></textarea>
                 <button

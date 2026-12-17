@@ -10,9 +10,10 @@
  * navigationIconMap catalog import this task removed.
  */
 
-import { render, cleanup, screen, waitFor } from '@testing-library/svelte';
+import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { readable } from 'svelte/store';
+import { afterNavigate, replaceState } from '$app/navigation';
 
 vi.mock('$app/environment', () => ({ browser: false }));
 vi.mock('$app/stores', () => ({
@@ -158,5 +159,33 @@ describe('homepage hero buttons: icon resolution from page data', () => {
         expect(
             screen.queryByRole('link', { name: m.settings_connections_connect_client() }),
         ).toBeNull();
+    });
+});
+
+describe('homepage: search and ask share one door', () => {
+    afterEach(() => cleanup());
+
+    const withBox = () =>
+        baseData({
+            homeAssistant: { chatbotName: 'Lumi', chips: [] },
+        });
+
+    test('the hero Search button opens the assistant modal, not the search overlay', async () => {
+        render(HomePage, { data: withBox() } as never);
+        await fireEvent.click(screen.getAllByRole('button', { name: m.search() })[0]);
+        await waitFor(() => expect(screen.getByTestId('home-assistant-panel')).toBeTruthy());
+    });
+
+    test('?q= opens the modal with the text as the draft and sends nothing', async () => {
+        render(HomePage, { data: withBox() } as never);
+        const navigated = vi.mocked(afterNavigate).mock.calls.map((call) => call[0]);
+        for (const callback of navigated) {
+            callback({ to: { url: new URL('http://localhost/?q=dune') }, type: 'enter' } as never);
+        }
+        const panel = await screen.findByTestId('home-assistant-panel');
+        await waitFor(() =>
+            expect((panel.querySelector('textarea') as HTMLTextAreaElement).value).toBe('dune'),
+        );
+        expect(replaceState).toHaveBeenCalled();
     });
 });

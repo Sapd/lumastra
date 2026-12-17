@@ -748,7 +748,7 @@ describe('rotating placeholder', () => {
         expect(texts()).toEqual(['Ask: Continue The Long Harbour']);
         expect(overlays()[0].getAttribute('aria-hidden')).toBe('true');
         // The static placeholder stays for assistive technology.
-        expect(slotInput().getAttribute('placeholder')).toBe('Ask anything about your library…');
+        expect(slotInput().getAttribute('placeholder')).toBe('Search or ask…');
 
         await vi.advanceTimersByTimeAsync(4000);
         expect(texts()).toContain('Ask: A short film tonight');
@@ -1034,7 +1034,7 @@ describe('search while typing', () => {
         searchLibrary.mockClear();
         const panel = screen.getByTestId('home-assistant-panel');
         const input = panel.querySelector('textarea') as HTMLTextAreaElement;
-        await fireEvent.input(input, { target: { value: 'and the second one' } });
+        await fireEvent.input(input, { target: { value: 'and what about the second one then' } });
         await new Promise((resolve) => setTimeout(resolve, 300));
         expect(searchLibrary).not.toHaveBeenCalled();
         expect(screen.queryByTestId('home-assistant-search')).toBeNull();
@@ -1116,6 +1116,129 @@ describe('search while typing', () => {
                 expect.objectContaining({ types: 'episode' }),
             ),
         );
+    });
+});
+
+describe('search as the one door', () => {
+    const talk = async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.input(slotInput(), { target: { value: 'first question' } });
+        await fireEvent.keyDown(slotInput(), { key: 'Enter' });
+        await waitFor(() => expect(sent).toHaveLength(1));
+        await answer(0, 'An answer.');
+        const panel = screen.getByTestId('home-assistant-panel');
+        return panel.querySelector('textarea') as HTMLTextAreaElement;
+    };
+    const rows = () => [
+        ...screen.getByTestId('home-assistant-strip').querySelectorAll('[role="option"]'),
+    ];
+    const dune = () => ({
+        data: { items: [result('Dune', 'movie'), result('Dune Two', 'movie')] },
+        error: null,
+    });
+
+    it('says "Search or ask…" in the slot and in the modal', async () => {
+        render(HomeAssistantBox, { data });
+        expect(slotInput().getAttribute('placeholder')).toBe('Search or ask…');
+        await fireEvent.click(slotInput());
+        const panel = await screen.findByTestId('home-assistant-panel');
+        expect(panel.querySelector('textarea')!.getAttribute('placeholder')).toBe('Search or ask…');
+    });
+
+    it('shows rich rows with the type, the year and a Play button that starts the title', async () => {
+        searchLibrary.mockResolvedValue({
+            data: {
+                items: [
+                    result('Quillon', 'movie', {
+                        catalogId: '0b6f2f0e-1f61-4a53-9d3a-0c5d0f2a1b11',
+                        year: 2021,
+                        availability: { isAvailable: true, hasFile: true },
+                    }),
+                ],
+            },
+            error: null,
+        });
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        const panel = await screen.findByTestId('home-assistant-panel');
+        await fireEvent.input(panel.querySelector('textarea')!, { target: { value: 'Quillon' } });
+        const option = (await screen.findAllByRole('option'))[0];
+        expect(option.textContent).toContain('2021');
+        expect(option.textContent).toContain('Movies');
+        await fireEvent.click(within(option).getByTestId('home-assistant-result-play'));
+        expect(navigateToWatch).toHaveBeenCalledWith('0b6f2f0e-1f61-4a53-9d3a-0c5d0f2a1b11');
+        expect(openHandler).not.toHaveBeenCalled();
+    });
+
+    it('shows a results strip above the input for a lookup, without hiding the conversation', async () => {
+        const input = await talk();
+        searchLibrary.mockResolvedValue(dune());
+        await fireEvent.input(input, { target: { value: 'dune' } });
+        await waitFor(() => expect(rows()).toHaveLength(2));
+        expect(screen.getByRole('dialog').textContent).toContain('An answer.');
+        expect(screen.queryByTestId('home-assistant-search')).toBeNull();
+        expect(searchLibrary).toHaveBeenCalledWith('dune', expect.anything());
+    });
+
+    it('does not search a sentence or a question during a conversation', async () => {
+        const input = await talk();
+        searchLibrary.mockClear();
+        await fireEvent.input(input, { target: { value: 'why is that one so long?' } });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(searchLibrary).not.toHaveBeenCalled();
+        expect(screen.queryByTestId('home-assistant-strip')).toBeNull();
+    });
+
+    it('picks a strip row with the arrows and opens it with Enter', async () => {
+        const input = await talk();
+        searchLibrary.mockResolvedValue(dune());
+        await fireEvent.input(input, { target: { value: 'dune' } });
+        await waitFor(() => expect(rows()).toHaveLength(2));
+        await fireEvent.keyDown(input, { key: 'ArrowDown' });
+        await fireEvent.keyDown(input, { key: 'ArrowDown' });
+        expect(input.getAttribute('aria-activedescendant')).toBe('home-assistant-strip-results-1');
+        await fireEvent.keyDown(input, { key: 'Enter' });
+        expect(openHandler).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'Dune Two' }),
+            expect.anything(),
+        );
+        expect(sent).toHaveLength(1);
+    });
+
+    it('Enter without a picked row still sends the text as a follow-up', async () => {
+        const input = await talk();
+        searchLibrary.mockResolvedValue(dune());
+        await fireEvent.input(input, { target: { value: 'dune' } });
+        await waitFor(() => expect(rows()).toHaveLength(2));
+        await fireEvent.keyDown(input, { key: 'Enter' });
+        await waitFor(() => expect(sent).toHaveLength(2));
+        expect(sent[1].payload).toMatchObject({ message: 'dune' });
+    });
+
+    it('hides the strip on Escape (the modal stays) and when the draft is cleared', async () => {
+        const input = await talk();
+        searchLibrary.mockResolvedValue(dune());
+        await fireEvent.input(input, { target: { value: 'dune' } });
+        await waitFor(() => expect(rows()).toHaveLength(2));
+        await fireEvent.keyDown(input, { key: 'Escape' });
+        expect(screen.queryByTestId('home-assistant-strip')).toBeNull();
+        expect(screen.queryByRole('dialog')).not.toBeNull();
+        await fireEvent.input(input, { target: { value: 'dunes' } });
+        await waitFor(() => expect(rows()).toHaveLength(2));
+        await fireEvent.input(input, { target: { value: '' } });
+        await waitFor(() => expect(screen.queryByTestId('home-assistant-strip')).toBeNull());
+    });
+
+    it('openSearch(query) opens the modal with the text as the draft, shows results, sends nothing', async () => {
+        searchLibrary.mockResolvedValue(dune());
+        const { component } = render(HomeAssistantBox, { data });
+        await component.openSearch('dune');
+        const results = await screen.findByTestId('home-assistant-results');
+        expect(results.textContent).toContain('Dune');
+        expect(
+            (screen.getByRole('dialog').querySelector('textarea') as HTMLTextAreaElement).value,
+        ).toBe('dune');
+        expect(sent).toHaveLength(0);
     });
 });
 

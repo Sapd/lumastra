@@ -798,11 +798,21 @@
     // `/assistant` redirects here with `?assistant=1` (and `ask`, when the old
     // link carried a question): open the assistant modal, send that question
     // and drop both parameters from the address bar without a navigation.
-    // Not `q`: the search overlay opens itself for `?q=`.
+    // `?q=` opens the modal in search mode with that text as the draft (results
+    // shown, nothing sent); the overlay only syncs `?q=` where there is no box.
     // Without a box (feature off, age-restricted profile) the URL is just cleaned.
     let assistantBox = $state<ReturnType<typeof HomeAssistantBox> | undefined>(undefined);
     afterNavigate(({ to }) => {
-        if (!to || to.url.searchParams.get('assistant') !== '1') return;
+        if (!to) return;
+        const searchQuery = to.url.searchParams.get('q');
+        if (searchQuery && data.homeAssistant && to.url.searchParams.get('assistant') !== '1') {
+            const clean = new URL(to.url.href);
+            clean.searchParams.delete('q');
+            replaceState(clean, {});
+            void tick().then(() => assistantBox?.openSearch(searchQuery));
+            return;
+        }
+        if (to.url.searchParams.get('assistant') !== '1') return;
         const target = to.url;
         const question = target.searchParams.get('ask') ?? undefined;
         const clean = new URL(target.href);
@@ -864,8 +874,19 @@
     // The hero should always start muted on page load for better UX
     // MediaHoverCard hover tooltips have their own separate mute preference
 
-    function openSearch() {
+    /** The full search overlay (the box's "All results", and pages without a box). */
+    function openSearchOverlay() {
         isSearchOpen = true;
+    }
+
+    /**
+     * The hero's Search button and ⌘F: one door. With the assistant box the
+     * modal opens in search mode (type to search, Enter asks); without it the
+     * overlay opens as before.
+     */
+    function openSearch() {
+        if (assistantBox) void assistantBox.openSearch();
+        else openSearchOverlay();
     }
 
     function handleKeydown(event: KeyboardEvent) {
@@ -1015,7 +1036,7 @@
 <Search
     bind:isOpen={isSearchOpen}
     debounceMs={homepageConfig.searchDebounceMs}
-    syncToUrl={true}
+    syncToUrl={!data.homeAssistant}
     openWithQuery={searchSeed}
     onclose={() => (searchSeed = '')} />
 
@@ -1274,7 +1295,7 @@
                     data={data.homeAssistant}
                     onopensearch={(query) => {
                         searchSeed = query;
-                        openSearch();
+                        openSearchOverlay();
                         // Read once on opening; a later ⌘F must not bring it back.
                         void tick().then(() => (searchSeed = ''));
                     }} />

@@ -16,6 +16,7 @@
 import * as m from '$lib/paraglide/messages.js';
 import type { SearchResultItem } from '$lib/api/content';
 import type { RecommendedMovie } from '$lib/types/assistant';
+import { buildSubtitle, v1TypeToUiMediaType } from '$lib/utils/search/transformers';
 
 /** Results appear this long after the last keystroke. */
 export const SEARCH_DEBOUNCE_MS = 150;
@@ -388,4 +389,51 @@ export function episodeLabel(item: SearchResultItem): string {
     const episode = item.context?.episodeNumber;
     if (item.type !== 'episode' || episode == null) return '';
     return season != null ? `S${season} E${episode}` : `E${episode}`;
+}
+
+/** Rows in the compact strip above the input during a conversation. */
+export const STRIP_RESULT_LIMIT = 4;
+/** More words than this is a sentence for the assistant, not a lookup. */
+export const STRIP_MAX_WORDS = 4;
+
+/**
+ * The draft looks like a lookup ("dune", "the long harbour") rather than a
+ * sentence or a question: worth a results strip while a conversation is on
+ * screen. Searching is cheap and read-only, so the rule only keeps the strip
+ * from flashing under every follow-up.
+ */
+export function looksLikeLookup(text: string): boolean {
+    if (text.includes('?')) return false;
+    const count = words(text).length;
+    return count > 0 && count <= STRIP_MAX_WORDS;
+}
+
+/** Video kinds the Play button starts directly (a series opens its details). */
+const PLAYABLE_TYPES = new Set([
+    'movie',
+    'episode',
+    'home_video',
+    'training',
+    'educational',
+    'personal',
+]);
+
+/** The row can start playback from the list: in the library and a single playable item. */
+export function canPlayResult(item: SearchResultItem): boolean {
+    if (!PLAYABLE_TYPES.has(item.type)) return false;
+    return item.availability?.hasFile ?? item.availability?.isAvailable ?? false;
+}
+
+/** "S2 E8 · Series title" for an episode; the matched alias or author for others. */
+export function rowSubtitle(item: SearchResultItem): string {
+    if (item.type === 'episode') {
+        return [episodeLabel(item), item.context?.series?.title].filter(Boolean).join(' · ');
+    }
+    return buildSubtitle(item);
+}
+
+/** The category (icon, colour, label) a result belongs to. */
+export function categoryKeyOf(item: SearchResultItem): string {
+    if (item.type === 'track' || item.type === 'album' || item.type === 'artist') return 'music';
+    return v1TypeToUiMediaType(item.type);
 }
