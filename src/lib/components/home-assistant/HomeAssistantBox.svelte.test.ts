@@ -213,6 +213,19 @@ describe('opening', () => {
         expect(layer()).toBeNull();
     });
 
+    it('keeps focus in the open panel when a child transition ends (outroend bubbles)', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        const panel = await screen.findByTestId('home-assistant-panel');
+        const panelInput = panel.querySelector('textarea') as HTMLTextAreaElement;
+        await waitFor(() => expect(document.activeElement).toBe(panelInput));
+        const chip = panel.querySelector('button:not([aria-label])') ?? panelInput;
+        chip.dispatchEvent(new Event('outroend', { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(document.activeElement).toBe(panelInput);
+        expect(layer()).not.toBeNull();
+    });
+
     it('sizes the phone sheet by the visual viewport, so the keyboard cannot cover the input', async () => {
         const original = { width: window.innerWidth, viewport: window.visualViewport };
         Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });

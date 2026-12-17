@@ -200,7 +200,10 @@
      * opening when the panel is removed, which is now after the close
      * transition. Take it back for the slot's input once that has happened.
      */
-    function onPanelClosed(): void {
+    function onPanelClosed(event: Event): void {
+        // `outroend` bubbles: a chip or status step leaving inside the open
+        // panel fires it too, and must not pull focus out of the panel.
+        if (event.target !== event.currentTarget || open) return;
         queueMicrotask(() => slotInputEl?.focus());
     }
 
