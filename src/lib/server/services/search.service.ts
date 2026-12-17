@@ -320,8 +320,14 @@ export const SOURCE_BAND: Record<string, number> = {
     // matches but above fuzzy typo hits — they are real hits, not guesses.
     external: 2,
     non_entertainment: 2,
+    // A typo hit this close to a library title ("stormberg" → Stromberg, 0.43)
+    // is what the user meant: above the external guesses, with episode titles.
+    fuzzy_strong: 3,
     fuzzy: 1,
 };
+
+/** Trigram similarity from which a typo hit is ranked as a real match (see `fuzzy_strong`). */
+export const STRONG_FUZZY_SIMILARITY = 0.4;
 
 /** Squash an unbounded positive raw rank into (0,1) so bands never overlap. */
 export function squash(raw: number | null | undefined): number {
@@ -1169,7 +1175,12 @@ export const SearchService = {
             // availability is reported unavailable rather than leaving clients to guess.
             isAvailable: row.is_available ?? false,
             images: buildImageRefs(id, surface),
-            rank: normalizeRank(source, row.rank),
+            rank: normalizeRank(
+                source === 'fuzzy' && (row.rank ?? 0) >= STRONG_FUZZY_SIMILARITY
+                    ? 'fuzzy_strong'
+                    : source,
+                row.rank,
+            ),
             matchSource: source === 'fuzzy' ? 'fuzzy' : (row.match_source ?? 'fts'),
         };
     },

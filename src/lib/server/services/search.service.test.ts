@@ -100,6 +100,8 @@ describe('SearchService — normalizeRank / SOURCE_BAND', () => {
         expect(SOURCE_BAND.music).toBeGreaterThan(SOURCE_BAND.external);
         expect(SOURCE_BAND.external).toBe(SOURCE_BAND.non_entertainment);
         expect(SOURCE_BAND.non_entertainment).toBeGreaterThan(SOURCE_BAND.fuzzy);
+        expect(SOURCE_BAND.fuzzy_strong).toBeGreaterThan(SOURCE_BAND.external);
+        expect(SOURCE_BAND.fts).toBeGreaterThan(SOURCE_BAND.fuzzy_strong);
     });
 
     it('unknown source falls back to band 0', () => {
@@ -185,13 +187,24 @@ describe('SearchService.mapCatalogRow', () => {
 
     it("maps tv → 'series' and forces fuzzy matchSource for the fuzzy pass", () => {
         const item = SearchService.mapCatalogRow(
-            { ...baseRow, media_type: 'tv', match_source: 'fts' } as never,
+            { ...baseRow, media_type: 'tv', match_source: 'fts', rank: 0.3 } as never,
             'fuzzy',
             SURFACE,
         )!;
         expect(item.type).toBe('series');
         expect(item.matchSource).toBe('fuzzy');
-        expect(item.rank).toBeCloseTo(normalizeRank('fuzzy', 0.9), 10);
+        expect(item.rank).toBeCloseTo(normalizeRank('fuzzy', 0.3), 10);
+    });
+
+    it('ranks a close typo hit above external guesses ("stormberg" → Stromberg)', () => {
+        const item = SearchService.mapCatalogRow(
+            { ...baseRow, media_type: 'tv', rank: 0.43 } as never,
+            'fuzzy',
+            SURFACE,
+        )!;
+        expect(item.matchSource).toBe('fuzzy');
+        expect(item.rank).toBeCloseTo(normalizeRank('fuzzy_strong', 0.43), 10);
+        expect(item.rank).toBeGreaterThan(normalizeRank('external', 1e9));
     });
 
     it('never emits a Jellyfin id, even when the row still carries one', () => {

@@ -705,12 +705,13 @@ describe('GET /api/v1/search — cross-source rank ordering', () => {
         mockSearchMusic.mockResolvedValue([
             makeMusicRow({ title: 'ZZZ Music', rank: 0.99, id: 'music-uuid' }),
         ]);
-        // Fuzzy/trigram movie (band=1) — even with the HIGHEST raw rank it must sort last.
+        // Weak fuzzy/trigram movie (band=1) — it must sort last.
         mockSearchMediaTrigram.mockResolvedValue([
             makeMediaRow({
                 media_type: 'movie',
                 title: 'BBB Fuzzy',
-                rank: 1,
+                // A weak typo hit: from STRONG_FUZZY_SIMILARITY (0.4) on it ranks with episodes.
+                rank: 0.3,
                 internal_id: 'fuzzy-uuid',
                 match_source: 'fuzzy',
             }),
