@@ -77,8 +77,12 @@ vi.mock('$lib/api/ai', async (importOriginal) => {
 });
 
 const searchLibrary = vi.fn();
+const getSeriesSeasons = vi.fn();
+const getSeriesEpisodes = vi.fn();
 vi.mock('$lib/api/content', () => ({
     search: (...a: unknown[]) => searchLibrary(...a),
+    getSeriesSeasons: (...a: unknown[]) => getSeriesSeasons(...a),
+    getSeriesEpisodes: (...a: unknown[]) => getSeriesEpisodes(...a),
 }));
 vi.mock('$lib/api/episode-numbers', () => ({
     searchEpisodeNumbers: vi.fn(async () => ({ data: { items: [] }, error: null })),
@@ -133,6 +137,8 @@ beforeEach(() => {
     sendAssistantMessage.mockReset();
     openHandler.mockReset();
     searchLibrary.mockReset().mockResolvedValue({ data: { items: [] }, error: null });
+    getSeriesSeasons.mockReset();
+    getSeriesEpisodes.mockReset();
     goto.mockReset();
     navigateToWatch.mockReset();
     confirmAssistantAction.mockReset().mockResolvedValue({
@@ -2017,5 +2023,345 @@ describe('abort paths, a slow stream, scroll lock and announcements', () => {
                 .querySelector('[data-testid="box-answer"]')
                 ?.getAttribute('aria-busy'),
         ).toBeNull();
+    });
+});
+
+describe('season and episode drill-in', () => {
+    const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const seasonNode = (number: number, episodeCount = 12, watchedCount = 0) => ({
+        id: `s${number}`,
+        seasonNumber: number,
+        title: `Season ${number}`,
+        episodeCount,
+        watchedCount,
+        episodes: { href: `/api/series/q/episodes?season=${number}` },
+    });
+    const episodeNode = (number: number, finished = false, hasFile = true) => ({
+        id: `e${number}`,
+        catalogId: uuid(number),
+        type: 'episode',
+        ids: {},
+        title: `Lights ${number}`,
+        images: {},
+        durationMs: 45 * 60000,
+        context: { episodeNumber: number },
+        progress: { finished, positionMs: null, durationMs: null, fraction: null, updatedAt: null },
+        availability: { isAvailable: hasFile, hasFile, canRequest: false },
+    });
+    const ok = (items: unknown[]) => ({ data: { items }, error: null, status: 200 });
+
+    async function typeInPanel(text: string) {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        const panel = await screen.findByTestId('home-assistant-panel');
+        const input = panel.querySelector('textarea') as HTMLTextAreaElement;
+        await fireEvent.input(input, { target: { value: text } });
+        return input;
+    }
+    const caret = (input: HTMLTextAreaElement, start: number, end = start) =>
+        input.setSelectionRange(start, end);
+
+    /** A series result with two seasons; the seasons list is on screen. */
+    async function drilled() {
+        searchLibrary.mockResolvedValue({
+            data: { items: [result('Quillon'), result('Quillon Film', 'movie')] },
+            error: null,
+        });
+        getSeriesSeasons.mockResolvedValue(ok([seasonNode(1, 12, 12), seasonNode(2, 12, 7)]));
+        getSeriesEpisodes.mockImplementation(async (_id: string, season: number) =>
+            ok(
+                season === 2
+                    ? [
+                          episodeNode(1, true),
+                          episodeNode(2, true),
+                          episodeNode(3, false, false),
+                          episodeNode(4),
+                          episodeNode(14),
+                      ]
+                    : [episodeNode(1, true), episodeNode(2, true)],
+            ),
+        );
+        const input = await typeInPanel('Quillon');
+        await screen.findByTestId('home-assistant-results');
+        await fireEvent.click(screen.getByTestId('home-assistant-result-drill'));
+        await screen.findAllByTestId('home-assistant-drill-season');
+        return input;
+    }
+    const seasonRows = () => screen.queryAllByTestId('home-assistant-drill-season');
+    const episodeRows = () => screen.queryAllByTestId('home-assistant-drill-episode');
+    const resultsShown = () => screen.queryByTestId('home-assistant-results') !== null;
+
+    it('turns the chevron of a series row into a labelled button and drills in without opening the row', async () => {
+        searchLibrary.mockResolvedValue({
+            data: { items: [result('Quillon'), result('Quillon Film', 'movie')] },
+            error: null,
+        });
+        getSeriesSeasons.mockResolvedValue(ok([seasonNode(1), seasonNode(2)]));
+        await typeInPanel('Quillon');
+        await screen.findByTestId('home-assistant-results');
+        const buttons = screen.getAllByTestId('home-assistant-result-drill');
+        expect(buttons).toHaveLength(1);
+        expect(buttons[0].tagName).toBe('BUTTON');
+        expect(buttons[0].getAttribute('aria-label')).toBe('Browse seasons');
+        expect(buttons[0].getAttribute('tabindex')).toBe('-1');
+        await fireEvent.click(buttons[0]);
+        await screen.findAllByTestId('home-assistant-drill-season');
+        expect(openHandler).not.toHaveBeenCalled();
+        expect(getSeriesSeasons).toHaveBeenCalledWith('Quillon', expect.anything());
+        expect(resultsShown()).toBe(false);
+        expect(screen.getByRole('listbox').getAttribute('aria-label')).toBe('Seasons of Quillon');
+        expect(screen.getByTestId('home-assistant-drill-crumb').textContent).toContain('Quillon');
+    });
+
+    it('shows no browse button on a series the library lacks', async () => {
+        searchLibrary.mockResolvedValue({
+            data: {
+                items: [result('Quillon', 'series', { availability: { isAvailable: false } })],
+            },
+            error: null,
+        });
+        await typeInPanel('Quillon');
+        await screen.findByTestId('home-assistant-results');
+        expect(screen.queryByTestId('home-assistant-result-drill')).toBeNull();
+    });
+
+    it('lists seasons with progress, preselects the next-up season and keeps the input text', async () => {
+        const input = await drilled();
+        expect(seasonRows()).toHaveLength(2);
+        expect(seasonRows()[1].textContent).toContain('7/12 watched');
+        expect(seasonRows()[1].getAttribute('aria-selected')).toBe('true');
+        expect(input.value).toBe('Quillon');
+        expect(input.getAttribute('aria-activedescendant')).toBe('home-assistant-drill-seasons-1');
+        expect(input.getAttribute('role')).toBe('combobox');
+        expect(input.getAttribute('aria-controls')).toBe('home-assistant-drill');
+        expect(screen.getByTestId('home-assistant-drill-live').textContent).toContain('2 seasons');
+    });
+
+    it('shows three skeleton rows while loading, then an error row with a retry', async () => {
+        searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+        getSeriesSeasons.mockResolvedValueOnce({ data: null, error: 'boom', status: 500 });
+        getSeriesSeasons.mockResolvedValueOnce(ok([seasonNode(1), seasonNode(2)]));
+        await typeInPanel('Quillon');
+        await screen.findByTestId('home-assistant-results');
+        await fireEvent.click(screen.getByTestId('home-assistant-result-drill'));
+        await screen.findByTestId('home-assistant-drill-error');
+        await fireEvent.click(screen.getByTestId('home-assistant-drill-retry'));
+        await screen.findAllByTestId('home-assistant-drill-season');
+        expect(getSeriesSeasons).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows three skeletons before the answer arrives', async () => {
+        searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+        getSeriesSeasons.mockReturnValue(new Promise(() => {}));
+        await typeInPanel('Quillon');
+        await screen.findByTestId('home-assistant-results');
+        await fireEvent.click(screen.getByTestId('home-assistant-result-drill'));
+        expect(await screen.findAllByTestId('home-assistant-drill-skeleton')).toHaveLength(3);
+    });
+
+    it('skips the seasons level for a single-season series', async () => {
+        searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+        getSeriesSeasons.mockResolvedValue(ok([seasonNode(1)]));
+        getSeriesEpisodes.mockResolvedValue(ok([episodeNode(1, true), episodeNode(2)]));
+        await typeInPanel('Quillon');
+        await screen.findByTestId('home-assistant-results');
+        await fireEvent.click(screen.getByTestId('home-assistant-result-drill'));
+        await screen.findAllByTestId('home-assistant-drill-episode');
+        expect(seasonRows()).toHaveLength(0);
+        expect(screen.getByRole('listbox').getAttribute('aria-label')).toBe('Season 1 of Quillon');
+    });
+
+    describe('Right Arrow on a picked series row', () => {
+        async function pickSeries() {
+            searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+            getSeriesSeasons.mockResolvedValue(ok([seasonNode(1), seasonNode(2)]));
+            const input = await typeInPanel('Quillon');
+            await screen.findByTestId('home-assistant-results');
+            await fireEvent.keyDown(input, { key: 'ArrowDown' });
+            return input;
+        }
+
+        it('drills in with the caret at the end and nothing selected', async () => {
+            const input = await pickSeries();
+            caret(input, 7);
+            await fireEvent.keyDown(input, { key: 'ArrowRight' });
+            await screen.findAllByTestId('home-assistant-drill-season');
+        });
+
+        it('moves the caret instead when it is inside the text, a selection exists, or an IME composes', async () => {
+            const input = await pickSeries();
+            caret(input, 3);
+            await fireEvent.keyDown(input, { key: 'ArrowRight' });
+            caret(input, 0, 7);
+            await fireEvent.keyDown(input, { key: 'ArrowRight' });
+            caret(input, 7);
+            await fireEvent.keyDown(input, { key: 'ArrowRight', isComposing: true });
+            expect(getSeriesSeasons).not.toHaveBeenCalled();
+            expect(resultsShown()).toBe(true);
+        });
+
+        it('does nothing without a picked row or on a multi-line draft', async () => {
+            searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+            const input = await typeInPanel('Quillon');
+            await screen.findByTestId('home-assistant-results');
+            caret(input, 7);
+            await fireEvent.keyDown(input, { key: 'ArrowRight' });
+            expect(getSeriesSeasons).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('keys inside the drill', () => {
+        it('Left goes back only with the caret at position 0', async () => {
+            const input = await drilled();
+            caret(input, 3);
+            await fireEvent.keyDown(input, { key: 'ArrowLeft' });
+            expect(seasonRows()).toHaveLength(2);
+            caret(input, 0, 3);
+            await fireEvent.keyDown(input, { key: 'ArrowLeft' });
+            expect(seasonRows()).toHaveLength(2);
+            caret(input, 0);
+            await fireEvent.keyDown(input, { key: 'ArrowLeft', isComposing: true });
+            expect(seasonRows()).toHaveLength(2);
+            await fireEvent.keyDown(input, { key: 'ArrowLeft' });
+            await waitFor(() => expect(resultsShown()).toBe(true));
+            expect(input.value).toBe('Quillon');
+        });
+
+        it('Backspace goes back only on an empty input, and puts the query back when leaving the top', async () => {
+            const input = await drilled();
+            await fireEvent.keyDown(input, { key: 'Backspace' });
+            expect(seasonRows()).toHaveLength(2);
+            await fireEvent.input(input, { target: { value: '' } });
+            expect(seasonRows()).toHaveLength(2);
+            await fireEvent.keyDown(input, { key: 'Backspace' });
+            await waitFor(() => expect(resultsShown()).toBe(true));
+            expect(input.value).toBe('Quillon');
+        });
+
+        it('Right, Down and Enter walk seasons to episodes and open one; Ctrl+Enter plays', async () => {
+            const input = await drilled();
+            // Right drills into the picked season (the next-up one).
+            caret(input, 7);
+            await fireEvent.keyDown(input, { key: 'ArrowRight' });
+            await screen.findAllByTestId('home-assistant-drill-episode');
+            expect(input.getAttribute('aria-activedescendant')).toBe(
+                'home-assistant-drill-episodes-3',
+            );
+            expect(screen.getByRole('listbox').getAttribute('aria-label')).toBe(
+                'Season 2 of Quillon',
+            );
+            expect(screen.getByTestId('home-assistant-drill-live').textContent).toContain(
+                'Season 2, 5 episodes',
+            );
+            await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+            expect(navigateToWatch).toHaveBeenCalledWith(uuid(4));
+            expect(sent).toHaveLength(0);
+        });
+
+        it('Enter on a season drills in, Enter on an episode opens it, and neither asks the assistant', async () => {
+            const input = await drilled();
+            await fireEvent.keyDown(input, { key: 'ArrowUp' });
+            expect(input.getAttribute('aria-activedescendant')).toBe(
+                'home-assistant-drill-seasons-0',
+            );
+            await fireEvent.keyDown(input, { key: 'Enter' });
+            await screen.findAllByTestId('home-assistant-drill-episode');
+            await fireEvent.keyDown(input, { key: 'Enter' });
+            expect(openHandler).toHaveBeenCalledWith(
+                expect.objectContaining({ title: 'Lights 1' }),
+                expect.anything(),
+            );
+            expect(sent).toHaveLength(0);
+        });
+
+        it('Ctrl+Enter does not play an episode without a file', async () => {
+            const input = await drilled();
+            await fireEvent.keyDown(input, { key: 'Enter' });
+            await screen.findAllByTestId('home-assistant-drill-episode');
+            await fireEvent.keyDown(input, { key: 'ArrowUp' });
+            expect(input.getAttribute('aria-activedescendant')).toBe(
+                'home-assistant-drill-episodes-2',
+            );
+            await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+            expect(navigateToWatch).not.toHaveBeenCalled();
+            expect(episodeRows()[2].getAttribute('aria-disabled')).toBe('true');
+        });
+
+        it('Escape goes back one level at a time, keeps the text, and only then closes the modal', async () => {
+            const input = await drilled();
+            await fireEvent.keyDown(input, { key: 'Enter' });
+            await screen.findAllByTestId('home-assistant-drill-episode');
+            await fireEvent.keyDown(input, { key: 'Escape' });
+            await waitFor(() => expect(seasonRows()).toHaveLength(2));
+            await fireEvent.keyDown(input, { key: 'Escape' });
+            await waitFor(() => expect(resultsShown()).toBe(true));
+            expect(input.value).toBe('Quillon');
+            expect(screen.getByTestId('home-assistant-panel')).toBeTruthy();
+            await fireEvent.keyDown(input, { key: 'Escape' });
+            await waitFor(() => expect(layer()).toBeNull());
+        });
+
+        it('Back restores the active season row', async () => {
+            const input = await drilled();
+            expect(input.getAttribute('aria-activedescendant')).toBe(
+                'home-assistant-drill-seasons-1',
+            );
+            await fireEvent.keyDown(input, { key: 'Enter' });
+            await screen.findAllByTestId('home-assistant-drill-episode');
+            await fireEvent.keyDown(input, { key: 'Escape' });
+            await waitFor(() => expect(seasonRows()).toHaveLength(2));
+            expect(input.getAttribute('aria-activedescendant')).toBe(
+                'home-assistant-drill-seasons-1',
+            );
+        });
+
+        it('narrows the level locally while typing, with no new search', async () => {
+            const input = await drilled();
+            await fireEvent.keyDown(input, { key: 'Enter' });
+            await screen.findAllByTestId('home-assistant-drill-episode');
+            const searches = searchLibrary.mock.calls.length;
+            await fireEvent.input(input, { target: { value: 'Quillon 4' } });
+            await waitFor(() => expect(episodeRows()).toHaveLength(1));
+            expect(episodeRows()[0].textContent).toContain('Lights 4');
+            await fireEvent.input(input, { target: { value: 'Quillon s2e14' } });
+            await waitFor(() => expect(episodeRows()[0].textContent).toContain('Lights 14'));
+            expect(episodeRows()).toHaveLength(1);
+            expect(searchLibrary.mock.calls.length).toBe(searches);
+        });
+
+        it('leaves the drill when the query itself is edited', async () => {
+            const input = await drilled();
+            await fireEvent.input(input, { target: { value: 'Quil' } });
+            await waitFor(() => expect(seasonRows()).toHaveLength(0));
+        });
+    });
+
+    it('dims an episode without a file, marks a watched one and plays from the row button', async () => {
+        const input = await drilled();
+        await fireEvent.keyDown(input, { key: 'Enter' });
+        await screen.findAllByTestId('home-assistant-drill-episode');
+        const rows = episodeRows();
+        expect(
+            rows[0].querySelector('[data-testid="home-assistant-drill-watched"]'),
+        ).not.toBeNull();
+        expect(rows[2].classList.contains('dim')).toBe(true);
+        expect(rows[2].querySelector('[data-testid="home-assistant-drill-play"]')).toBeNull();
+        await fireEvent.click(rows[3].querySelector('[data-testid="home-assistant-drill-play"]')!);
+        expect(navigateToWatch).toHaveBeenCalledWith(uuid(4));
+    });
+
+    it('ignores a season answer that arrives after going back', async () => {
+        searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+        let resolve!: (value: unknown) => void;
+        getSeriesSeasons.mockReturnValue(new Promise((r) => (resolve = r)));
+        const input = await typeInPanel('Quillon');
+        await screen.findByTestId('home-assistant-results');
+        await fireEvent.click(screen.getByTestId('home-assistant-result-drill'));
+        await fireEvent.keyDown(input, { key: 'Escape' });
+        await waitFor(() => expect(resultsShown()).toBe(true));
+        resolve(ok([seasonNode(1), seasonNode(2)]));
+        await new Promise((r) => setTimeout(r, 0));
+        expect(seasonRows()).toHaveLength(0);
+        expect(resultsShown()).toBe(true);
     });
 });

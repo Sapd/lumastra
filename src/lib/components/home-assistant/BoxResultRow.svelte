@@ -34,8 +34,10 @@
         active?: boolean;
         onopen: (item: SearchResultItem) => void;
         onplay: (item: SearchResultItem) => void;
+        /** A series row: the chevron becomes a button that browses its seasons. */
+        ondrill?: (item: SearchResultItem) => void;
     }
-    let { item, query, id, active = false, onopen, onplay }: Props = $props();
+    let { item, query, id, active = false, onopen, onplay, ondrill }: Props = $props();
 
     const image = $derived(transformSearchItem(item, query).image);
     const subtitle = $derived(rowSubtitle(item));
@@ -46,6 +48,10 @@
     const episodeCode = $derived(episodeLabel(item));
     const typeIcon = $derived(getCategoryIcon(categoryKey));
     const playable = $derived(canPlayResult(item));
+    // A series the library lacks has no seasons to browse.
+    const drillable = $derived(
+        ondrill !== undefined && item.type === 'series' && item.availability?.isAvailable !== false,
+    );
     // Video the library has says "Available"; a title it lacks says so, and the
     // details offer the request. Music and guide-less kinds carry no signal.
     const availability = $derived(
@@ -109,7 +115,23 @@
             <Icon src={Play} class="h-4 w-4" aria-hidden="true" />
         </button>
     {/if}
-    <Icon src={ChevronRight} class="chevron h-4 w-4" aria-hidden="true" />
+    {#if drillable}
+        <button
+            type="button"
+            class="drill"
+            tabindex="-1"
+            data-testid="home-assistant-result-drill"
+            aria-label={m.home_drill_browse()}
+            title={m.home_drill_browse()}
+            onclick={(event) => {
+                event.stopPropagation();
+                ondrill?.(item);
+            }}>
+            <Icon src={ChevronRight} class="h-4 w-4" aria-hidden="true" />
+        </button>
+    {:else}
+        <Icon src={ChevronRight} class="chevron h-4 w-4" aria-hidden="true" />
+    {/if}
 </li>
 
 <style>
@@ -140,6 +162,24 @@
     .result :global(.chevron) {
         flex: none;
         color: var(--color-surface-400);
+    }
+
+    /* A real button: 44 x 44 px for a fingertip, the only way in on a phone. */
+    .drill {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        width: 2.75rem;
+        height: 2.75rem;
+        margin: -0.5rem -0.375rem -0.5rem 0;
+        border-radius: 0.75rem;
+        color: var(--color-surface-300);
+    }
+
+    .drill:hover {
+        background: rgb(255 255 255 / 0.08);
+        color: white;
     }
 
     .thumb {

@@ -50,6 +50,7 @@
         optionId: (index: number) => string;
         onopen: (item: SearchResultItem) => void;
         onplay: (item: SearchResultItem) => void;
+        ondrill?: (item: SearchResultItem) => void;
         onask: (text: string) => void;
         onthink: () => void;
         onall: () => void;
@@ -74,6 +75,7 @@
         optionId,
         onopen,
         onplay,
+        ondrill,
         onask,
         onthink,
         onall,
@@ -224,7 +226,8 @@
                     id={optionId(index)}
                     active={index === activeIndex}
                     {onopen}
-                    {onplay} />
+                    {onplay}
+                    {ondrill} />
             {/each}
         </ul>
         {#if hiddenEpisodes > 0}

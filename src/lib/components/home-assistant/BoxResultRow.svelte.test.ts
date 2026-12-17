@@ -108,3 +108,33 @@ describe('BoxResultRow', () => {
         expect(screen.getByRole('option').textContent).toContain('Not available');
     });
 });
+
+describe('BoxResultRow drill button', () => {
+    function showWithDrill(item: SearchResultItem) {
+        const onopen = vi.fn();
+        const ondrill = vi.fn();
+        render(BoxResultRow, { item, query: 'qui', id: 'opt-0', onopen, onplay: vi.fn(), ondrill });
+        return { onopen, ondrill };
+    }
+
+    it('makes the chevron of a series a button that drills without opening the row', async () => {
+        const { onopen, ondrill } = showWithDrill(row({}, 'series'));
+        const button = screen.getByTestId('home-assistant-result-drill');
+        expect(button.tagName).toBe('BUTTON');
+        expect(button.getAttribute('aria-label')).toBe('Browse seasons');
+        await fireEvent.click(button);
+        expect(ondrill).toHaveBeenCalledOnce();
+        expect(onopen).not.toHaveBeenCalled();
+    });
+
+    it('keeps a plain chevron on other kinds, on a series the library lacks, and without a handler', () => {
+        showWithDrill(row({}, 'movie'));
+        expect(screen.queryByTestId('home-assistant-result-drill')).toBeNull();
+        cleanup();
+        showWithDrill(row({ availability: { isAvailable: false } }, 'series'));
+        expect(screen.queryByTestId('home-assistant-result-drill')).toBeNull();
+        cleanup();
+        show(row({}, 'series'));
+        expect(screen.queryByTestId('home-assistant-result-drill')).toBeNull();
+    });
+});

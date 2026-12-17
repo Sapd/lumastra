@@ -37,7 +37,7 @@
   so the page never shifts. `prefers-reduced-motion` gets opacity fades only.
 -->
 <script lang="ts">
-    import { tick } from 'svelte';
+    import { tick, untrack } from 'svelte';
     import { fade } from 'svelte/transition';
     import { page } from '$app/stores';
     import {
@@ -57,7 +57,9 @@
     import { getItemOpenHandler } from '$lib/utils/search/item-open-handlers';
     import { chipLabel } from '$lib/components/ai-assistant/assistant-ui-text.js';
     import type { AssistantTurnOrigin } from '$lib/api/ai';
+    import type { DrillEpisode, DrillSeason } from './box-drill';
     import BoxComposer from './BoxComposer.svelte';
+    import BoxDrillList from './BoxDrillList.svelte';
     import BoxEmpty from './BoxEmpty.svelte';
     import BoxHeader from './BoxHeader.svelte';
     import BoxSearch from './BoxSearch.svelte';
@@ -76,6 +78,8 @@
         resultOptionId,
         stripOptionId,
     } from './box-search-state.svelte.js';
+    import { BoxDrill, DRILL_ID, drillOptionId } from './box-drill.svelte.js';
+    import { drillKey, topLevelKey, type DrillKeyContext } from './box-drill';
     import { createCardActions } from './box-card-actions';
     import { PanelScroll } from './panel-scroll.svelte.js';
     import {
@@ -143,11 +147,14 @@
         focusInput: () => panelInputEl?.focus(),
         historyTurns: () => data.historyTurns,
     });
+    const drill = new BoxDrill();
     const search = new BoxSearchState({
         isOpen: () => open,
         messageCount: () => chat.messages.length,
         waiting: () => chat.waiting,
-        draft: () => draft,
+        // Drilled into a series the search stays on the text it had, so going back
+        // shows the very same list; the typed part only narrows the drill.
+        draft: () => (drill.isActive ? drill.searchBase : draft),
         hasLiveTv: () => hasLiveTv,
     });
 
@@ -271,6 +278,7 @@
             event.stopPropagation();
             // Escape answers the question first: it cancels "Start over?".
             if (confirmingNew) cancelNewConversation();
+            else if (drill.isActive) drillBack();
             else if (search.stripShown) search.hideStrip();
             else closePanel();
         }
@@ -395,7 +403,98 @@
         void openPanel(false);
     }
 
+    /** One level out of the drill; leaving it for good with an empty input puts the query back. */
+    function drillBack(): void {
+        const base = drill.searchBase;
+        if (!drill.back(draft) && draft === '') draft = base;
+    }
+
+    function drillIntoSeries(item: SearchResultItem): void {
+        drill.enterSeries(item, draft);
+        panelInputEl?.focus();
+    }
+
+    function keyContext(event: KeyboardEvent): DrillKeyContext {
+        const input = event.currentTarget as HTMLTextAreaElement;
+        return {
+            key: event.key,
+            shiftKey: event.shiftKey,
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+            altKey: event.altKey,
+            isComposing: event.isComposing,
+            value: input.value,
+            selectionStart: input.selectionStart ?? input.value.length,
+            selectionEnd: input.selectionEnd ?? input.value.length,
+        };
+    }
+
+    /** The keys of the input while drilled into a series. True when the key was used up. */
+    function onDrillKeydown(event: KeyboardEvent): boolean {
+        const action = drillKey(keyContext(event));
+        if (!action) return false;
+        const row = drill.activeRow;
+        const query = drill.searchBase.trim();
+        switch (action) {
+            case 'up':
+            case 'down':
+                event.preventDefault();
+                drill.move(action === 'down' ? 1 : -1);
+                void tick().then(() =>
+                    document
+                        .getElementById(
+                            drillOptionId(
+                                drill.level === 'episodes' ? 'episodes' : 'seasons',
+                                drill.active,
+                            ),
+                        )
+                        ?.scrollIntoView?.({ block: 'nearest' }),
+                );
+                return true;
+            case 'back':
+                event.preventDefault();
+                drillBack();
+                return true;
+            case 'forward':
+                if (drill.level !== 'seasons' || !row) return false;
+                event.preventDefault();
+                drill.enterSeason(row as DrillSeason, draft);
+                return true;
+            case 'activate':
+                // Enter never asks the assistant from in here: it picks the row.
+                event.preventDefault();
+                if (drill.status === 'error') drill.retry(draft);
+                else if (row && drill.level === 'seasons')
+                    drill.enterSeason(row as DrillSeason, draft);
+                else if (row) openResult((row as DrillEpisode).item, query);
+                return true;
+            case 'play':
+                event.preventDefault();
+                if (row && drill.level === 'episodes' && (row as DrillEpisode).playable) {
+                    playResult((row as DrillEpisode).item, query);
+                }
+                return true;
+        }
+    }
+
     function onInputKeydown(event: KeyboardEvent): void {
+        if (drill.isActive) {
+            if (onDrillKeydown(event)) return;
+        } else {
+            // Right Arrow on a picked series row, with the caret at the end: its seasons.
+            const picked = search.searching
+                ? search.shownResults?.[search.activeResult]
+                : undefined;
+            const seriesPicked =
+                picked?.type === 'series' &&
+                picked.availability?.isAvailable !== false &&
+                search.resultsFor === search.resultsKey;
+            if (topLevelKey(keyContext(event), seriesPicked) === 'enter-series' && picked) {
+                event.preventDefault();
+                drillIntoSeries(picked);
+                return;
+            }
+        }
         const picked = search.handleKeydown(event, draft, {
             open: (item, query) => openResult(item, query),
             play: (item, query) => playResult(item, query),
@@ -406,6 +505,16 @@
             void send(draft, 'typed');
         }
     }
+
+    // What is typed after the query narrows the drill; an edited query ends it.
+    $effect(() => {
+        const text = draft;
+        untrack(() => drill.syncDraft(text));
+    });
+    // Closing the modal drops the drill, its requests and its cached seasons.
+    $effect(() => {
+        if (!open) untrack(() => drill.dispose());
+    });
 
     function useRecent(query: string): void {
         draft = query;
@@ -564,7 +673,24 @@
             </div>
 
             <div class="panel-scroll" bind:this={scroll.scrollEl}>
-                {#if search.searching}
+                {#if drill.isActive}
+                    <BoxDrillList
+                        {drill}
+                        onback={() => {
+                            drillBack();
+                            panelInputEl?.focus();
+                        }}
+                        onseason={(season) => {
+                            drill.enterSeason(season, draft);
+                            panelInputEl?.focus();
+                        }}
+                        onopen={(item) => openResult(item, drill.searchBase.trim())}
+                        onplay={(item) => playResult(item, drill.searchBase.trim())}
+                        onretry={() => {
+                            drill.retry(draft);
+                            panelInputEl?.focus();
+                        }} />
+                {:else if search.searching}
                     <BoxSearch
                         query={search.searchText}
                         results={search.shownResults}
@@ -586,6 +712,7 @@
                         optionId={resultOptionId}
                         onopen={(item) => openResult(item)}
                         onplay={(item) => playResult(item)}
+                        ondrill={drillIntoSeries}
                         onask={(text) => void send(text, 'chip')}
                         onthink={() => void send(search.searchText, 'typed')}
                         onall={openAllResults}
@@ -636,17 +763,36 @@
                 conversing={chat.messages.length > 0}
                 waiting={chat.waiting}
                 streaming={!!chat.streamingText}
-                role={search.searching || search.stripShown ? 'combobox' : undefined}
-                expanded={search.searching
-                    ? (search.shownResults?.length ?? 0) > 0
-                    : search.stripShown || undefined}
-                autocomplete={search.searching || search.stripShown ? 'list' : undefined}
-                controls={search.searching ? RESULTS_ID : search.stripShown ? STRIP_ID : undefined}
-                activedescendant={search.searching && search.activeResult >= 0
-                    ? resultOptionId(search.activeResult)
-                    : search.stripShown && search.stripActive >= 0
-                      ? stripOptionId(search.stripActive)
-                      : undefined}
+                role={drill.isActive || search.searching || search.stripShown
+                    ? 'combobox'
+                    : undefined}
+                expanded={drill.isActive
+                    ? drill.rows.length > 0
+                    : search.searching
+                      ? (search.shownResults?.length ?? 0) > 0
+                      : search.stripShown || undefined}
+                autocomplete={drill.isActive || search.searching || search.stripShown
+                    ? 'list'
+                    : undefined}
+                controls={drill.isActive
+                    ? DRILL_ID
+                    : search.searching
+                      ? RESULTS_ID
+                      : search.stripShown
+                        ? STRIP_ID
+                        : undefined}
+                activedescendant={drill.isActive
+                    ? drill.activeRow
+                        ? drillOptionId(
+                              drill.level === 'episodes' ? 'episodes' : 'seasons',
+                              drill.active,
+                          )
+                        : undefined
+                    : search.searching && search.activeResult >= 0
+                      ? resultOptionId(search.activeResult)
+                      : search.stripShown && search.stripActive >= 0
+                        ? stripOptionId(search.stripActive)
+                        : undefined}
                 onkeydown={onInputKeydown}
                 onsubmit={() => void send(draft, 'typed')} />
         </div>

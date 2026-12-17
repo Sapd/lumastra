@@ -19,7 +19,10 @@ import {
     TrendingResponseSchema,
 } from '$lib/schemas/api-recommender-responses.js';
 import { RequestSeasonsResponseSchema } from '$lib/schemas/request-seasons.js';
-import { LanguageWishResponseSchema, type LanguageWishBody } from '$lib/schemas/arr-language-wish.js';
+import {
+    LanguageWishResponseSchema,
+    type LanguageWishBody,
+} from '$lib/schemas/arr-language-wish.js';
 import { apiGet, apiPost, apiPut, apiDelete } from './client.js';
 import type { ApiRequestOptions } from './types.js';
 import {
@@ -180,21 +183,26 @@ export function searchSeries(name: string) {
     });
 }
 
-export function getSeriesSeasons(seriesId: string) {
-    return apiGet(`/api/series/${seriesId}/seasons`, SeasonsCollectionResponseSchema);
+export function getSeriesSeasons(seriesId: string, options?: { signal?: AbortSignal }) {
+    return apiGet(
+        `/api/series/${seriesId}/seasons`,
+        SeasonsCollectionResponseSchema,
+        options?.signal ? { signal: options.signal } : undefined,
+    );
 }
 
 /** Fetch the complete season, following the server's episode link when supplied. */
 export async function getSeriesEpisodes(
     seriesId: string,
     season: number,
-    options?: { limit?: number; href?: string },
+    options?: { limit?: number; href?: string; signal?: AbortSignal },
 ) {
     const endpoint = options?.href ?? `/api/series/${encodeURIComponent(seriesId)}/episodes`;
     const limit = Math.min(100, Math.max(1, options?.limit ?? 100));
     const load = (offset: number) =>
         apiGet(endpoint, EpisodesCollectionResponseSchema, {
             params: { ...(options?.href ? {} : { season }), limit, offset },
+            ...(options?.signal ? { signal: options.signal } : {}),
         });
     const first = await load(0);
     if (first.error || !first.data) return first;
