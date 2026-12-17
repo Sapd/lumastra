@@ -1164,7 +1164,7 @@ describe('search as the one door', () => {
         await fireEvent.input(panel.querySelector('textarea')!, { target: { value: 'Quillon' } });
         const option = (await screen.findAllByRole('option'))[0];
         expect(option.textContent).toContain('2021');
-        expect(option.textContent).toContain('Movies');
+        expect(option.textContent).toContain('Movie');
         await fireEvent.click(within(option).getByTestId('home-assistant-result-play'));
         expect(navigateToWatch).toHaveBeenCalledWith('0b6f2f0e-1f61-4a53-9d3a-0c5d0f2a1b11');
         expect(openHandler).not.toHaveBeenCalled();
