@@ -259,7 +259,9 @@ export const checkAvailabilityMergedArgsSchema = z.object({
     onlyMyShows: z
         .boolean()
         .optional()
-        .describe('With upcoming: only series the user watches ("my shows").'),
+        .describe(
+            'With upcoming, no title: "my series" in ONE call; adds unwatched episodes of the last 14 days.',
+        ),
 });
 export type CheckAvailabilityMergedArgs = z.infer<typeof checkAvailabilityMergedArgsSchema>;
 

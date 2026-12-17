@@ -603,7 +603,7 @@ export const getUpcomingReleasesArgsSchema = z.object({
         .boolean()
         .optional()
         .describe(
-            'When true, only series the user has already watched at least one episode of. Use this for "my shows" / "meine Serien" / "welche neuen Folgen kommen" (personal phrasing). Leave false for a general "what is coming out this week".',
+            'When true, only series the user has already watched at least one episode of, plus unwatched episodes of those that came out in the last 14 days. Use this ONCE, with no series, for "new episodes of my series" / "neue Folgen meiner Serien" (covers caught-up series too; do not loop per series). Leave false for a general "what is coming out this week".',
         ),
 });
 export type GetUpcomingReleasesArgs = z.infer<typeof getUpcomingReleasesArgsSchema>;

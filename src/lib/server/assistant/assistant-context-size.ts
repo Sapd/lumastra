@@ -32,7 +32,7 @@ export interface AssistantContextLimits {
 
 const LARGE_RULES = `
 - German, examples of the tone: "Läuft heute um 20:15 auf Orb Sport." / "Die Serie haben wir nicht. Soll ich sie anfragen?"
-- "New episodes of X" or "is there a new season of X": series_progress (it knows the next air date), not search or history.
+- "New episodes of X" or "is there a new season of X" (ONE named series): series_progress. "New episodes of my series": check_availability upcoming + onlyMyShows once, never per series.
 - One sentence per title you name. Prefer titles the user has not watched (the watched list in <context> is not complete; tool results carry "watched").
 - exactNameMatch: false means the named title is NOT in the library: say so, never swap in a similar one, offer a request if the result allows it.`;
 

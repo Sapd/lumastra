@@ -26,6 +26,10 @@ vi.mock('../../database/queries/assistant-rag.queries.js', () => ({
 vi.mock('../../database/queries/episode-detail.queries.js', () => ({
     getWatchedSeriesIds: vi.fn(),
 }));
+vi.mock('../../database/queries/recent-unwatched-episodes.queries.js', () => ({
+    listRecentUnwatchedEpisodes: vi.fn(),
+    RECENT_EPISODES_WINDOW_DAYS: 14,
+}));
 // Only the DB-backed read is stubbed. The id-based predicates live in their own
 // dependency-free module and stay REAL, so this suite exercises the same
 // matching /api/calendar applies.
@@ -44,6 +48,7 @@ import { buildToolParameters } from './to-openai-schema.js';
 import { getCalendarItemsFromDb } from '../../database/queries/calendar.queries.js';
 import { searchMediaByTitle } from '../../database/queries/assistant-rag.queries.js';
 import { getWatchedSeriesIds } from '../../database/queries/episode-detail.queries.js';
+import { listRecentUnwatchedEpisodes } from '../../database/queries/recent-unwatched-episodes.queries.js';
 import { getExcludedSeriesKeys } from '../../utils/excluded-series.js';
 import { NO_EXCLUSIONS, type SeriesExclusions } from '../../utils/excluded-series-match.js';
 import { assistantTestUser } from './test-context.js';
@@ -106,6 +111,7 @@ beforeEach(() => {
     vi.mocked(getExcludedSeriesKeys).mockResolvedValue(NO_EXCLUSIONS);
     vi.mocked(getWatchedSeriesIds).mockResolvedValue(new Set<string>());
     vi.mocked(getCalendarItemsFromDb).mockResolvedValue([]);
+    vi.mocked(listRecentUnwatchedEpisodes).mockResolvedValue([]);
 });
 
 describe('get_upcoming_releases — window and access threading', () => {
@@ -502,5 +508,114 @@ describe('get_upcoming_releases — model-facing contract', () => {
     it('rejects a days value beyond the sync horizon', () => {
         expect(getUpcomingReleasesTool.argsSchema.safeParse({ days: 120 }).success).toBe(false);
         expect(getUpcomingReleasesTool.argsSchema.safeParse({ days: 90 }).success).toBe(true);
+    });
+});
+
+describe('get_upcoming_releases — recently released, unwatched (onlyMyShows)', () => {
+    const RECENT = [
+        {
+            seriesId: SERIES_B,
+            seriesTitle: 'The Long Harbour',
+            moreEpisodes: 2,
+            episodes: [
+                {
+                    id: 'ep-recent-1',
+                    seasonNumber: 3,
+                    episodeNumber: 7,
+                    title: 'Slack Water',
+                    overview: null,
+                    runtimeSeconds: 2700,
+                    premiereDate: '2026-12-14',
+                    addedDate: '2026-12-15',
+                },
+            ],
+        },
+    ];
+
+    it('adds recentlyNew with refs, passing the access boundary, the user and the mutes', async () => {
+        vi.mocked(listRecentUnwatchedEpisodes).mockResolvedValue(RECENT);
+        vi.mocked(getExcludedSeriesKeys).mockResolvedValue(
+            muting({ itemIds: new Set(['cccccccc-0000-4000-a000-000000000003']) }),
+        );
+        const ctx = makeCtx();
+
+        const res = await getUpcomingReleasesTool.execute({ onlyMyShows: true }, ctx);
+        const out = parse(res.summaryForModel);
+
+        const [, args] = vi.mocked(listRecentUnwatchedEpisodes).mock.calls[0];
+        expect(args.userId).toBe(TEST_USER_ID);
+        expect(args.access).toBeDefined();
+        expect(args.excludedSeriesIds).toEqual(['cccccccc-0000-4000-a000-000000000003']);
+
+        expect(out.recentlyNew).toEqual({
+            windowDays: 14,
+            series: [
+                {
+                    title: 'The Long Harbour',
+                    moreEpisodes: 2,
+                    episodes: [
+                        {
+                            ref: 'episode:ep-recent-1',
+                            season: 3,
+                            episode: 7,
+                            code: 'S03E07',
+                            title: 'Slack Water',
+                            aired: '2026-12-14',
+                            added: '2026-12-15',
+                        },
+                    ],
+                },
+            ],
+        });
+        expect(String(out.note ?? out.recentNote)).toContain('ALREADY out');
+        expect(res.media).toHaveLength(1);
+        expect(res.media?.[0].episode?.id).toBe('ep-recent-1');
+    });
+
+    it('still returns the recent part when nothing is upcoming', async () => {
+        vi.mocked(listRecentUnwatchedEpisodes).mockResolvedValue(RECENT);
+        const res = await getUpcomingReleasesTool.execute({ onlyMyShows: true }, makeCtx());
+        const out = parse(res.summaryForModel);
+        expect(out.seriesCount).toBe(0);
+        expect((out.recentlyNew as { series: unknown[] }).series).toHaveLength(1);
+        expect(String(out.note)).toContain('Lead with them');
+    });
+
+    it('keeps the upcoming result next to the recent part', async () => {
+        vi.mocked(listRecentUnwatchedEpisodes).mockResolvedValue(RECENT);
+        vi.mocked(getCalendarItemsFromDb).mockResolvedValue([episodeRow()]);
+        vi.mocked(getWatchedSeriesIds).mockResolvedValue(new Set([SERIES_A]));
+        const out = parse(
+            (await getUpcomingReleasesTool.execute({ onlyMyShows: true }, makeCtx()))
+                .summaryForModel,
+        );
+        expect(out.seriesCount).toBe(1);
+        expect(out.recentlyNew).toBeDefined();
+    });
+
+    it('reports an empty recent part honestly as empty, with no media', async () => {
+        const res = await getUpcomingReleasesTool.execute({ onlyMyShows: true }, makeCtx());
+        const out = parse(res.summaryForModel);
+        expect(out.recentlyNew).toEqual({ windowDays: 14, series: [] });
+        expect(res.media).toBeUndefined();
+    });
+
+    it('says the check failed instead of claiming nothing is new', async () => {
+        vi.mocked(listRecentUnwatchedEpisodes).mockRejectedValue(new Error('boom'));
+        const out = parse(
+            (await getUpcomingReleasesTool.execute({ onlyMyShows: true }, makeCtx()))
+                .summaryForModel,
+        );
+        expect(out.recentlyNew).toMatchObject({ failed: true, series: [] });
+        expect(String(out.note)).toContain('FAILED');
+    });
+
+    it('does not read the recent part without onlyMyShows or for a named series', async () => {
+        await getUpcomingReleasesTool.execute({}, makeCtx());
+        vi.mocked(searchMediaByTitle).mockResolvedValue([
+            { media_id: SERIES_A, media_type: 'tv', title: 'Alone' } as AssistantMovieRow,
+        ]);
+        await getUpcomingReleasesTool.execute({ series: 'Alone', onlyMyShows: true }, makeCtx());
+        expect(listRecentUnwatchedEpisodes).not.toHaveBeenCalled();
     });
 });

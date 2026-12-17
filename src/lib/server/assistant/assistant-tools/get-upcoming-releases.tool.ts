@@ -49,6 +49,14 @@ import {
     type CalendarRow,
 } from '../../database/queries/calendar.queries.js';
 import { getWatchedSeriesIds } from '../../database/queries/episode-detail.queries.js';
+import {
+    listRecentUnwatchedEpisodes,
+    RECENT_EPISODES_WINDOW_DAYS,
+    type RecentUnwatchedSeries,
+} from '../../database/queries/recent-unwatched-episodes.queries.js';
+import type { AssistantMovieRow } from '../../database/queries/assistant-rag.queries.js';
+import { episodeCode, episodeRef, toEpisodeRow } from './episode-row.js';
+import { untrustedInline } from './untrusted-text.js';
 import { searchMediaByTitle } from '../../database/queries/assistant-rag.queries.js';
 import { isUnrestricted } from '../../database/queries/builders/media-access-boundary.js';
 import { searchAccessBoundary } from '../../utils/search-access-context.js';
@@ -114,6 +122,73 @@ interface SeriesGroup {
     episodes: EpisodeEntry[];
     /** Set when the series had more episodes than `MAX_EPISODES_PER_SERIES`. */
     moreEpisodes?: number;
+}
+
+const RECENT_NOTE =
+    'recentlyNew lists episodes that are ALREADY out (aired or added to the library in the last 14 days) of series the user watches and has not watched yet, including series they are otherwise caught up on. Lead with them; the upcoming dates come after.';
+
+interface RecentlyNew {
+    windowDays: number;
+    /** Set when the read failed: say you could not check, never "nothing new". */
+    failed?: true;
+    series: {
+        title: string;
+        episodes: {
+            ref: string;
+            season: number;
+            episode: number;
+            code: string;
+            title: string | null;
+            aired?: string;
+            added?: string;
+        }[];
+        moreEpisodes?: number;
+    }[];
+}
+
+function toRecentlyNew(groups: RecentUnwatchedSeries[]): RecentlyNew {
+    return {
+        windowDays: RECENT_EPISODES_WINDOW_DAYS,
+        series: groups.map((g) => ({
+            title: untrustedInline(g.seriesTitle, 120),
+            episodes: g.episodes.map((e) => ({
+                ref: episodeRef(e.id),
+                season: e.seasonNumber,
+                episode: e.episodeNumber,
+                code: episodeCode(e.seasonNumber, e.episodeNumber),
+                title:
+                    e.title && !PLACEHOLDER_TITLE.test(e.title.trim())
+                        ? untrustedInline(e.title, 120)
+                        : null,
+                ...(e.premiereDate ? { aired: e.premiereDate } : {}),
+                ...(e.addedDate ? { added: e.addedDate } : {}),
+            })),
+            ...(g.moreEpisodes > 0 ? { moreEpisodes: g.moreEpisodes } : {}),
+        })),
+    };
+}
+
+/** Card rows of the recent episodes, so the answer can show them like other episode results. */
+function toRecentMedia(groups: RecentUnwatchedSeries[]): AssistantMovieRow[] {
+    return groups.flatMap((g) =>
+        g.episodes.map((e) =>
+            toEpisodeRow({
+                id: e.id,
+                seriesId: g.seriesId,
+                seriesTitle: g.seriesTitle,
+                seriesMetaId: null,
+                seriesMetaProvider: null,
+                seasonNumber: e.seasonNumber,
+                episodeNumber: e.episodeNumber,
+                title: e.title,
+                overview: e.overview,
+                runtimeSeconds: e.runtimeSeconds,
+                premiereDate: e.premiereDate ?? e.addedDate,
+                watched: false,
+                relevanceScore: 0,
+            }),
+        ),
+    );
 }
 
 /** UTC calendar day, the same reduction `getCalendarItemsFromDb` applies. */
@@ -189,7 +264,7 @@ function groupBySeries(rows: CalendarRow[], watched: Set<string> | null): Series
 export const getUpcomingReleasesTool: AssistantTool<GetUpcomingReleasesArgs> = {
     name: ASSISTANT_BACKEND_NAMES.GET_UPCOMING_RELEASES,
     description:
-        'Upcoming TV episode air dates from the release calendar: what airs in the next N days, when the next episode of a series airs, and when an announced new season starts. Covers roughly the next 90 days only. It does NOT cover movie release dates — this library has almost no movie release-date data. TEXT-ONLY; returns air dates grouped by series.',
+        'Upcoming TV episode air dates from the release calendar: what airs in the next N days, when the next episode of a series airs, and when an announced new season starts. Covers roughly the next 90 days only. It does NOT cover movie release dates — this library has almost no movie release-date data. For "new episodes of my series": ONE call with onlyMyShows=true and no series (it also lists unwatched episodes out in the last 14 days). Returns air dates grouped by series.',
     argsSchema: getUpcomingReleasesArgsSchema,
 
     async execute(
@@ -301,6 +376,39 @@ export const getUpcomingReleasesTool: AssistantTool<GetUpcomingReleasesArgs> = {
         const zeroedByMyShows =
             args.onlyMyShows && hadEpisodesBeforeMyShows && episodes.length === 0;
 
+        // The part that already happened: unwatched episodes of every series the
+        // user watches (caught-up ones included) that came out in the last 2
+        // weeks. Reads library rows, so it takes the request's access boundary.
+        let recent: RecentUnwatchedSeries[] | null = null;
+        let recentFailed = false;
+        if (args.onlyMyShows && !resolvedSeries) {
+            try {
+                recent = await listRecentUnwatchedEpisodes(ctx.sql, {
+                    userId: ctx.userId,
+                    access: accessBoundary,
+                    excludedSeriesIds: [...exclusions.itemIds],
+                });
+            } catch (err) {
+                recentFailed = true;
+                ctx.logger?.warn('get_upcoming_releases: recent episodes read failed', {
+                    error: err instanceof Error ? err.message : String(err),
+                });
+            }
+        }
+        const recentlyNew: RecentlyNew | undefined =
+            recent !== null
+                ? toRecentlyNew(recent)
+                : recentFailed
+                  ? { windowDays: RECENT_EPISODES_WINDOW_DAYS, failed: true, series: [] }
+                  : undefined;
+        const recentMedia = recent && recent.length > 0 ? toRecentMedia(recent) : undefined;
+        const recentEpisodeCount = recent?.reduce((n, g) => n + g.episodes.length, 0) ?? 0;
+        const recentNote = recentFailed
+            ? 'The check for recently released episodes FAILED. Say you could not check that part; do NOT claim nothing new came out.'
+            : recentEpisodeCount > 0
+              ? RECENT_NOTE
+              : undefined;
+
         const from = utcDay(start);
         const to = utcDay(end);
         const scope = resolvedSeries
@@ -314,6 +422,7 @@ export const getUpcomingReleasesTool: AssistantTool<GetUpcomingReleasesArgs> = {
             scope,
             rows: rows.length,
             episodes: episodes.length,
+            recentEpisodes: recentEpisodeCount,
             includeMonitored,
         });
 
@@ -347,9 +456,11 @@ export const getUpcomingReleasesTool: AssistantTool<GetUpcomingReleasesArgs> = {
                     seriesCount: 0,
                     episodeCount: 0,
                     series: [],
+                    ...(recentlyNew ? { recentlyNew } : {}),
                     coverageNote: COVERAGE_NOTE,
-                    note: `Nothing in the release calendar between ${from} and ${to} (the next ${days} days)${args.onlyMyShows ? ' for series this user has watched' : ''}. ${HORIZON_NOTE}`,
+                    note: `Nothing in the release calendar between ${from} and ${to} (the next ${days} days)${args.onlyMyShows ? ' for series this user has watched' : ''}. ${HORIZON_NOTE}${recentNote ? ` ${recentNote}` : ''}`,
                 }),
+                ...(recentMedia ? { media: recentMedia } : {}),
             };
         }
 
@@ -368,7 +479,10 @@ export const getUpcomingReleasesTool: AssistantTool<GetUpcomingReleasesArgs> = {
                 episodeCount: episodes.length,
                 truncated: grouped.length > listed.length,
                 series: listed,
+                ...(recentlyNew ? { recentlyNew } : {}),
+                ...(recentNote ? { recentNote } : {}),
             }),
+            ...(recentMedia ? { media: recentMedia } : {}),
         };
         // TEXT-ONLY on purpose: CalendarRow carries no primary_ext_id, and
         // tmdb_id is NULL on every catalog row, so there is nothing to build a
