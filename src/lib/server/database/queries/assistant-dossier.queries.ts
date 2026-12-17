@@ -393,6 +393,7 @@ export async function queryDossierRatedRows(
     ratingBounds: { like: number; dislike: number },
 ): Promise<DossierRatedRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
+    // eslint-disable-next-line callback-safety/require-has-files-with-active-status -- taste data: the user's own ratings/list/history include titles without files on purpose; never shown as playable cards
     return sql<DossierRatedRow[]>`
         SELECT mi.id::text AS id, mi.title, mi.media_type, ur.rating::int AS rating
         FROM user_ratings ur
@@ -478,6 +479,7 @@ export async function queryDossierRewatchMovieRows(
     limit: number,
 ): Promise<DossierRewatchRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
+    // eslint-disable-next-line callback-safety/require-has-files-with-active-status -- taste data: the user's own ratings/list/history include titles without files on purpose; never shown as playable cards
     return sql<DossierRewatchRow[]>`
             SELECT mi.id::text AS id, mi.title, st.watch_count AS times
             FROM user_media_state st
@@ -526,6 +528,7 @@ export async function queryDossierMovieRows(
     // Movies are picked out of the user's state rows FIRST (EXISTS), so the
     // episode rows (most of them) are never joined to media_items twice.
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
+    // eslint-disable-next-line callback-safety/require-has-files-with-active-status -- taste data: the user's own ratings/list/history include titles without files on purpose; never shown as playable cards
     return sql<DossierMovieRow[]>`
             WITH movie_state AS (
                 SELECT st.* FROM user_media_state st
@@ -560,6 +563,7 @@ export async function queryDossierTypicalMovieMinutesRows(
     fx: DossierAccessFragments,
 ): Promise<DossierTypicalRuntimeRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
+    // eslint-disable-next-line callback-safety/require-has-files-with-active-status -- taste data: the user's own ratings/list/history include titles without files on purpose; never shown as playable cards
     return sql<DossierTypicalRuntimeRow[]>`
             SELECT (percentile_cont(0.5) WITHIN GROUP (ORDER BY mi.runtime_seconds) / 60)::int AS minutes
             FROM user_media_state st
@@ -580,6 +584,7 @@ export async function queryDossierFinishedMovieRows(
     limit: number,
 ): Promise<DossierDayTitleRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
+    // eslint-disable-next-line callback-safety/require-has-files-with-active-status -- taste data: the user's own ratings/list/history include titles without files on purpose; never shown as playable cards
     return sql<DossierDayTitleRow[]>`
         SELECT mi.id::text AS id, mi.title,
                to_char(st.last_watched_at AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS day
@@ -602,6 +607,7 @@ export async function queryDossierWatchlistRows(
     limit: number,
 ): Promise<DossierWatchlistRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
+    // eslint-disable-next-line callback-safety/require-has-files-with-active-status -- taste data: the user's own ratings/list/history include titles without files on purpose; never shown as playable cards
     return sql<DossierWatchlistRow[]>`
         SELECT mi.id::text AS id, mi.title, mi.media_type, COUNT(*) OVER ()::int AS total
         FROM playlists p
@@ -625,6 +631,7 @@ export async function queryDossierFavouriteRows(
     limit: number,
 ): Promise<DossierMediaRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
+    // eslint-disable-next-line callback-safety/require-has-files-with-active-status -- taste data: the user's own ratings/list/history include titles without files on purpose; never shown as playable cards
     return sql<DossierMediaRow[]>`
         SELECT mi.id::text AS id, mi.title, mi.media_type
         FROM user_media_state st
@@ -646,6 +653,7 @@ export async function queryDossierFlagRows(
     limit: number,
 ): Promise<DossierFlagRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
+    // eslint-disable-next-line callback-safety/require-has-files-with-active-status -- taste data: the user's own ratings/list/history include titles without files on purpose; never shown as playable cards
     return sql<DossierFlagRow[]>`
         SELECT f.flag_type, mi.id::text AS id, mi.title
         FROM user_media_flags f
@@ -781,6 +789,7 @@ export async function queryRecentMoviePlayRows(
     limit: number,
 ): Promise<DossierRecentMovieRow[]> {
     // access boundary is the caller's `fx` (facts.ts); `has_files` is not added here, the SQL is moved verbatim and the behaviour is unchanged
+    // eslint-disable-next-line callback-safety/require-has-files-with-active-status -- taste data: the user's own ratings/list/history include titles without files on purpose; never shown as playable cards
     return sql<DossierRecentMovieRow[]>`
             SELECT mi.id, mi.title, GREATEST(st.last_watched_at, st.last_event_at) AS played_at
             FROM user_media_state st
