@@ -26,7 +26,9 @@ describe('/assistant redirect', () => {
         const target = new URL(result.location, 'http://localhost');
         expect(target.pathname).toBe('/');
         expect(target.searchParams.get('assistant')).toBe('1');
-        expect(target.searchParams.get('q')).toBe('what is & more');
+        expect(target.searchParams.get('ask')).toBe('what is & more');
+        // `q` would open the search overlay on the homepage instead.
+        expect(target.searchParams.has('q')).toBe(false);
     });
 
     test('drops an empty question and other parameters', () => {

@@ -795,18 +795,19 @@
         }
     });
 
-    // `/assistant` redirects here with `?assistant=1` (and `q`, when the old
+    // `/assistant` redirects here with `?assistant=1` (and `ask`, when the old
     // link carried a question): open the assistant modal, send that question
     // and drop both parameters from the address bar without a navigation.
+    // Not `q`: the search overlay opens itself for `?q=`.
     // Without a box (feature off, age-restricted profile) the URL is just cleaned.
     let assistantBox = $state<ReturnType<typeof HomeAssistantBox> | undefined>(undefined);
     afterNavigate(({ to }) => {
         if (!to || to.url.searchParams.get('assistant') !== '1') return;
         const target = to.url;
-        const question = target.searchParams.get('q') ?? undefined;
+        const question = target.searchParams.get('ask') ?? undefined;
         const clean = new URL(target.href);
         clean.searchParams.delete('assistant');
-        clean.searchParams.delete('q');
+        clean.searchParams.delete('ask');
         replaceState(clean, {});
         void tick().then(() => assistantBox?.openAssistant(question));
     });
