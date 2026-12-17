@@ -25,7 +25,12 @@ import type { MediaAccessBoundary } from '../../database/queries/builders/media-
 import { resolveSeriesProgress } from '../../database/queries/series-progress.queries.js';
 import { config } from '../../config.js';
 import { searchAccessBoundary } from '../../utils/search-access-context.js';
-import { cardsBlock, progressCard, progressForModel } from '../series-progress-ui.js';
+import {
+    cardsBlock,
+    continueBlock,
+    progressCard,
+    progressForModel,
+} from '../series-progress-ui.js';
 import { untrustedInline } from './untrusted-text.js';
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
 
@@ -106,9 +111,11 @@ export function buildSeriesProgressTool(caps: {
 
             const card = caps.ui ? progressCard(progress) : null;
             const block = card ? cardsBlock(card) : null;
+            const play = caps.ui ? continueBlock(progress) : null;
+            const ui = [block, play].filter((b) => b !== null);
             return {
                 summaryForModel: progressForModel(progress, block !== null),
-                ...(block ? { ui: [block] } : {}),
+                ...(ui.length > 0 ? { ui } : {}),
             };
         },
     };

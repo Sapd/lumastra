@@ -101,6 +101,35 @@ export function cardsBlock(card: RecommendedMovie): AssistantUiBlock | null {
 }
 
 /**
+ * The "Continue S1 E4 · Title" button for the episode the user watches next.
+ * Built only from a resolved progress (an access-scoped read), never from model
+ * text. Null when there is no next episode to play.
+ */
+export function continueBlock(progress: SeriesProgress): AssistantUiBlock | null {
+    const next = progress.next;
+    if (!next) return null;
+    const title = untrustedInline(next.title, EPISODE_TITLE_MAX);
+    const left =
+        next.resumePositionSeconds !== null && next.runtimeSeconds
+            ? Math.round((next.runtimeSeconds - next.resumePositionSeconds) / 60)
+            : 0;
+    const parsed = AssistantUiBlockSchema.safeParse({
+        type: 'client_action',
+        action: 'play',
+        href: `/watch/${next.id}`,
+        title: untrustedInline(progress.seriesTitle, SERIES_TITLE_MAX),
+        auto: false,
+        continue: {
+            seriesId: progress.seriesId,
+            code: `S${next.seasonNumber} E${next.episodeNumber}`,
+            ...(title ? { episodeTitle: title } : {}),
+            ...(left >= 1 ? { minutesLeft: left } : {}),
+        },
+    });
+    return parsed.success ? parsed.data : null;
+}
+
+/**
  * The card for a series' progress: the next episode to watch; with nothing to
  * watch, the announced one. Null when there is neither.
  */

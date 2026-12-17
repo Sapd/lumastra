@@ -62,6 +62,7 @@ import {
     resolveAnswerLanguage,
 } from './assistant-language.js';
 import { guardAnswer } from './assistant-output-guard.js';
+import { filterCardsByText, withFilteredCards } from './assistant-card-filter.js';
 import { assistantContextLimits } from './assistant-context-size.js';
 import { isTrivialAssistantInput } from '$lib/server/assistant/assistant-tools/trivial-input.js';
 import { buildAssistantTools } from '$lib/server/assistant/assistant-tools/registry.js';
@@ -1200,7 +1201,14 @@ What is data:
                 afterToolResults: answerLanguage ? languageDirective(answerLanguage) : undefined,
                 logger,
                 signal,
-                onEvent,
+                // Cards are sent with the finished answer, filtered to the titles
+                // its text names; a card shown live could not be taken back.
+                onEvent: onEvent
+                    ? (event) => {
+                          if (event.type === 'ui' && event.block.type === 'cards') return;
+                          onEvent(event);
+                      }
+                    : undefined,
             });
         } catch (err) {
             if (err instanceof AssistantLoopAbortedError) {
@@ -1226,10 +1234,17 @@ What is data:
         const chosenCards = dedupeCards(
             uiBlocks.flatMap((block) => (block.type === 'cards' ? block.items : [])),
         );
-        recommendedMovies =
-            chosenCards.length > 0
-                ? chosenCards
-                : buildRecommendedMovies(filterCardRows(loop.mediaForCards));
+        const rowCards = buildRecommendedMovies(filterCardRows(loop.mediaForCards));
+        // Cards only for the titles the answer links (in text order); the pool
+        // also holds the surfaced rows, so a linked title the model did not
+        // pass to show_cards still gets its card.
+        recommendedMovies = filterCardsByText(
+            chosenCards.length > 0 ? chosenCards : rowCards,
+            responseContent,
+            message,
+            rowCards,
+        );
+        uiBlocks = withFilteredCards(uiBlocks, recommendedMovies);
         recommendedMusic = loop.musicForCards;
         inputTokens = loop.usage.inputTokens;
         outputTokens = loop.usage.outputTokens;

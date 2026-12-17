@@ -77,6 +77,21 @@ export const AssistantClientActionBlockSchema = z.discriminatedUnion('action', [
         title: z.string().max(200),
         /** Navigate without a click. Only set when no tool result preceded the call. */
         auto: z.boolean(),
+        /**
+         * Set when the server worked out the next episode for the user (the
+         * "Continue" button). `href` plays THAT episode; `seriesId` is the
+         * series it belongs to. The client composes the label from these.
+         */
+        continue: z
+            .object({
+                seriesId: z.string().max(100),
+                /** "S1 E4" */
+                code: z.string().max(20).optional(),
+                episodeTitle: z.string().max(120).optional(),
+                /** Resuming mid-episode: whole minutes still to watch. */
+                minutesLeft: z.number().int().min(1).max(1000).optional(),
+            })
+            .optional(),
     }),
     z.object({
         type: z.literal('client_action'),

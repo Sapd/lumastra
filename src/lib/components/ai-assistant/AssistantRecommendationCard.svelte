@@ -118,9 +118,21 @@
             </div>
         {/if}
 
+        <!-- Always-visible Play: the full action button below shows only on hover -->
+        {#if movie.actionType === 'watch'}
+            <button
+                type="button"
+                class="absolute bottom-1.5 right-1.5 z-10 size-7 rounded-full bg-primary-500 text-white text-xs flex items-center justify-center shadow group-hover:hidden group-focus-within:hidden"
+                data-testid="assistant-card-play"
+                aria-label={m.assistant_play_card({ title: movie.title })}
+                onclick={stopPropagation(handleActionClick)}>
+                ▶
+            </button>
+        {/if}
+
         <!-- Always-visible title strip -->
         <div
-            class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-2 pb-1.5 pt-6 group-hover:opacity-0 group-focus-within:opacity-0 transition-opacity">
+            class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/50 to-transparent pl-2 pr-10 pb-1.5 pt-6 group-hover:opacity-0 group-focus-within:opacity-0 transition-opacity">
             <h4 class="text-xs font-semibold text-white truncate" title={movie.title}>
                 {movie.title}
             </h4>

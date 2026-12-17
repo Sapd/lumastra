@@ -52,6 +52,39 @@
         onmovieclick,
     }: Props = $props();
 
+    type ContinueInfo = NonNullable<
+        Extract<AssistantUiBlock, { type: 'client_action'; action: 'play' }>['continue']
+    >;
+
+    /** "▶ Continue S1 E4 · Two Lanterns", with "· 12 min left" when resuming. */
+    function continueLabel(info: ContinueInfo): string {
+        const what = [info.code, info.episodeTitle].filter(Boolean).join(' · ');
+        const label = what ? m.assistant_continue_episode({ what }) : m.assistant_continue_plain();
+        return info.minutesLeft
+            ? m.assistant_continue_left({ label, minutes: info.minutesLeft })
+            : label;
+    }
+
+    /**
+     * The card-shaped item the host's Play handler takes: the series' id, and
+     * the episode's player link, which the handler follows.
+     */
+    function continueMovie(
+        block: Extract<AssistantUiBlock, { type: 'client_action'; action: 'play' }>,
+    ): RecommendedMovie {
+        return {
+            externalIds: { internal: block.continue?.seriesId ?? '' },
+            title: block.title,
+            mediaType: 'series',
+            overview: '',
+            genres: [],
+            isAvailable: true,
+            canRequest: false,
+            actionUrl: block.href,
+            actionType: 'watch',
+        };
+    }
+
     const cardKey = (movie: RecommendedMovie, index: number): string =>
         `${movie.externalIds?.internal ?? movie.title}-${movie.mediaType}-${index}`;
 </script>
@@ -110,14 +143,34 @@
         <AssistantActionCard {block} />
     {:else if block.type === 'client_action'}
         {#if isSafeAssistantHref(block.action, block.href)}
-            <a
-                href={resolve(block.href)}
-                class="btn btn-sm variant-filled-primary w-fit"
-                data-testid="assistant-client-action">
-                {block.action === 'play'
-                    ? m.assistant_play_title({ title: block.title })
-                    : m.assistant_open_page({ page: block.href })}
-            </a>
+            {#if block.action === 'play' && block.continue}
+                {@const resume = block.continue}
+                {#if onplay}
+                    <button
+                        type="button"
+                        class="btn btn-sm variant-filled-primary w-fit"
+                        data-testid="assistant-continue"
+                        onclick={() => onplay?.({ movie: continueMovie(block) })}>
+                        {continueLabel(resume)}
+                    </button>
+                {:else}
+                    <a
+                        href={resolve(block.href)}
+                        class="btn btn-sm variant-filled-primary w-fit"
+                        data-testid="assistant-continue">
+                        {continueLabel(resume)}
+                    </a>
+                {/if}
+            {:else}
+                <a
+                    href={resolve(block.href)}
+                    class="btn btn-sm variant-filled-primary w-fit"
+                    data-testid="assistant-client-action">
+                    {block.action === 'play'
+                        ? m.assistant_play_title({ title: block.title })
+                        : m.assistant_open_page({ page: block.href })}
+                </a>
+            {/if}
         {/if}
     {:else if block.type === 'followups'}
         <div

@@ -87,7 +87,7 @@ describe('series_progress', () => {
         expect(body.note).toContain('A card with a Play button is on screen');
         expect(body.nextAiring).toBeUndefined();
 
-        expect(result.ui).toHaveLength(1);
+        expect(result.ui).toHaveLength(2);
         expect(() => AssistantUiBlockSchema.parse(result.ui![0])).not.toThrow();
         expect(result.ui![0]).toMatchObject({
             type: 'cards',
@@ -101,6 +101,63 @@ describe('series_progress', () => {
                 },
             ],
         });
+    });
+
+    it('adds a Continue button for the next episode, with the minutes left when resuming', async () => {
+        const result = await tool.execute({ series: 'long harbour' }, assistantTestCtx());
+        const block = result.ui!.find((b) => b.type === 'client_action');
+        expect(() => AssistantUiBlockSchema.parse(block)).not.toThrow();
+        expect(block).toEqual({
+            type: 'client_action',
+            action: 'play',
+            href: `/watch/${EPISODE_ID}`,
+            title: 'The Long Harbour',
+            auto: false,
+            continue: {
+                seriesId: SERIES_ID,
+                code: 'S5 E10',
+                episodeTitle: 'The Lighthouse Bet',
+                minutesLeft: 35,
+            },
+        });
+    });
+
+    it('leaves the minutes out when the episode has not been started', async () => {
+        resolveSeriesProgress.mockResolvedValue(
+            progress({
+                next: {
+                    id: EPISODE_ID,
+                    seasonNumber: 1,
+                    episodeNumber: 4,
+                    title: 'Two Lanterns',
+                    runtimeSeconds: 2700,
+                    premiereDate: null,
+                    resumePositionSeconds: null,
+                },
+            }),
+        );
+        const result = await tool.execute({ series: 'long harbour' }, assistantTestCtx());
+        const block = result.ui!.find((b) => b.type === 'client_action');
+        expect(block).toMatchObject({ continue: { code: 'S1 E4', episodeTitle: 'Two Lanterns' } });
+        expect(JSON.stringify(block)).not.toContain('minutesLeft');
+    });
+
+    it('sends no Continue button when there is no next episode, or the client has no UI', async () => {
+        resolveSeriesProgress.mockResolvedValue(
+            progress({ next: null, episodesLeft: 0, finished: true }),
+        );
+        const none = await tool.execute({ series: 'long harbour' }, assistantTestCtx());
+        expect(none.ui).toBeUndefined();
+        resolveSeriesProgress.mockResolvedValue(progress());
+        const textOnly = buildSeriesProgressTool({ ui: false, calendar: true });
+        const result = await textOnly.execute({ series: 'long harbour' }, assistantTestCtx());
+        expect(result.ui).toBeUndefined();
+    });
+
+    it('sends no button for a series the tool could not resolve (nothing the user may not see)', async () => {
+        resolveSeriesProgress.mockResolvedValue(null);
+        const result = await tool.execute({ series: 'long harbour' }, assistantTestCtx());
+        expect(result.ui).toBeUndefined();
     });
 
     it('resolves the name through the access-scoped series search and reads progress with that boundary', async () => {
