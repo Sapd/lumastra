@@ -194,7 +194,12 @@
         min-width: 0;
     }
 
+    /* A textarea is inline by default: it sat on a text baseline inside the
+       wrap, whose line box was taller than the 1.5rem field (room for
+       descenders). The wrap centred that taller box, so the text rode high
+       next to the centred icon. As a block the wrap is exactly the field. */
     .slot-input-wrap .slot-input {
+        display: block;
         width: 100%;
     }
 

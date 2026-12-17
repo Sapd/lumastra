@@ -212,4 +212,11 @@ paragraph that is still growing is re-rendered, so links above stay clickable.
             animation: none;
         }
     }
+
+    /* One step larger on the largest screens; the line stays at 68ch. */
+    @media (min-width: 1920px) {
+        .answer-text {
+            font-size: 1.0625rem;
+        }
+    }
 </style>

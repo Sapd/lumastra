@@ -195,6 +195,7 @@
     /* Narrow posters in one scrolling row; each slot has a fixed width and the
        tile a fixed 2:3 poster, so loading images never change the height. */
     .tile-rail {
+        --tile-width: 7.25rem;
         display: flex;
         gap: 0.625rem;
         overflow-x: auto;
@@ -205,7 +206,39 @@
 
     .tile-slot {
         flex: none;
-        width: 7.25rem;
+        width: var(--tile-width);
         scroll-snap-align: start;
+    }
+
+    /* Where the modal has room (640px up; a phone keeps the single row, its
+       height is short) every card shows in a wrapping grid, no sideways
+       scrolling. The cards are 2:3 whatever has loaded, and the grid sits
+       under the text, so it never moves the line being read. */
+    @media (min-width: 640px) {
+        .tile-rail {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(var(--tile-width), 1fr));
+            overflow: visible;
+            padding-bottom: 0;
+            scroll-snap-type: none;
+        }
+
+        .tile-slot {
+            width: auto;
+        }
+    }
+
+    @media (min-width: 1440px) {
+        .tile-rail {
+            --tile-width: 8.5rem;
+            gap: 0.75rem;
+        }
+    }
+
+    @media (min-width: 1920px) {
+        .tile-rail {
+            --tile-width: 10rem;
+            gap: 0.875rem;
+        }
     }
 </style>

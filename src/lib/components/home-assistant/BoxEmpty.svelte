@@ -99,6 +99,15 @@
         border-color: var(--color-primary-500);
     }
 
+    /* One step larger on the largest screens. */
+    @media (min-width: 1920px) {
+        .slot-chip {
+            height: 2.25rem;
+            padding: 0 0.875rem;
+            font-size: 1rem;
+        }
+    }
+
     /* Fingertips: 44px targets. */
     @media (pointer: coarse) {
         .slot-chip {

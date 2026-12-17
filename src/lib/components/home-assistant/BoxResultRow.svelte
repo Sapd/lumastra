@@ -74,7 +74,7 @@
         <span class="thumb thumb-empty" aria-hidden="true"></span>
     {/if}
     <span class="min-w-0 flex-1">
-        <span class="block truncate font-medium">
+        <span class="row-title block truncate font-medium">
             {item.title}{#if matchedTitle}<span class="matched-title"> ({matchedTitle})</span>{/if}
         </span>
         <span class="meta" data-testid="home-assistant-result-meta">
@@ -91,7 +91,7 @@
             {/if}
         </span>
         {#if subtitle}
-            <span class="block truncate text-xs text-surface-300">{subtitle}</span>
+            <span class="row-subtitle block truncate text-xs text-surface-300">{subtitle}</span>
         {/if}
     </span>
     {#if playable}
@@ -186,6 +186,71 @@
 
     .play:hover {
         background: rgb(129 140 248);
+    }
+
+    /* Large screens only (phones and laptops up to 1280px keep the sizes above):
+       the poster grows in 2:3 steps from the same 250px "thumb" variant, which
+       is still sharp at 64px even on a 2x display; text and padding follow. */
+    @media (min-width: 1440px) {
+        .result {
+            gap: 0.875rem;
+            padding: 0.625rem 0.75rem;
+        }
+
+        .thumb {
+            width: 3rem;
+            height: 4.5rem;
+        }
+
+        .row-title {
+            font-size: 1.0625rem;
+        }
+
+        .meta {
+            font-size: 0.8125rem;
+        }
+
+        .row-subtitle {
+            font-size: 0.8125rem;
+        }
+
+        .play {
+            width: 2.5rem;
+            height: 2.5rem;
+        }
+    }
+
+    @media (min-width: 1920px) {
+        .result {
+            gap: 1rem;
+            padding: 0.75rem 0.875rem;
+        }
+
+        .thumb {
+            width: 4rem;
+            height: 6rem;
+        }
+
+        .row-title {
+            font-size: 1.1875rem;
+        }
+
+        .meta {
+            font-size: 0.875rem;
+        }
+
+        .row-subtitle {
+            font-size: 0.875rem;
+        }
+
+        .badge {
+            font-size: 0.75rem;
+        }
+
+        .play {
+            width: 2.75rem;
+            height: 2.75rem;
+        }
     }
 
     @media (prefers-reduced-motion: reduce) {

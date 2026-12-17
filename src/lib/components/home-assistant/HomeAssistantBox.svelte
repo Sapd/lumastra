@@ -679,15 +679,20 @@
     }
 
     /* As wide as the search overlay (max-w-3xl), tall, centered; the same
-       rounded corners and surface. Under 640px placePanel() makes it a sheet. */
+       rounded corners and surface. Under 640px placePanel() makes it a sheet.
+       On big screens it grows (only upward: up to 1280px wide nothing changes):
+       wider at 1440px and 1920px, and taller where the screen is tall. */
     .home-assistant-panel {
+        --panel-width: 48rem;
+        --panel-height-pct: 85;
+        --panel-height-max: 52rem;
         position: relative;
         display: flex;
         flex-direction: column;
         gap: 0.75rem;
         width: 100%;
-        max-width: 48rem;
-        height: min(85vh, 52rem);
+        max-width: var(--panel-width);
+        height: min(calc(var(--panel-height-pct) * 1vh), var(--panel-height-max));
         padding: 1rem;
         border-radius: 1rem;
         border: 1px solid rgb(var(--color-surface-600-rgb) / 0.5);
@@ -698,7 +703,34 @@
 
     @supports (height: 1dvh) {
         .home-assistant-panel {
-            height: min(85dvh, 52rem);
+            height: min(calc(var(--panel-height-pct) * 1dvh), var(--panel-height-max));
+        }
+    }
+
+    @media (min-width: 1440px) {
+        .home-assistant-panel {
+            --panel-width: 56rem;
+        }
+    }
+
+    @media (min-width: 1440px) and (min-height: 900px) {
+        .home-assistant-panel {
+            --panel-height-pct: 88;
+            --panel-height-max: 62rem;
+        }
+    }
+
+    @media (min-width: 1920px) {
+        .home-assistant-panel {
+            --panel-width: 68rem;
+            padding: 1.25rem;
+        }
+    }
+
+    @media (min-width: 1920px) and (min-height: 1100px) {
+        .home-assistant-panel {
+            --panel-height-pct: 90;
+            --panel-height-max: 72rem;
         }
     }
 

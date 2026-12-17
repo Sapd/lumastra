@@ -304,6 +304,18 @@
         border-color: var(--color-primary-500);
     }
 
+    /* One step larger on the largest screens. */
+    @media (min-width: 1920px) {
+        .question {
+            min-height: 2.25rem;
+            font-size: 1rem;
+        }
+
+        .quick {
+            font-size: 1rem;
+        }
+    }
+
     /* 44px hit area for a fingertip. */
     @media (pointer: coarse) {
         .question,
