@@ -9,6 +9,7 @@ Pure SQL query modules — each file handles one domain, takes `sql: postgres.Sq
 | `ai-admin.queries.ts`                              | AI admin dashboard queries                                      | Building AI admin features            |
 | `ai-sync.queries.ts`                               | AI sync status queries                                          | Implementing AI sync features         |
 | `ai-sync.queries.integration.test.ts`              | AI sync query integration tests                                 | Testing AI sync queries               |
+| `assistant-dossier.queries.ts`                     | Assistant dossier: per-user knowledge settings and the fact queries behind `assistant-dossier/facts.ts` | Building the assistant's taste dossier |
 | `binge-worthy.queries.ts`                          | Binge-worthy series queries                                     | Building binge-worthy recommendations |
 | `browse.queries.ts`                                | Browse/category queries                                         | Implementing browse pages             |
 | `catalog-operations.queries.ts`                    | Catalog CRUD operations                                         | Creating or updating catalog items    |

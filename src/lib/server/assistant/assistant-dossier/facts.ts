@@ -31,6 +31,27 @@ import { buildLibraryAccessFilter } from '$lib/server/database/queries/builders/
 import { buildAgeRatingFilter } from '$lib/server/database/queries/builders/age-rating.builder.js';
 import { deniesEverything } from '$lib/server/database/queries/builders/media-access-boundary.js';
 import { listNextAiringForSeries } from '$lib/server/database/queries/series-progress.queries.js';
+import {
+    queryDossierFavouriteRows,
+    queryDossierFinishedMovieRows,
+    queryDossierFlagRows,
+    queryDossierHabitRows,
+    queryDossierLiveTvRows,
+    queryDossierMovieRows,
+    queryDossierMusicArtistRows,
+    queryDossierMusicTotalRows,
+    queryDossierPreferenceRows,
+    queryDossierRatedRows,
+    queryDossierRewatchMovieRows,
+    queryDossierRewatchSeriesRows,
+    queryDossierStartedSeriesRows,
+    queryDossierTypicalMovieMinutesRows,
+    queryDossierWatchlistRows,
+    queryRecentEpisodePlayRows,
+    queryRecentMoviePlayRows,
+    type DossierAccessFragments,
+    type DossierStartedSeriesRow,
+} from '$lib/server/database/queries/assistant-dossier.queries.js';
 import { calendarIncludesMonitored } from '../series-calendar.js';
 import type { AssistantContextSize } from '../assistant-context-size.js';
 import { deviceLabel } from './device-kind.js';
@@ -247,8 +268,6 @@ export function daypartOf(hour: number): Daypart {
     return 'evening';
 }
 
-const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
-
 const episodeCode = (season: number | null, episode: number | null): string | null =>
     season === null || episode === null ? null : `S${season}E${episode}`;
 
@@ -316,30 +335,14 @@ async function section<T>(
 
 type Sql = postgres.Sql;
 
-interface AccessFragments {
-    lib: (alias: string) => postgres.PendingQuery<postgres.Row[]>;
-    age: (alias: string) => postgres.PendingQuery<postgres.Row[]>;
-}
+type AccessFragments = DossierAccessFragments;
 
 // ---------------------------------------------------------------------------
 // Sections
 // ---------------------------------------------------------------------------
 
 async function loadPreferences(sql: Sql, userId: UserId): Promise<DossierPreferences | null> {
-    const rows = await sql<
-        {
-            audio_language: string | null;
-            subtitle_language: string | null;
-            subtitles_enabled: boolean | null;
-            autoplay_next_episode: boolean | null;
-            prefer_original_audio: boolean | null;
-        }[]
-    >`
-        SELECT audio_language, subtitle_language, subtitles_enabled,
-               autoplay_next_episode, prefer_original_audio
-        FROM user_playback_preferences
-        WHERE user_id = ${userId}
-    `;
+    const rows = await queryDossierPreferenceRows(sql, userId);
     const row = rows[0];
     if (!row) return null;
     return {
@@ -358,22 +361,13 @@ async function loadHabits(
     maxDevices: number,
 ): Promise<DossierHabits | null> {
     // Sessions carry no title, so nothing here needs the access boundary.
-    const rows = await sql<
-        { device: string; dow: number; hour: number; sessions: number; seconds: number }[]
-    >`
-        SELECT
-            COALESCE(NULLIF(btrim(wh.device_name), ''), NULLIF(btrim(wh.client_name), ''), 'unknown') AS device,
-            EXTRACT(DOW FROM wh.session_start_time AT TIME ZONE ${tz})::int AS dow,
-            EXTRACT(HOUR FROM wh.session_start_time AT TIME ZONE ${tz})::int AS hour,
-            COUNT(*)::int AS sessions,
-            COALESCE(SUM(wh.actual_watch_time_seconds), 0)::int AS seconds
-        FROM watch_history wh
-        WHERE wh.user_id = ${userId}
-          AND wh.media_type <> 'tvchannel'
-          AND wh.session_start_time > now() - make_interval(days => ${DOSSIER_WINDOW_DAYS})
-          AND wh.actual_watch_time_seconds >= ${MIN_SESSION_SECONDS}
-        GROUP BY 1, 2, 3
-    `;
+    const rows = await queryDossierHabitRows(
+        sql,
+        userId,
+        tz,
+        DOSSIER_WINDOW_DAYS,
+        MIN_SESSION_SECONDS,
+    );
     if (rows.length === 0) return null;
 
     const weekdaySeconds = [0, 0, 0, 0, 0, 0, 0];
@@ -451,39 +445,16 @@ async function loadRated(
     kind: 'like' | 'dislike',
     limit: number,
 ): Promise<DossierRated[]> {
-    const rows = await sql<{ id: string; title: string; media_type: string; rating: number }[]>`
-        SELECT mi.id::text AS id, mi.title, mi.media_type, ur.rating::int AS rating
-        FROM user_ratings ur
-        JOIN media_items mi ON mi.id = ur.media_id
-        WHERE ur.user_id = ${userId}
-          AND COALESCE(ur.skipped, false) = false
-          AND mi.status = 'active'
-          AND mi.media_type IN ('movie', 'tv')
-          AND ${kind === 'like' ? sql`ur.rating >= ${LIKE_MIN_RATING}` : sql`ur.rating <= ${DISLIKE_MAX_RATING}`}
-          ${fx.lib('mi')}
-          ${fx.age('mi')}
-        ORDER BY ${kind === 'like' ? sql`ur.rating DESC` : sql`ur.rating ASC`},
-                 ur.updated_at DESC, mi.title ASC, mi.id ASC
-        LIMIT ${limit}
-    `;
+    const rows = await queryDossierRatedRows(sql, userId, fx, kind, limit, {
+        like: LIKE_MIN_RATING,
+        dislike: DISLIKE_MAX_RATING,
+    });
     return rows.map((r) => ({
         id: r.id,
         title: r.title,
         mediaType: r.media_type === 'tv' ? 'tv' : 'movie',
         rating: r.rating,
     }));
-}
-
-interface StartedSeriesRow {
-    id: string;
-    title: string;
-    last_day: string;
-    last_season: number | null;
-    last_episode: number | null;
-    watched_eps: number;
-    playable_eps: number;
-    days_since: number;
-    rating: number | null;
 }
 
 /**
@@ -496,59 +467,8 @@ async function loadStartedSeries(
     userId: UserId,
     fx: AccessFragments,
     tz: string,
-): Promise<StartedSeriesRow[]> {
-    return sql<StartedSeriesRow[]>`
-        WITH ep_state AS (
-            SELECT season.parent_id AS series_id, ep.season_number, ep.episode_number,
-                   st.last_watched_at
-            FROM user_media_state st
-            JOIN media_items ep ON ep.id = st.media_id AND ep.media_type = 'episode'
-            JOIN media_items season ON season.id = ep.parent_id AND season.media_type = 'season'
-            WHERE st.user_id = ${userId}
-              AND st.is_watched = true
-              AND st.last_watched_at IS NOT NULL
-              -- Same predicate as playable_eps below: an episode that lost its file counts for neither.
-              AND ep.status = 'active' AND ep.has_files = true
-              AND COALESCE(ep.season_number, 1) > 0
-        ), last_ep AS (
-            SELECT DISTINCT ON (series_id) series_id, season_number, episode_number, last_watched_at
-            FROM ep_state
-            ORDER BY series_id, last_watched_at DESC, season_number DESC NULLS LAST,
-                     episode_number DESC NULLS LAST
-        ), counts AS (
-            SELECT series_id, COUNT(*)::int AS watched_eps FROM ep_state GROUP BY series_id
-        )
-        SELECT
-            mi.id::text AS id,
-            mi.title,
-            to_char(le.last_watched_at AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS last_day,
-            le.season_number AS last_season,
-            le.episode_number AS last_episode,
-            c.watched_eps,
-            (
-                SELECT COUNT(*)::int
-                FROM media_items s2
-                JOIN media_items e2 ON e2.parent_id = s2.id AND e2.media_type = 'episode'
-                WHERE s2.parent_id = mi.id AND s2.media_type = 'season'
-                  AND e2.status = 'active' AND e2.has_files = true
-                  AND COALESCE(e2.season_number, 1) > 0
-            ) AS playable_eps,
-            GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (now() - le.last_watched_at)) / 86400))::int AS days_since,
-            (
-                SELECT ur.rating::int FROM user_ratings ur
-                WHERE ur.user_id = ${userId} AND ur.media_id = mi.id
-                  AND COALESCE(ur.skipped, false) = false
-                LIMIT 1
-            ) AS rating
-        FROM last_ep le
-        JOIN counts c ON c.series_id = le.series_id
-        JOIN media_items mi ON mi.id = le.series_id AND mi.media_type = 'tv' AND mi.status = 'active'
-        WHERE true
-          ${fx.lib('mi')}
-          ${fx.age('mi')}
-        ORDER BY le.last_watched_at DESC, mi.id ASC
-        LIMIT 300
-    `;
+): Promise<DossierStartedSeriesRow[]> {
+    return queryDossierStartedSeriesRows(sql, userId, fx, tz);
 }
 
 async function loadRewatches(
@@ -558,33 +478,8 @@ async function loadRewatches(
     limit: number,
 ): Promise<DossierRewatch[]> {
     const [movies, series] = await Promise.all([
-        sql<{ id: string; title: string; times: number }[]>`
-            SELECT mi.id::text AS id, mi.title, st.watch_count AS times
-            FROM user_media_state st
-            JOIN media_items mi ON mi.id = st.media_id AND mi.media_type = 'movie' AND mi.status = 'active'
-            WHERE st.user_id = ${userId} AND st.watch_count >= 2
-              ${fx.lib('mi')}
-              ${fx.age('mi')}
-            ORDER BY st.watch_count DESC, mi.title ASC, mi.id ASC
-            LIMIT ${limit}
-        `,
-        // A series counts as rewatched when at least three of its episodes were
-        // played twice or more; the figure is the median play count of those.
-        sql<{ id: string; title: string; times: number }[]>`
-            SELECT mi.id::text AS id, mi.title,
-                   percentile_disc(0.5) WITHIN GROUP (ORDER BY st.watch_count)::int AS times
-            FROM user_media_state st
-            JOIN media_items ep ON ep.id = st.media_id AND ep.media_type = 'episode'
-            JOIN media_items season ON season.id = ep.parent_id AND season.media_type = 'season'
-            JOIN media_items mi ON mi.id = season.parent_id AND mi.media_type = 'tv' AND mi.status = 'active'
-            WHERE st.user_id = ${userId} AND st.watch_count >= 2
-              ${fx.lib('mi')}
-              ${fx.age('mi')}
-            GROUP BY mi.id, mi.title
-            HAVING COUNT(*) >= 3
-            ORDER BY 3 DESC, mi.title ASC, mi.id ASC
-            LIMIT ${limit}
-        `,
+        queryDossierRewatchMovieRows(sql, userId, fx, limit),
+        queryDossierRewatchSeriesRows(sql, userId, fx, limit),
     ]);
     return [
         ...series.map((r): DossierRewatch => ({ ...r, mediaType: 'tv' })),
@@ -602,44 +497,8 @@ async function loadMovies(
     limit: number,
 ): Promise<{ movies: DossierMovie[]; typicalMinutes: number | null }> {
     const [rows, typical] = await Promise.all([
-        // Movies are picked out of the user's state rows FIRST (EXISTS), so the
-        // episode rows (most of them) are never joined to media_items twice.
-        sql<{ id: string; title: string; day: string; finished: boolean; rating: number | null }[]>`
-            WITH movie_state AS (
-                SELECT st.* FROM user_media_state st
-                WHERE st.user_id = ${userId}
-                  AND (st.is_watched = true OR st.resume_position_ms > 0)
-                  AND COALESCE(st.last_watched_at, st.last_event_at) IS NOT NULL
-                  AND EXISTS (
-                      SELECT 1 FROM media_items m
-                      WHERE m.id = st.media_id AND m.media_type = 'movie' AND m.status = 'active'
-                  )
-            )
-            SELECT mi.id::text AS id, mi.title,
-                   to_char(COALESCE(st.last_watched_at, st.last_event_at) AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS day,
-                   st.is_watched AS finished,
-                   (SELECT ur.rating::int FROM user_ratings ur
-                     WHERE ur.user_id = st.user_id AND ur.media_id = st.media_id
-                       AND COALESCE(ur.skipped, false) = false
-                     LIMIT 1) AS rating
-            FROM movie_state st
-            JOIN media_items mi ON mi.id = st.media_id
-            WHERE true
-              ${fx.lib('mi')}
-              ${fx.age('mi')}
-            ORDER BY COALESCE(st.last_watched_at, st.last_event_at) DESC, mi.id ASC
-            LIMIT ${limit}
-        `,
-        sql<{ minutes: number | null }[]>`
-            SELECT (percentile_cont(0.5) WITHIN GROUP (ORDER BY mi.runtime_seconds) / 60)::int AS minutes
-            FROM user_media_state st
-            JOIN media_items mi ON mi.id = st.media_id AND mi.media_type = 'movie' AND mi.status = 'active'
-            WHERE st.user_id = ${userId} AND st.is_watched = true
-              AND st.last_watched_at > now() - interval '365 days'
-              AND mi.runtime_seconds > 0
-              ${fx.lib('mi')}
-              ${fx.age('mi')}
-        `,
+        queryDossierMovieRows(sql, userId, fx, tz, limit),
+        queryDossierTypicalMovieMinutesRows(sql, userId, fx),
     ]);
     return { movies: rows, typicalMinutes: typical[0]?.minutes ?? null };
 }
@@ -652,19 +511,7 @@ async function loadFinishedMovies(
     limit: number,
 ): Promise<DossierRecentTitle[]> {
     // Walks idx_ums_last_watched_at (user_id, last_watched_at DESC) WHERE is_watched.
-    return sql<DossierRecentTitle[]>`
-        SELECT mi.id::text AS id, mi.title,
-               to_char(st.last_watched_at AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS day
-        FROM user_media_state st
-        JOIN media_items mi ON mi.id = st.media_id AND mi.media_type = 'movie' AND mi.status = 'active'
-        WHERE st.user_id = ${userId}
-          AND st.is_watched = true
-          AND st.last_watched_at IS NOT NULL
-          ${fx.lib('mi')}
-          ${fx.age('mi')}
-        ORDER BY st.last_watched_at DESC, mi.id ASC
-        LIMIT ${limit}
-    `;
+    return queryDossierFinishedMovieRows(sql, userId, fx, tz, limit);
 }
 
 async function loadWatchlist(
@@ -673,20 +520,7 @@ async function loadWatchlist(
     fx: AccessFragments,
     limit: number,
 ): Promise<{ items: DossierWatchlistItem[]; total: number }> {
-    const rows = await sql<{ id: string; title: string; media_type: string; total: number }[]>`
-        SELECT mi.id::text AS id, mi.title, mi.media_type, COUNT(*) OVER ()::int AS total
-        FROM playlists p
-        JOIN playlist_items pi ON pi.playlist_id = p.id
-        JOIN media_items mi ON mi.id = pi.media_id
-        WHERE p.user_id = ${userId}
-          AND p.playlist_type = 'watchlist'
-          AND mi.status = 'active'
-          AND mi.media_type IN ('movie', 'tv')
-          ${fx.lib('mi')}
-          ${fx.age('mi')}
-        ORDER BY pi.added_at DESC NULLS LAST, pi.id DESC
-        LIMIT ${limit}
-    `;
+    const rows = await queryDossierWatchlistRows(sql, userId, fx, limit);
     return {
         items: rows.map((r) => ({
             id: r.id,
@@ -703,18 +537,7 @@ async function loadFavourites(
     fx: AccessFragments,
     limit: number,
 ): Promise<DossierWatchlistItem[]> {
-    const rows = await sql<{ id: string; title: string; media_type: string }[]>`
-        SELECT mi.id::text AS id, mi.title, mi.media_type
-        FROM user_media_state st
-        JOIN media_items mi ON mi.id = st.media_id AND mi.status = 'active'
-        WHERE st.user_id = ${userId}
-          AND st.is_favorite = true
-          AND mi.media_type IN ('movie', 'tv')
-          ${fx.lib('mi')}
-          ${fx.age('mi')}
-        ORDER BY COALESCE(st.last_watched_at, st.last_event_at) DESC NULLS LAST, mi.title ASC, mi.id ASC
-        LIMIT ${limit}
-    `;
+    const rows = await queryDossierFavouriteRows(sql, userId, fx, limit);
     return rows.map((r) => ({
         id: r.id,
         title: r.title,
@@ -734,26 +557,7 @@ async function loadFlags(
 }> {
     // A flag on an episode (Continue Watching hides single episodes) is read as
     // a flag on its series; the series, not the episode, passes the access filter.
-    const rows = await sql<{ flag_type: string; id: string; title: string }[]>`
-        SELECT f.flag_type, mi.id::text AS id, mi.title
-        FROM user_media_flags f
-        JOIN media_items t
-          ON t.id = CASE WHEN f.target_id ~ ${UUID_PATTERN} THEN f.target_id::uuid END
-         AND t.status = 'active'
-        LEFT JOIN media_items se
-          ON se.id = t.parent_id AND t.media_type = 'episode' AND se.media_type = 'season'
-        LEFT JOIN media_items sr ON sr.id = se.parent_id AND sr.media_type = 'tv'
-        JOIN media_items mi ON mi.id = COALESCE(sr.id, t.id)
-        WHERE f.user_id = ${userId}
-          AND f.flag_type IN ('series_excluded', 'series_episode_notifications', 'dismissed_cw')
-          AND (f.expires_at IS NULL OR f.expires_at > now())
-          AND mi.status = 'active'
-          AND mi.media_type IN ('tv', 'movie')
-          ${fx.lib('mi')}
-          ${fx.age('mi')}
-        ORDER BY f.created_at DESC, mi.id ASC
-        LIMIT ${limit * 4}
-    `;
+    const rows = await queryDossierFlagRows(sql, userId, fx, limit);
     const pick = (flag: string): DossierTitle[] =>
         [...new Map(rows.filter((r) => r.flag_type === flag).map((r) => [r.id, r.title] as const))]
             .slice(0, limit)
@@ -773,39 +577,8 @@ async function loadMusic(
     limit: number,
 ): Promise<DossierMusic | null> {
     const [artists, totals] = await Promise.all([
-        sql<{ id: string; name: string; plays: number; skips: number; days: number }[]>`
-            SELECT artist.id::text AS id, artist.title AS name,
-                   COUNT(*) FILTER (WHERE mle.was_skipped = false)::int AS plays,
-                   COUNT(*) FILTER (WHERE mle.was_skipped = true)::int AS skips,
-                   COUNT(DISTINCT (mle.created_at AT TIME ZONE ${tz})::date)::int AS days
-            FROM music_listen_events mle
-            JOIN media_items mi ON mi.id = mle.track_id AND mi.media_type = 'track' AND mi.status = 'active'
-            JOIN media_items album ON album.id = mi.parent_id AND album.media_type = 'album'
-            JOIN media_items artist
-              ON artist.id = album.parent_id AND artist.media_type = 'artist'
-             AND artist.status = 'active' AND NOT artist.is_various_artists
-            WHERE mle.user_id = ${userId}
-              AND mle.duration_ms > 0
-              AND mle.created_at > now() - make_interval(days => ${DOSSIER_WINDOW_DAYS})
-              ${fx.lib('mi')}
-              ${fx.age('mi')}
-              ${fx.lib('artist')}
-              ${fx.age('artist')}
-            GROUP BY artist.id, artist.title
-            ORDER BY plays DESC, days DESC, artist.title ASC, artist.id ASC
-            LIMIT ${limit}
-        `,
-        sql<{ plays: number; skips: number }[]>`
-            SELECT COUNT(*) FILTER (WHERE mle.was_skipped = false)::int AS plays,
-                   COUNT(*) FILTER (WHERE mle.was_skipped = true)::int AS skips
-            FROM music_listen_events mle
-            JOIN media_items mi ON mi.id = mle.track_id AND mi.media_type = 'track' AND mi.status = 'active'
-            WHERE mle.user_id = ${userId}
-              AND mle.duration_ms > 0
-              AND mle.created_at > now() - make_interval(days => ${DOSSIER_WINDOW_DAYS})
-              ${fx.lib('mi')}
-              ${fx.age('mi')}
-        `,
+        queryDossierMusicArtistRows(sql, userId, fx, tz, DOSSIER_WINDOW_DAYS, limit),
+        queryDossierMusicTotalRows(sql, userId, fx, DOSSIER_WINDOW_DAYS),
     ]);
     const plays = totals[0]?.plays ?? 0;
     const skips = totals[0]?.skips ?? 0;
@@ -830,38 +603,7 @@ async function loadLiveTv(
     tz: string,
     limit: number,
 ): Promise<DossierChannel[]> {
-    const rows = await sql<
-        { id: string; name: string; dow: number; hour: number; views: number }[]
-    >`
-        WITH watched AS (
-            SELECT lc.id AS channel_id,
-                   COALESCE(lc.admin_display_name, mi.title) AS name,
-                   h.watched_at
-            FROM livetv_channel_watch_history h
-            JOIN livetv_channels lc ON lc.id = h.channel_id
-            JOIN media_items mi ON mi.id = lc.id
-            LEFT JOIN livetv_categories cat ON cat.id = lc.category_id
-            WHERE h.user_id = ${userId}
-              AND h.watched_at > now() - make_interval(days => ${DOSSIER_WINDOW_DAYS})
-              AND lc.is_visible = true
-              AND (lc.category_id IS NULL OR cat.is_visible = true)
-              ${fx.lib('mi')}
-              ${fx.age('mi')}
-        ), top_channels AS (
-            SELECT channel_id, MIN(name) AS name, COUNT(*)::int AS total
-            FROM watched
-            GROUP BY channel_id
-            ORDER BY total DESC, MIN(name) ASC, channel_id ASC
-            LIMIT ${limit}
-        )
-        SELECT tc.channel_id::text AS id, tc.name,
-               EXTRACT(DOW FROM w.watched_at AT TIME ZONE ${tz})::int AS dow,
-               EXTRACT(HOUR FROM w.watched_at AT TIME ZONE ${tz})::int AS hour,
-               COUNT(*)::int AS views
-        FROM top_channels tc
-        JOIN watched w ON w.channel_id = tc.channel_id
-        GROUP BY tc.channel_id, tc.name, 3, 4
-    `;
+    const rows = await queryDossierLiveTvRows(sql, userId, fx, tz, DOSSIER_WINDOW_DAYS, limit);
     const byChannel = new Map<string, DossierChannel & { best: number }>();
     for (const r of rows) {
         let c = byChannel.get(r.id);
@@ -1044,18 +786,6 @@ export async function computeDossierFacts(
 }
 
 /**
- * Played in the last 24 hours, as two arms that match the partial indexes of
- * user_media_state: finished plays walk idx_ums_last_watched_at (is_watched),
- * unfinished ones idx_ums_last_event_at (resume_position_ms > 0, not watched).
- * `GREATEST(last_watched_at, last_event_at) > …` could use neither.
- */
-const recentPlayArms = (sql: Sql): postgres.PendingQuery<postgres.Row[]> => sql`(
-    (st.is_watched = true AND st.last_watched_at > now() - interval '24 hours')
-    OR (st.is_watched = false AND st.resume_position_ms > 0
-        AND st.last_event_at > now() - interval '24 hours')
-)`;
-
-/**
  * What the user played in the last 24 hours (at most `limit` titles, newest
  * first), through the same access boundary. This changes after every play, so
  * it goes next to the question, never into the cached dossier.
@@ -1073,40 +803,9 @@ export async function loadRecentPlays(
         age: (alias) => buildAgeRatingFilter(sql, access.age, alias),
     };
     const [movies, episodes] = await Promise.all([
-        sql<{ id: string; title: string; played_at: Date }[]>`
-            SELECT mi.id, mi.title, GREATEST(st.last_watched_at, st.last_event_at) AS played_at
-            FROM user_media_state st
-            JOIN media_items mi ON mi.id = st.media_id AND mi.media_type = 'movie' AND mi.status = 'active'
-            WHERE st.user_id = ${userId}
-              AND ${recentPlayArms(sql)}
-              ${fx.lib('mi')}
-              ${fx.age('mi')}
-            ORDER BY played_at DESC, mi.id ASC
-            LIMIT ${limit}
-        `,
+        queryRecentMoviePlayRows(sql, userId, fx, limit),
         // Episodes are judged by their series, like everywhere else.
-        sql<
-            {
-                id: string;
-                title: string;
-                season: number | null;
-                episode: number | null;
-                played_at: Date;
-            }[]
-        >`
-            SELECT series.id, series.title, ep.season_number AS season, ep.episode_number AS episode,
-                   GREATEST(st.last_watched_at, st.last_event_at) AS played_at
-            FROM user_media_state st
-            JOIN media_items ep ON ep.id = st.media_id AND ep.media_type = 'episode'
-            JOIN media_items season ON season.id = ep.parent_id AND season.media_type = 'season'
-            JOIN media_items series ON series.id = season.parent_id AND series.media_type = 'tv' AND series.status = 'active'
-            WHERE st.user_id = ${userId}
-              AND ${recentPlayArms(sql)}
-              ${fx.lib('series')}
-              ${fx.age('series')}
-            ORDER BY played_at DESC, ep.id ASC
-            LIMIT ${limit}
-        `,
+        queryRecentEpisodePlayRows(sql, userId, fx, limit),
     ]);
     return [
         ...movies.map((m) => ({
