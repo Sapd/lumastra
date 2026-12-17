@@ -1,0 +1,88 @@
+// SPDX-FileCopyrightText: 2026 Denis Arnst (Sapd)
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { describe, expect, it, vi } from 'vitest';
+import {
+    findIssues,
+    guardAnswer,
+    removeForeignScript,
+    stripInvisible,
+} from './assistant-output-guard.js';
+
+describe('stripInvisible', () => {
+    it('removes soft hyphens and zero-width characters', () => {
+        expect(stripInvisible('Biblio\u00ADthek\u200B ok\uFEFF')).toBe('Bibliothek ok');
+    });
+});
+
+describe('findIssues', () => {
+    it.each([
+        ['Du kannst weiter系列 schauen.', 'foreign-script'],
+        ['Das ist 可直接 abspielbar.', 'foreign-script'],
+        ['Das ist ein Фильм für dich.', 'foreign-script'],
+        ['Das ist ungewatchte, yet nicht gesehen.', 'english-in-german'],
+        ['Das wäre much gezielter.', 'english-in-german'],
+        ['Es seems passend.', 'english-in-german'],
+        ['Der Similarity-Suchlauf lief hier über gemeinsame Genres.', 'internal-wording'],
+        ['Die Similarity-Suche fiel auf Stichwortsuche zurück.', 'internal-wording'],
+    ])('flags %s', (text, issue) => {
+        expect(findIssues(text, 'de')).toContain(issue);
+    });
+
+    it('flags internal wording in English too', () => {
+        expect(findIssues('The similarity search fell back to keyword matching.', 'en')).toContain(
+            'internal-wording',
+        );
+        expect(findIssues('FOX (via addon) has it.', 'en')).toContain('internal-wording');
+    });
+
+    it('leaves link titles, quoted titles and clean German alone', () => {
+        expect(findIssues('Probier [パラサイト](ref:a1) oder „Таксист“ heute.', 'de')).toEqual([]);
+        expect(findIssues('Ich empfehle [The Menu](ref:x) für dich.', 'de')).toEqual([]);
+        expect(findIssues('Heute Abend läuft nichts Neues.', 'de')).toEqual([]);
+    });
+
+    it('allows the user script when the user wrote in it', () => {
+        expect(findIssues('パラサイト は良い映画です', 'en', 'パラサイトを探して')).toEqual([]);
+    });
+});
+
+describe('removeForeignScript', () => {
+    it('cuts the fragment outside links and tidies spaces', () => {
+        expect(removeForeignScript('Du kannst weiter 系列 schauen, [系列](ref:1) ok.')).toBe(
+            'Du kannst weiter schauen, [系列](ref:1) ok.',
+        );
+    });
+});
+
+describe('guardAnswer', () => {
+    const text = 'Schau [Fenwick](ref:a) weiter系列 an.';
+
+    it('uses the repair when it keeps the links and is clean', async () => {
+        const repair = vi.fn().mockResolvedValue('Schau [Fenwick](ref:a) weiter an.');
+        const r = await guardAnswer({ text, language: 'de', repair });
+        expect(r).toMatchObject({ text: 'Schau [Fenwick](ref:a) weiter an.', repaired: true });
+        expect(repair).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores a repair that drops a link and cuts the fragment instead', async () => {
+        const repair = vi.fn().mockResolvedValue('Schau weiter an.');
+        const r = await guardAnswer({ text, language: 'de', repair });
+        expect(r.repaired).toBe(false);
+        expect(r.stripped).toBe(true);
+        expect(r.text).toBe('Schau [Fenwick](ref:a) weiter an.');
+    });
+
+    it('cuts the fragment when the repair throws', async () => {
+        const repair = vi.fn().mockRejectedValue(new Error('down'));
+        const r = await guardAnswer({ text, language: 'de', repair });
+        expect(r.stripped).toBe(true);
+    });
+
+    it('does not call the repair for a clean answer', async () => {
+        const repair = vi.fn();
+        const r = await guardAnswer({ text: 'Alles gut.\u00AD', language: 'de', repair });
+        expect(r.text).toBe('Alles gut.');
+        expect(repair).not.toHaveBeenCalled();
+    });
+});

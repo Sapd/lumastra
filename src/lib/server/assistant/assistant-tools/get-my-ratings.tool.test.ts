@@ -44,6 +44,7 @@ const fakeRows = [
         title: 'Haze',
         media_type: 'movie',
         rating: 9,
+        created_at: new Date('2026-12-10T21:30:00Z'),
         is_available: true,
         can_request: false,
     },
@@ -77,6 +78,8 @@ describe('getMyRatingsTool', () => {
         expect(summary.results[0].yourRating).toBe(9);
         expect(summary.results[0].title).toBe('Haze');
         expect(summary.results[0].mediaType).toBe('movie');
+        expect(summary.results[0].ratedAt).toBe('2026-12-10');
+        expect(summary.results[1].ratedAt).toBeUndefined();
         expect(summary.results[0].isAvailable).toBe(true);
         expect(summary.results[0].canRequest).toBe(false);
         expect(summary.results[1].title).toBe('Dawn');

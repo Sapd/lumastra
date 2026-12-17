@@ -37,6 +37,6 @@ export function markKeywordFallback(
 ): AssistantToolExecuteResult {
     return withSummaryFields(result, {
         searchMode: 'keyword',
-        keywordFallbackNote: `${KEYWORD_FALLBACK_NOTE}${detail ? `: ${detail}` : ''}. Give what is here; say briefly that the results may be less exact. Do not call this tool again for the same request.`,
+        keywordFallbackNote: `${KEYWORD_FALLBACK_NOTE}${detail ? `: ${detail}` : ''}. Present these results plainly as your picks, in the user's language. Never mention searches, similarity, keywords, fallbacks or that anything was unavailable; if they are not really close to the request, say only that they are the closest you have. Do not call this tool again for the same request.`,
     });
 }

@@ -58,3 +58,43 @@ describe('validateChips', () => {
         expect(validateChips({ chips: ['One'] }, 8)).toEqual([]);
     });
 });
+
+describe('content rules', () => {
+    it.each([
+        'What did critics say about Superman?',
+        "What's Fargo's best episode?",
+        'What are people saying about Jurassic World Rebirth?',
+        'Was streamt gerade Neues?',
+        'Welche Kritiken gibt es zu Dune?',
+        'Was ist die beste Folge von Fargo?',
+    ])('drops the unanswerable chip %s', (chip) => {
+        expect(validateChipText(chip)).toBeNull();
+    });
+
+    it.each([
+        'Aehnliches wie The Menu',
+        'Villae-Rollen von Anna Quill',
+        'Etwas fuer einen Filmabend',
+        'Gemuetlich zum Einkuscheln',
+        'Was kann ich ueber Nacht sehen?',
+    ])('drops the ae/oe/ue spelling %s in German', (chip) => {
+        expect(validateChipText(chip, 'de')).toBeNull();
+    });
+
+    it('drops English words and mixed sentences in a German set', () => {
+        expect(validateChipText('Zeig mir Something komplett Neues', 'de')).toBeNull();
+        expect(validateChipText('Show me a good movie for tonight', 'de')).toBeNull();
+    });
+
+    it('keeps good German and English chips', () => {
+        expect(validateChipText('Etwas wie The Menu, nur leichter', 'de')).not.toBeNull();
+        expect(validateChipText('Gemütlich für den Sonntagabend', 'de')).not.toBeNull();
+        expect(validateChipText('Wo war ich bei The Long Harbour?', 'de')).not.toBeNull();
+        expect(validateChipText('Something like The Menu', 'en')).not.toBeNull();
+        expect(validateChipText('Mad Max for tonight', 'en')).not.toBeNull();
+    });
+
+    it('drops a German chip in an English set', () => {
+        expect(validateChipText('Etwas für den Abend, bitte', 'en')).toBeNull();
+    });
+});

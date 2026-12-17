@@ -55,6 +55,7 @@ import {
     generateAiChips,
     getCachedAiChips,
     resetAiChipsForTests,
+    topGenres,
     scheduleAiChips,
 } from './ai-chips.service.js';
 
@@ -239,5 +240,42 @@ describe('scheduleAiChips', () => {
             day: '2026-12-16',
         });
         await expect(getCachedAiChips(userId, accessCtx)).resolves.toEqual(['Fine idea']);
+    });
+});
+
+describe('topGenres', () => {
+    it('ranks by liked ratings and ignores low ones', () => {
+        expect(
+            topGenres([
+                { genres: [35, 10751], rating: 9 },
+                { genres: [35], rating: 8 },
+                { genres: [53], rating: 3 },
+                { genres: [16, 12], rating: 7 },
+            ]),
+        ).toEqual(['Comedy', 'Family', 'Adventure']);
+    });
+});
+
+describe('generateAiChips prompt and filtering', () => {
+    it('sends top genres and Live TV, and drops unanswerable or mixed chips', async () => {
+        ratings.mockResolvedValue([{ title: 'Glass Orchard', rating: 9, genres: [35] }]);
+        const { provider, createChat } = providerAnswering(
+            JSON.stringify([
+                'Etwas wie Glass Orchard',
+                'Was sagen Kritiker zu Dune?',
+                'Aehnliches wie Glass Orchard',
+                'Zeig mir Something komplett Neues',
+            ]),
+        );
+        const out = await generateAiChips(
+            { ...args, locale: 'de', accessCtx: { liveTvAllowed: true } as SearchAccessContext },
+            { provider },
+        );
+        expect(out).toEqual(['Etwas wie Glass Orchard']);
+        const req = (
+            createChat.mock.calls[0] as unknown as [{ messages: { content: string }[] }]
+        )[0];
+        expect(req.messages[0].content).toContain('Top genres: Comedy');
+        expect(req.messages[0].content).toContain('Live TV: yes');
     });
 });

@@ -24,10 +24,17 @@ import { resultCounts } from './result-counts.js';
 
 const DEFAULT_LIMIT = 20;
 
+/** The day the user gave the rating (YYYY-MM-DD), or undefined without a date. */
+function ratedAtDay(value: Date | string | null | undefined): string | undefined {
+    if (!value) return undefined;
+    const d = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(d.getTime()) ? undefined : d.toISOString().slice(0, 10);
+}
+
 export const getMyRatingsTool: AssistantTool<GetMyRatingsArgs> = {
     name: ASSISTANT_BACKEND_NAMES.GET_MY_RATINGS,
     description:
-        "Return the user's OWN star ratings (their taste profile). Use this to understand what the user likes or dislikes so you can tailor recommendations. This is NOT a search tool — it only surfaces titles the user has already rated.",
+        "Return the user's OWN star ratings (their taste profile). Use this to understand what the user likes or dislikes so you can tailor recommendations. This is NOT a search tool — it only surfaces titles the user has already rated. Newest rating first; every entry has ratedAt (the day it was rated), so questions like what the user rated highest recently are answered from yourRating and ratedAt of this list.",
     argsSchema: getMyRatingsArgsSchema,
 
     async execute(
@@ -48,6 +55,7 @@ export const getMyRatingsTool: AssistantTool<GetMyRatingsArgs> = {
                 title: r.title,
                 mediaType: r.media_type,
                 yourRating: r.rating,
+                ratedAt: ratedAtDay(r.created_at),
                 isAvailable: r.is_available,
                 canRequest: r.can_request,
             })),

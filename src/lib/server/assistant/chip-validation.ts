@@ -14,6 +14,7 @@
 
 import { ASSISTANT_BACKEND_NAMES, ASSISTANT_TOOL_NAMES } from '$lib/schemas/assistant-tools.js';
 import { untrustedInline } from './assistant-tools/untrusted-text.js';
+import { detectMessageLanguage, type AnswerLanguage } from './assistant-language.js';
 
 export const CHIP_MAX_CHARS = 60;
 
@@ -30,8 +31,34 @@ const TOOL_NAME_RE = new RegExp(
 const LINK_RE = /https?:|www\.|:\/\/|ref:/i;
 const MARKUP_RE = /[<>`[\]{}]/;
 
+/**
+ * Questions the assistant cannot answer from the library and the user's data:
+ * opinions of critics or "people", streaming services, a ranking of episodes.
+ */
+const UNANSWERABLE_RE =
+    /\b(?:critics?|reviews?|reviewers?|kritik\p{L}*|kritiker\p{L}*|rezension\p{L}*|people\s+(?:are\s+)?say(?:ing)?|what\s+(?:do\s+)?people\s+(?:think|say)|was\s+sagen\s+(?:die\s+)?(?:leute|andere)|streaming|streamt|stream(?:s|en)?\s+(?:gerade|now)|netflix|disney\+?|prime\s+video|hulu|apple\s+tv\+|best\s+episode|beste[rn]?\s+(?:folge|episode)|box\s+office|trivia|behind\s+the\s+scenes)\b/iu;
+
+/** Umlauts written as ae/oe/ue in a word where the real letter belongs. */
+const UMLAUT_SPELLING_RE =
+    /\b(?:aehnlich\p{L}*|fuer|ueber\p{L}*|gemuetlich\p{L}*|koenn\p{L}*|moecht\p{L}*|waehl\p{L}*|spaet\p{L}*|frueh\p{L}*|zurueck|hoer\p{L}*|schoen\p{L}*|gruess\p{L}*|naechst\p{L}*|laeuft|aelter\p{L}*|juenger|taeglich|woechentlich|ueberrasch\p{L}*|villae)\b/iu;
+
+/** English words that give away an English chip in a German set. */
+const ENGLISH_WORD_RE =
+    /\b(?:something|anything|tonight|movies?|similar\s+to|show\s+me|recommend(?:ation)?s?|surprise\s+me|the\s+best)\b/iu;
+
+/** Why a chip is not allowed, or null. `language` enables the language-mix check. */
+export function chipContentProblem(text: string, language?: AnswerLanguage): string | null {
+    if (UNANSWERABLE_RE.test(text)) return 'unanswerable';
+    if (UMLAUT_SPELLING_RE.test(text)) return 'umlaut-spelling';
+    if (language === 'de' && (ENGLISH_WORD_RE.test(text) || detectMessageLanguage(text) === 'en')) {
+        return 'mixed-language';
+    }
+    if (language === 'en' && detectMessageLanguage(text) === 'de') return 'mixed-language';
+    return null;
+}
+
 /** The cleaned chip, or null when it must not be shown. */
-export function validateChipText(raw: unknown): string | null {
+export function validateChipText(raw: unknown, language?: AnswerLanguage): string | null {
     if (typeof raw !== 'string') return null;
     // Control characters and line breaks collapse to spaces. The length is
     // checked on the cleaned text and never cut: half a sentence is not a chip.
@@ -39,16 +66,17 @@ export function validateChipText(raw: unknown): string | null {
     if (text.length === 0 || text.length > CHIP_MAX_CHARS) return null;
     if (LINK_RE.test(text) || MARKUP_RE.test(text)) return null;
     if (TOOL_NAME_RE.test(text)) return null;
+    if (chipContentProblem(text, language) !== null) return null;
     return text;
 }
 
 /** Valid, distinct chips in their given order, at most `max`. */
-export function validateChips(raw: unknown, max: number): string[] {
+export function validateChips(raw: unknown, max: number, language?: AnswerLanguage): string[] {
     if (!Array.isArray(raw)) return [];
     const out: string[] = [];
     const seen = new Set<string>();
     for (const entry of raw) {
-        const chip = validateChipText(entry);
+        const chip = validateChipText(entry, language);
         if (!chip) continue;
         const key = chip.toLowerCase();
         if (seen.has(key)) continue;
