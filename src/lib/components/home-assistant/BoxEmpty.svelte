@@ -1,0 +1,221 @@
+<!--
+  SPDX-FileCopyrightText: 2026 Denis Arnst (Sapd)
+  SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+<!--
+  The panel before anything is typed or asked: "Continue earlier conversation"
+  (after a quiet gap), the hint, the slot's chips again (they sit under the
+  panel) and the recent searches the ⌘F overlay keeps too. It renders into the
+  panel's scroll column without a wrapper of its own.
+-->
+<script lang="ts">
+    import { Icon, MagnifyingGlass, ArrowUturnLeft } from 'svelte-hero-icons';
+    import * as m from '$lib/paraglide/messages.js';
+    import type { HomeChip } from '$lib/schemas/assistant-ui.js';
+    import { chipLabel } from '$lib/components/ai-assistant/assistant-ui-text.js';
+
+    /** Chips that stagger in; later ones share the last delay. */
+    const MAX_STAGGERED_CHIPS = 6;
+
+    interface Props {
+        chips: readonly HomeChip[];
+        /** A conversation set aside after a quiet gap can be brought back. */
+        canContinue: boolean;
+        recentSearches: readonly string[];
+        oncontinue: () => void;
+        onchip: (chip: HomeChip) => void;
+        onrecent: (query: string) => void;
+        onclearrecent: () => void;
+    }
+    let { chips, canContinue, recentSearches, oncontinue, onchip, onrecent, onclearrecent }: Props =
+        $props();
+</script>
+
+{#if canContinue}
+    <button
+        type="button"
+        class="continue-earlier"
+        data-testid="home-assistant-continue-earlier"
+        onclick={oncontinue}>
+        <Icon src={ArrowUturnLeft} class="h-3.5 w-3.5" aria-hidden="true" />
+        {m.home_assistant_continue_earlier()}
+    </button>
+{/if}
+<p class="text-surface-400 text-sm">{m.home_assistant_empty()}</p>
+<!-- The slot's chips sit under the panel, so the empty panel repeats them. -->
+{#if chips.length > 0}
+    <div
+        class="panel-chips"
+        role="group"
+        aria-label={m.home_assistant_suggestions()}
+        data-testid="home-assistant-panel-chips">
+        {#each chips as chip, chipIndex (chipIndex)}
+            <button
+                type="button"
+                class="slot-chip"
+                style="--stagger: {Math.min(chipIndex, MAX_STAGGERED_CHIPS - 1)}"
+                onclick={() => onchip(chip)}>
+                {chipLabel(chip)}
+            </button>
+        {/each}
+    </div>
+{/if}
+<!-- Shared with the search overlay: the same list in both places. -->
+{#if recentSearches.length > 0}
+    <section class="recent" data-testid="home-assistant-recent">
+        <div class="recent-head">
+            <h3 class="recent-title">{m.search_recent_searches()}</h3>
+            <button type="button" class="recent-clear" onclick={onclearrecent}>
+                {m.search_clear_recent()}
+            </button>
+        </div>
+        {#each recentSearches as recent (recent)}
+            <button type="button" class="recent-item" onclick={() => onrecent(recent)}>
+                <Icon
+                    src={MagnifyingGlass}
+                    class="w-4 h-4 shrink-0 text-surface-400"
+                    aria-hidden="true" />
+                <span class="truncate">{recent}</span>
+            </button>
+        {/each}
+    </section>
+{/if}
+
+<style>
+    /* Repeated from BoxSlot, which shows the same chips. */
+    .slot-chip {
+        flex: none;
+        height: 2rem;
+        padding: 0 0.75rem;
+        border-radius: 9999px;
+        border: 1px solid var(--color-surface-600);
+        background: rgb(var(--color-surface-800-rgb) / 0.6);
+        font-size: 0.875rem;
+        white-space: nowrap;
+    }
+
+    .slot-chip:hover {
+        border-color: var(--color-primary-500);
+    }
+
+    /* Fingertips: 44px targets. */
+    @media (pointer: coarse) {
+        .slot-chip {
+            height: 2.75rem;
+        }
+
+        .recent-clear,
+        .recent-item,
+        .continue-earlier {
+            min-height: 2.75rem;
+        }
+    }
+
+    /* Recent searches: the search overlay's empty-state list, compact. */
+    .recent {
+        display: flex;
+        flex-direction: column;
+        gap: 0.125rem;
+    }
+
+    .recent-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 0.125rem;
+    }
+
+    .continue-earlier {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.375rem;
+        margin-bottom: 0.75rem;
+        padding: 0.25rem 0.625rem;
+        border-radius: 9999px;
+        border: 1px solid rgb(255 255 255 / 0.08);
+        background: rgb(255 255 255 / 0.03);
+        color: var(--color-primary-200);
+        font-size: 0.8125rem;
+        transition:
+            background-color 0.15s ease,
+            border-color 0.15s ease;
+    }
+    .continue-earlier:hover {
+        background: rgb(99 102 241 / 0.12);
+        border-color: rgb(99 102 241 / 0.35);
+    }
+    .continue-earlier:focus-visible {
+        outline: 2px solid rgb(129 140 248);
+        outline-offset: 2px;
+    }
+
+    .recent-title {
+        font-size: 0.75rem;
+        font-weight: 500;
+        color: var(--color-surface-300);
+    }
+
+    .recent-clear {
+        padding: 0.25rem 0.5rem;
+        font-size: 0.75rem;
+        color: var(--color-surface-300);
+    }
+
+    .recent-clear:hover {
+        color: var(--color-surface-50);
+    }
+
+    .recent-item {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        min-width: 0;
+        padding: 0.5rem 0.75rem;
+        border-radius: 0.5rem;
+        text-align: left;
+        font-size: 0.875rem;
+        color: var(--color-surface-200);
+    }
+
+    .recent-item:hover {
+        background: rgb(255 255 255 / 0.05);
+    }
+
+    .recent-item:focus-visible,
+    .recent-clear:focus-visible {
+        outline: 2px solid var(--color-primary-400);
+        outline-offset: -2px;
+    }
+
+    .panel-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+
+    /* Chips fade up. */
+    .panel-chips .slot-chip {
+        animation: home-assistant-rise 200ms cubic-bezier(0.2, 0, 0, 1) both;
+        animation-delay: calc(120ms + var(--stagger, 0) * 30ms);
+    }
+
+    @keyframes home-assistant-rise {
+        from {
+            opacity: 0;
+            transform: translateY(4px);
+        }
+    }
+
+    @keyframes home-assistant-fade {
+        from {
+            opacity: 0;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .panel-chips .slot-chip {
+            animation: home-assistant-fade 120ms linear both;
+        }
+    }
+</style>
