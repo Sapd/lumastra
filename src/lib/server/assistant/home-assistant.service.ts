@@ -35,6 +35,7 @@ import {
 import { getCachedAiChips, scheduleAiChips } from './ai-chips.service.js';
 import { getProviderHealth } from './assistant-health.js';
 import { assistantContextLimits } from './assistant-context-size.js';
+import { hashSeed } from '$lib/shared/assistant-persona.js';
 import { buildHistoryChips, lastFinishedSeriesKey, mixChips } from './home-chips.service.js';
 
 const logger = Logger.for('HomeAssistant');
@@ -142,6 +143,8 @@ export async function loadHomeAssistant(
             chatbotName: getAiConfig().assistantName || 'Assistant',
             historyTurns: assistantContextLimits(getAiConfig().assistantContextSize)
                 .boxHistoryTurns,
+            // The time of day is the browser's business: cached chips must not carry it.
+            persona: { seed: hashSeed(String(user.userId)) },
             chips: mixChips(cached?.chips ?? [], aiChips, {
                 liveTv: accessCtx.liveTvAllowed,
                 requests: Boolean(user.hasRequestPermission) && config.FEATURE_ASSISTANT_WRITES,

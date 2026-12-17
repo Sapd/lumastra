@@ -23,6 +23,8 @@
     interface Props {
         chips: readonly HomeChip[];
         chatbotName: string;
+        /** A time-aware line that comes first in the closed slot's rotation ("Good evening. What shall it be?"). */
+        placeholderLine?: string;
         draft: string;
         open: boolean;
         reducedMotion: boolean;
@@ -39,6 +41,7 @@
     let {
         chips,
         chatbotName,
+        placeholderLine = '',
         draft = $bindable(),
         open,
         reducedMotion,
@@ -58,18 +61,17 @@
     let slotFocused = $state(false);
     let documentHidden = $state(false);
 
-    const rotationTexts = $derived(chips.map((chip) => chipLabel(chip)));
+    const rotationTexts = $derived([
+        ...(placeholderLine ? [placeholderLine] : []),
+        ...chips.map((chip) => m.home_assistant_placeholder_chip({ text: chipLabel(chip) })),
+    ]);
     /** The overlay replaces the native placeholder only where it can rotate. */
     const overlayShown = $derived(
         rotationTexts.length >= 2 && !reducedMotion && !open && !slotFocused && draft === '',
     );
     const rotating = $derived(overlayShown && !slotHovered && !documentHidden);
     const placeholderText = $derived(
-        rotationTexts.length > 0
-            ? m.home_assistant_placeholder_chip({
-                  text: rotationTexts[placeholderIndex % rotationTexts.length],
-              })
-            : '',
+        rotationTexts.length > 0 ? rotationTexts[placeholderIndex % rotationTexts.length] : '',
     );
 
     $effect(() => {

@@ -214,6 +214,12 @@ export const HomeResolvedChipSchema = z.object({
     text: z.string().min(1).max(120),
     answer: z.string().min(1).max(300),
     ui: z.array(AssistantUiBlockSchema).max(3),
+    /**
+     * Set on a "continue" chip for a series the user is not done with: the
+     * client may word it playfully ("How about a bit of X? · S3E4"). The click
+     * still shows `answer` and `ui`.
+     */
+    proposal: z.object({ title: z.string().max(60), episode: z.string().max(20) }).optional(),
 });
 export type HomeResolvedChip = z.infer<typeof HomeResolvedChipSchema>;
 
@@ -233,4 +239,9 @@ export interface HomeAssistantData {
     chips: HomeChip[];
     /** Earlier turns a follow-up sends (the operator's context size); absent: 6. */
     historyTurns?: number;
+    /**
+     * Present: the box may greet and word chips by the user's own clock. `seed`
+     * is stable per user, so the choice of wording is stable per user and day.
+     */
+    persona?: { seed: number };
 }

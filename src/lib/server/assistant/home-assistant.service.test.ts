@@ -162,6 +162,7 @@ describe('loadHomeAssistant: chips', () => {
             chatbotName: 'Lumi',
             // Compact context (the setting's default): six earlier turns.
             historyTurns: 6,
+            persona: { seed: expect.any(Number) },
             chips: [
                 { kind: 'fixed', key: 'tv_tonight' },
                 { kind: 'fixed', key: 'what_to_watch' },
@@ -188,6 +189,21 @@ describe('loadHomeAssistant: chips', () => {
             template: 'continue',
             title: 'The Long Harbour',
         });
+    });
+
+    it('hands the client a stable per-user seed and keeps the time of day out of the cache', async () => {
+        const a = await loadHomeAssistant({ user, sql });
+        const b = await loadHomeAssistant({ user, sql });
+        expect(a!.persona).toEqual(b!.persona);
+        const other = await loadHomeAssistant({
+            user: { ...user, userId: 'other-user' as never },
+            sql,
+        });
+        expect(other!.persona!.seed).not.toBe(a!.persona!.seed);
+        // The cached part is the chips and a fingerprint, nothing time-based.
+        for (const call of cacheSet.mock.calls) {
+            expect(Object.keys(call[1] as object).sort()).toEqual(['chips', 'fingerprint']);
+        }
     });
 
     it('starts one rebuild when several loads hit the cold cache together', async () => {

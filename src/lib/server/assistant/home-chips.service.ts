@@ -40,6 +40,7 @@ import {
     listSeriesInProgress,
     resolveSeriesProgress,
 } from '$lib/server/database/queries/series-progress.queries.js';
+import type { SeriesFollow } from '$lib/server/utils/series-follow.js';
 import { getExcludedSeriesKeys } from '$lib/server/utils/excluded-series.js';
 import { hasExclusions, isCatalogItemExcluded } from '$lib/server/utils/excluded-series-match.js';
 import { calendarIncludesMonitored } from './series-calendar.js';
@@ -112,6 +113,7 @@ function resolvedChip(
     text: string,
     answer: string,
     card: ReturnType<typeof progressCard>,
+    proposal?: { title: string; episode: string },
 ): HomeChip | null {
     if (!card) return null;
     const block = cardsBlock(card);
@@ -121,6 +123,7 @@ function resolvedChip(
         text,
         answer,
         ui: [block],
+        ...(proposal ? { proposal } : {}),
     });
     return parsed.success ? parsed.data : null;
 }
@@ -134,6 +137,13 @@ async function continueChip(args: HistoryChipArgs, locale: ChipLocale): Promise<
         maxAgeDays: IN_PROGRESS_DAYS,
         limit: RESOLVE_CANDIDATES,
     });
+    // A series not touched for 90 days is no "how about a bit of …": it stays a plain "Continue".
+    const follow = await listSeriesFollow(args.sql, {
+        userId: args.userId,
+        access,
+        seriesIds,
+        now: args.now,
+    }).catch(() => new Map<string, SeriesFollow>());
     for (const seriesId of seriesIds) {
         const progress = await resolveSeriesProgress(args.sql, {
             userId: args.userId,
@@ -159,6 +169,9 @@ async function continueChip(args: HistoryChipArgs, locale: ChipLocale): Promise<
             m.home_assistant_chip_continue_episode({ title, episode }, { locale }),
             answer,
             card,
+            follow.get(seriesId) && follow.get(seriesId) !== 'lapsed'
+                ? { title, episode }
+                : undefined,
         );
         if (chip) return chip;
     }

@@ -37,7 +37,7 @@
   so the page never shifts. `prefers-reduced-motion` gets opacity fades only.
 -->
 <script lang="ts">
-    import { tick, untrack } from 'svelte';
+    import { onMount, tick, untrack } from 'svelte';
     import { fade } from 'svelte/transition';
     import { page } from '$app/stores';
     import {
@@ -46,6 +46,7 @@
         getRecentSearches,
     } from '$lib/utils/search/recent-searches';
     import * as m from '$lib/paraglide/messages.js';
+    import { getLocale } from '$lib/paraglide/runtime.js';
     import type { HomeAssistantData, HomeChip } from '$lib/schemas/assistant-ui.js';
     import { navigateToWatch } from '$lib/stores/watch-navigation';
     import { getPlayableId } from '$lib/utils/media-id-helpers';
@@ -81,6 +82,7 @@
     import { BoxDrill, DRILL_ID, drillOptionId } from './box-drill.svelte.js';
     import { drillKey, topLevelKey, type DrillKeyContext } from './box-drill';
     import { createCardActions } from './box-card-actions';
+    import { personalise } from './box-persona';
     import { PanelScroll } from './panel-scroll.svelte.js';
     import {
         BACKDROP_IN_MS,
@@ -122,6 +124,24 @@
     let panelInputEl = $state<HTMLTextAreaElement | null>(null);
 
     const chatbotName = $derived(data.chatbotName);
+
+    // The user's own clock (the server does not know their zone): set after mount, so the
+    // server-rendered chips stay plain and nothing mismatches. Once per page load.
+    let clock = $state<Date | null>(null);
+    onMount(() => {
+        clock = new Date();
+    });
+    const personal = $derived(
+        data.persona && clock
+            ? personalise(
+                  data.chips,
+                  data.persona.seed,
+                  clock,
+                  getLocale().startsWith('de') ? 'de' : 'en',
+              )
+            : null,
+    );
+    const chips = $derived(personal?.chips ?? data.chips);
     const hasRequestPermission = $derived($page.data?.user?.hasRequestPermission !== false);
     const requestsEnabled = $derived($page.data?.features?.requests === true);
     const hasLiveTv = $derived(
@@ -607,8 +627,9 @@
 <svelte:window onkeydown={onWindowKeydown} />
 
 <BoxSlot
-    chips={data.chips}
+    {chips}
     {chatbotName}
+    placeholderLine={personal?.placeholder}
     bind:draft
     {open}
     {reducedMotion}
@@ -719,7 +740,8 @@
                         onmovieclick={cards.open} />
                 {:else if chat.messages.length === 0 && !chat.waiting && chat.emptyReady}
                     <BoxEmpty
-                        chips={data.chips}
+                        {chips}
+                        greeting={personal?.greeting}
                         canContinue={!!chat.earlier}
                         {recentSearches}
                         oncontinue={() => void chat.continueEarlier()}
@@ -739,7 +761,7 @@
                     onmovieclick={cards.open}
                     onstop={() => chat.stopWaiting()}
                     onretry={retryLast}
-                    chips={data.chips}
+                    {chips}
                     onchip={(chip) => chooseChip(chip)} />
             </div>
 

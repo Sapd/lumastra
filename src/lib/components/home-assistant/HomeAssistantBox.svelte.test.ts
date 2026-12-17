@@ -835,6 +835,85 @@ describe('rotating placeholder', () => {
     });
 });
 
+describe('personality', () => {
+    const overlays = () => screen.queryAllByTestId('home-assistant-placeholder');
+    const personal: HomeAssistantData = {
+        ...data,
+        persona: { seed: 7 },
+        chips: [
+            {
+                kind: 'resolved',
+                text: 'Continue The Long Harbour · S3E4',
+                answer: 'You are at S3E4.',
+                ui: [],
+                proposal: { title: 'The Long Harbour', episode: 'S3E4' },
+            },
+            { kind: 'fixed', key: 'what_to_watch' },
+            { kind: 'fixed', key: 'surprise_me' },
+        ],
+    };
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('opens the rotation with a time-aware line, then the chips', async () => {
+        vi.useFakeTimers();
+        // Friday 2026-12-18, 21:30 local.
+        vi.setSystemTime(new Date(2026, 11, 18, 21, 30));
+        render(HomeAssistantBox, { data: personal });
+        await vi.advanceTimersByTimeAsync(0);
+        const first = overlays()[0].textContent?.trim() ?? '';
+        expect(first).not.toMatch(/^Ask:/);
+        expect(first.length).toBeGreaterThan(5);
+        // The real placeholder stays for assistive technology.
+        expect(slotInput().getAttribute('placeholder')).toBe('Search or ask…');
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(overlays()[0].textContent).toMatch(/^Ask: /);
+    });
+
+    it('rewords the continue chip and the "what should we watch" chip, and still answers without a model', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(2026, 11, 18, 21, 30));
+        render(HomeAssistantBox, { data: personal });
+        await vi.advanceTimersByTimeAsync(0);
+        const labels = [...slot().querySelectorAll('.slot-chip')].map((c) => c.textContent?.trim());
+        expect(labels).toHaveLength(3);
+        expect(labels[0]).toMatch(/The Long Harbour/);
+        expect(labels[0]).toMatch(/S3E4$/);
+        expect(labels[1]).toBe('Friday movie night: suggest a film');
+        expect(labels[2]).toBe('Surprise me');
+        vi.useRealTimers();
+        const chip = [...slot().querySelectorAll('.slot-chip')][0] as HTMLElement;
+        await fireEvent.click(chip);
+        expect(await screen.findByText('You are at S3E4.')).toBeTruthy();
+        expect(sent).toHaveLength(0);
+    });
+
+    it('greets in the empty panel', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(2026, 2, 4, 8, 15));
+        render(HomeAssistantBox, { data: personal });
+        await vi.advanceTimersByTimeAsync(0);
+        vi.useRealTimers();
+        await fireEvent.click(slotInput());
+        const greeting = await screen.findByTestId('home-assistant-greeting');
+        expect(greeting.textContent?.trim().length).toBeGreaterThan(5);
+        expect(screen.getByText('Ask a question, or pick a suggestion below.')).toBeTruthy();
+    });
+
+    it('stays plain without the persona seed', async () => {
+        vi.useFakeTimers();
+        render(HomeAssistantBox, { data });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(overlays()[0].textContent?.trim()).toBe('Ask: Continue The Long Harbour');
+        vi.useRealTimers();
+        await fireEvent.click(slotInput());
+        await screen.findByTestId('home-assistant-panel');
+        expect(screen.queryByTestId('home-assistant-greeting')).toBeNull();
+    });
+});
+
 describe('visible search process', () => {
     async function ask() {
         render(HomeAssistantBox, { data });

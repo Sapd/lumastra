@@ -20,6 +20,8 @@
 
     interface Props {
         chips: readonly HomeChip[];
+        /** A time-aware greeting above the hint; empty: just the hint. */
+        greeting?: string;
         /** A conversation set aside after a quiet gap can be brought back. */
         canContinue: boolean;
         recentSearches: readonly string[];
@@ -28,8 +30,16 @@
         onrecent: (query: string) => void;
         onclearrecent: () => void;
     }
-    let { chips, canContinue, recentSearches, oncontinue, onchip, onrecent, onclearrecent }: Props =
-        $props();
+    let {
+        chips,
+        greeting = '',
+        canContinue,
+        recentSearches,
+        oncontinue,
+        onchip,
+        onrecent,
+        onclearrecent,
+    }: Props = $props();
 </script>
 
 {#if canContinue}
@@ -41,6 +51,9 @@
         <Icon src={ArrowUturnLeft} class="h-3.5 w-3.5" aria-hidden="true" />
         {m.home_assistant_continue_earlier()}
     </button>
+{/if}
+{#if greeting}
+    <p class="text-surface-100 text-base" data-testid="home-assistant-greeting">{greeting}</p>
 {/if}
 <p class="text-surface-400 text-sm">{m.home_assistant_empty()}</p>
 <!-- The slot's chips sit under the panel, so the empty panel repeats them. -->

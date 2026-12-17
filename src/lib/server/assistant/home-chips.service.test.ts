@@ -161,6 +161,28 @@ describe('buildHistoryChips', () => {
         expect(chip).toMatchObject({ kind: 'resolved', text: 'Continue The Long Harbour · S5E10' });
     });
 
+    it('marks the continue chip of a followed series so the client may word it playfully', async () => {
+        inProgress.mockResolvedValue([SERIES_ID]);
+        resolveProgress.mockResolvedValue(progress());
+        followOf.mockResolvedValue(new Map([[SERIES_ID, 'regular']]));
+        const [chip] = await buildHistoryChips(args);
+        expect(chip).toMatchObject({
+            text: 'Continue The Long Harbour · S5E10',
+            proposal: { title: 'The Long Harbour', episode: 'S5E10' },
+        });
+    });
+
+    it('leaves the continue chip plain for a lapsed series or an unknown follow signal', async () => {
+        inProgress.mockResolvedValue([SERIES_ID]);
+        resolveProgress.mockResolvedValue(progress());
+        followOf.mockResolvedValue(new Map([[SERIES_ID, 'lapsed']]));
+        expect((await buildHistoryChips(args))[0]).not.toHaveProperty('proposal');
+        followOf.mockResolvedValue(new Map());
+        expect((await buildHistoryChips(args))[0]).not.toHaveProperty('proposal');
+        followOf.mockRejectedValue(new Error('db'));
+        expect((await buildHistoryChips(args))[0]).toMatchObject({ kind: 'resolved' });
+    });
+
     it('offers no "continue" chip when no series is in progress (a film is no series)', async () => {
         await expect(buildHistoryChips(args)).resolves.toEqual([]);
     });
