@@ -221,15 +221,23 @@ export const chatMessageBodySchema = z.object({
      * The surface asking. `home` (the homepage box) gets at most
      * {@link HOME_SURFACE_MAX_ROUNDS} model rounds: a short answer fast beats a
      * long search there. It can only lower the configured cap.
+     *
+     * `home_quick` is the box's automatic pass while the user types: one tool
+     * round, read-only tools, no thinking, a 1–3 sentence answer, and nothing
+     * stored in the chat history (it may be thrown away a second later).
      */
     surface: z
-        .enum(['home'])
+        .enum(['home', 'home_quick'])
         .optional()
-        .describe('Calling surface; "home" limits the assistant to a few model rounds'),
+        .describe(
+            'Calling surface; "home" limits the assistant to a few model rounds, "home_quick" is a short read-only answer that is not stored',
+        ),
 });
 
 /** Model rounds for the homepage box (`surface: 'home'`). */
 export const HOME_SURFACE_MAX_ROUNDS = 3;
+/** Model rounds for the box's automatic quick pass (`surface: 'home_quick'`). */
+export const HOME_QUICK_MAX_ROUNDS = 1;
 
 export type ChatMessageBody = z.infer<typeof chatMessageBodySchema>;
 

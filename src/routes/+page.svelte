@@ -128,6 +128,8 @@
     // State
     // =========================================================================
     let isSearchOpen = $state(false);
+    /** The assistant box's text, for its "All results" link. */
+    let searchSeed = $state('');
     let usesCommandKey = $state(false);
     onMount(() => {
         usesCommandKey = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
@@ -993,7 +995,12 @@
     <div class="h-[550px] lg:h-[465px]"></div>
 {/if}
 
-<Search bind:isOpen={isSearchOpen} debounceMs={homepageConfig.searchDebounceMs} syncToUrl={true} />
+<Search
+    bind:isOpen={isSearchOpen}
+    debounceMs={homepageConfig.searchDebounceMs}
+    syncToUrl={true}
+    openWithQuery={searchSeed}
+    onclose={() => (searchSeed = '')} />
 
 <!-- Animated stars background (optional feature, FEATURE_STARS_BACKGROUND).
      `app-starfield` lets a theme without a starfield (e.g. a graphite
@@ -1237,7 +1244,12 @@
              opening it never moves the content below. -->
         {#if data.homeAssistant}
             <div class="ml-8 mr-4 mt-3">
-                <HomeAssistantBox data={data.homeAssistant} />
+                <HomeAssistantBox
+                    data={data.homeAssistant}
+                    onopensearch={(query) => {
+                        searchSeed = query;
+                        openSearch();
+                    }} />
             </div>
         {/if}
 

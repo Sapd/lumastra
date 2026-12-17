@@ -323,7 +323,7 @@ export interface AssistantStreamPayload {
     ui?: boolean;
     origin?: AssistantTurnOrigin;
     /** `home`: the homepage box, which gets fewer model rounds. */
-    surface?: 'home';
+    surface?: 'home' | 'home_quick';
 }
 
 /** `status` frame payload — either a model round or a tool invocation. */

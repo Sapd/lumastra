@@ -131,9 +131,14 @@ vi.mock('$lib/server/database/queries/user-watch-history.queries', () => ({
             Array.from({ length: args.limit }, (_, i) => ({ title: `Watched Title Number ${i}` })),
     },
 }));
+const { storedMessages } = vi.hoisted(() => ({ storedMessages: [] as string[] }));
 vi.mock('$lib/server/database/queries/assistant.queries', () => ({
-    insertUserMessage: async () => undefined,
-    insertAssistantMessage: async () => undefined,
+    insertUserMessage: async (_sql: unknown, row: { content: string }) => {
+        storedMessages.push(row.content);
+    },
+    insertAssistantMessage: async (_sql: unknown, row: { content: string }) => {
+        storedMessages.push(row.content);
+    },
 }));
 vi.mock('$lib/server/ai/voyage', () => ({
     generateVoyageQueryEmbedding: async () => [0.1, 0.2, 0.3],
@@ -218,6 +223,7 @@ async function run(
         systemHint?: string;
         locale?: string;
         maxRounds?: number;
+        quick?: boolean;
     },
     script: unknown[],
     asUser: UserContext = user,
@@ -517,4 +523,31 @@ describe('answer language and fallback', () => {
         expect(calls).toHaveLength(2);
         expect((calls[1] as unknown as { toolChoice: string }).toolChoice).toBe('none');
     });
+
+    it.runIf(MERGED)(
+        'the quick pass: short-answer rule next to the question, thinking off, nothing stored',
+        async () => {
+            storedMessages.length = 0;
+            const normal = await run(
+                { message: 'wann läuft Interstellar', locale: 'de' },
+                FIND_TITLE,
+            );
+            expect(storedMessages).toHaveLength(2);
+            storedMessages.length = 0;
+            const quick = await run(
+                { message: 'wann läuft Interstellar', locale: 'de', quick: true, maxRounds: 1 },
+                FIND_TITLE,
+            );
+            expect(lastTurn(quick)).toContain('1 to 3 short sentences');
+            expect(lastTurn(normal)).not.toContain('1 to 3 short sentences');
+            // Same cached prefix as a normal question.
+            expect(quick[0].system).toBe(normal[0].system);
+            for (const call of quick) {
+                expect((call as unknown as { suppressThinking?: boolean }).suppressThinking).toBe(
+                    true,
+                );
+            }
+            expect(storedMessages).toEqual([]);
+        },
+    );
 });

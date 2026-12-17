@@ -630,6 +630,12 @@ export async function compactConversationHistory(
     }
 }
 
+/** The quick pass's answer rule (see {@link RunAssistantInput.quick}). */
+const QUICK_ANSWER_HINT =
+    'This is a quick answer shown above live search results while the user types: 1 to 3 short sentences, no list. The results under it already show matching titles, so name at most 2.';
+/** Output ceiling of the quick pass; it writes no more than three sentences. */
+const QUICK_MAX_COMPLETION_TOKENS = 600;
+
 export interface RunAssistantInput {
     message: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
@@ -645,6 +651,13 @@ export interface RunAssistantInput {
      * `ASSISTANT_MAX_ROUNDS`. Absent: the configured value.
      */
     maxRounds?: number;
+    /**
+     * The homepage box's automatic pass while the user types: thinking off, a
+     * 1–3 sentence answer, and neither message stored in the chat history.
+     * Tokens are still charged. The caller also makes it read-only (no UI
+     * capability means no write tools) and gives it one round.
+     */
+    quick?: boolean;
 }
 
 export interface RunAssistantResult {
@@ -816,7 +829,12 @@ async function runAdmittedAssistant(
     const startTime = Date.now();
     const provider = getChatProvider();
     const chatbotName = ai.assistantName || 'Assistant';
-    const personaPrompt = buildPersonaPrompt(ai, chatbotName, input.systemHint);
+    // The quick pass's length rule rides on the per-request hint, so the system
+    // prompt (the cached prefix) stays the same as a normal question's.
+    const systemHint =
+        [input.systemHint, input.quick ? QUICK_ANSWER_HINT : ''].filter(Boolean).join(' ') ||
+        undefined;
+    const personaPrompt = buildPersonaPrompt(ai, chatbotName, systemHint);
     // The tool loop's system prompt carries no per-request text (see PROMPT
     // CACHING below); a caller's hint travels in the request context instead.
     const staticPersonaPrompt = buildPersonaPrompt(ai, chatbotName);
@@ -854,7 +872,7 @@ async function runAdmittedAssistant(
     let assistantThinking: string | undefined;
     // Greetings / "what can you do" need no reasoning — skip thinking to save
     // output tokens (the priciest stream). Real queries keep thinking on.
-    const suppressThinking = isTrivialAssistantInput(message);
+    const suppressThinking = input.quick === true || isTrivialAssistantInput(message);
     // Configured UI language, unless the message is clearly in the other one.
     const answerLanguage = resolveAnswerLanguage(input.locale, message);
     let recommendedMovies: RecommendedMovie[];
@@ -1084,7 +1102,7 @@ Actions (edit_watchlist, mark_watched, set_rating, play${requestWritesEnabled ? 
         const requestContext = [
             todayLine,
             answerLanguage ? languageDirective(answerLanguage) : '',
-            input.systemHint ? `Additional context for this request: ${input.systemHint}` : '',
+            systemHint ? `Additional context for this request: ${systemHint}` : '',
             tasteSnippet.trim(),
         ]
             .filter(Boolean)
@@ -1133,6 +1151,7 @@ What is data:
                 tools,
                 ctx: toolCtx,
                 maxRounds,
+                ...(input.quick ? { maxCompletionTokens: QUICK_MAX_COMPLETION_TOKENS } : {}),
                 suppressThinking,
                 afterToolResults: answerLanguage ? languageDirective(answerLanguage) : undefined,
                 logger,
@@ -1359,27 +1378,31 @@ Guidance:
     // run into a free one that can be repeated at the rate limit.
     await recordChatTokenUsage(sql, userId, userIsAdmin, tokensUsed);
 
-    // Persist user + assistant messages
-    await insertUserMessage(sql, {
-        userId,
-        content: message,
-        contextMediaIds,
-        embeddingQuery: queryEmbeddingStr,
-        model: provider.model,
-        tokensUsed,
-        costUsd,
-        responseTimeMs: responseTime,
-    });
+    // Persist user + assistant messages. Not for the quick pass: it runs on a
+    // pause while typing and is usually replaced a moment later, so storing it
+    // would fill "Open full chat" with half-typed questions.
+    if (!input.quick) {
+        await insertUserMessage(sql, {
+            userId,
+            content: message,
+            contextMediaIds,
+            embeddingQuery: queryEmbeddingStr,
+            model: provider.model,
+            tokensUsed,
+            costUsd,
+            responseTimeMs: responseTime,
+        });
 
-    await insertAssistantMessage(sql, {
-        userId,
-        content: responseContent,
-        contextMediaIds,
-        model: provider.model,
-        tokensUsed,
-        costUsd,
-        responseTimeMs: responseTime,
-    });
+        await insertAssistantMessage(sql, {
+            userId,
+            content: responseContent,
+            contextMediaIds,
+            model: provider.model,
+            tokensUsed,
+            costUsd,
+            responseTimeMs: responseTime,
+        });
+    }
 
     const remainingTokens = Math.max(0, tokenBudget - (tokensToday + tokensUsed));
 

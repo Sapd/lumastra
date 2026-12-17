@@ -183,6 +183,11 @@
         }) => void;
         /** Callback when item is added to playlist */
         onaddToPlaylist?: (data: PlaylistAddItem) => Promise<PlaylistAddOutcome>;
+        /**
+         * Text to search for when the overlay opens (the homepage box's "All
+         * results"). Read once per opening; the user edits it from there.
+         */
+        openWithQuery?: string;
     }
 
     let {
@@ -198,6 +203,7 @@
         onclose,
         onselectitem,
         onaddToPlaylist,
+        openWithQuery = '',
     }: Props = $props();
 
     // =========================================================================
@@ -205,6 +211,13 @@
     // =========================================================================
 
     let searchQuery = $state('');
+
+    $effect(() => {
+        if (!isOpen || !openWithQuery) return;
+        untrack(() => {
+            searchQuery = openWithQuery;
+        });
+    });
     let groupedResults: Record<string, V1SearchResultItem[]> = $state({});
     let isLoading = $state(false);
     let searchTimeout: ReturnType<typeof setTimeout>;

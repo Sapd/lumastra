@@ -62,7 +62,24 @@ vi.mock('$lib/api/ai', async (importOriginal) => {
     };
 });
 
+const searchLibrary = vi.fn();
+vi.mock('$lib/api/content', () => ({
+    search: (...a: unknown[]) => searchLibrary(...a),
+}));
+vi.mock('$lib/api/livetv-playback', () => ({
+    searchPrograms: vi.fn(async () => ({ data: null, error: 'off' })),
+    groupProgramAirings: () => [],
+}));
+const openHandler = vi.fn();
+vi.mock('$lib/utils/search/item-open-handlers', () => ({
+    getItemOpenHandler: () => openHandler,
+}));
+
 import HomeAssistantBox from './HomeAssistantBox.svelte';
+
+function result(title: string, type = 'series', extra: Record<string, unknown> = {}) {
+    return { id: title, type, ids: {}, title, images: {}, ...extra };
+}
 
 const data: HomeAssistantData = {
     chatbotName: 'Lumi',
@@ -91,6 +108,8 @@ async function answer(index: number, response: string, extra: Record<string, unk
 
 beforeEach(() => {
     sent.length = 0;
+    openHandler.mockReset();
+    searchLibrary.mockReset().mockResolvedValue({ data: { items: [] }, error: null });
     goto.mockReset();
     navigateToWatch.mockReset();
     confirmAssistantAction.mockReset().mockResolvedValue({
@@ -803,5 +822,125 @@ describe('visible search process', () => {
         ).toBeTruthy();
         expect(live.textContent).toContain('Request Dawn (2024)');
         await answer(0, 'Please confirm.');
+    });
+});
+
+describe('search while typing', () => {
+    async function typeInPanel(text: string) {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        const panel = await screen.findByTestId('home-assistant-panel');
+        const input = panel.querySelector('textarea') as HTMLTextAreaElement;
+        await fireEvent.input(input, { target: { value: text } });
+        return input;
+    }
+
+    it('shows library results for the text, with no model call', async () => {
+        searchLibrary.mockResolvedValue({
+            data: { items: [result('The Long Harbour'), result('Harbour Lights', 'movie')] },
+            error: null,
+        });
+        await typeInPanel('The Long Harbour');
+        const list = await screen.findByTestId('home-assistant-results');
+        expect([...list.querySelectorAll('[role="option"]')].map((o) => o.textContent)).toEqual([
+            expect.stringContaining('The Long Harbour'),
+            expect.stringContaining('Harbour Lights'),
+        ]);
+        expect(searchLibrary).toHaveBeenCalledWith(
+            'The Long Harbour',
+            expect.objectContaining({ limit: 8 }),
+        );
+        expect(sent).toHaveLength(0);
+    });
+
+    it('offers questions about the top result and sends a clicked one as a chip', async () => {
+        searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+        await typeInPanel('Quillon');
+        const group = await screen.findByTestId('home-assistant-questions');
+        const first = group.querySelector('button') as HTMLButtonElement;
+        expect(first.textContent).toContain('Quillon');
+        await fireEvent.click(first);
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(sent[0].payload).toMatchObject({ origin: 'chip', surface: 'home' });
+    });
+
+    it('picks a result with the arrow keys and opens it with Enter', async () => {
+        searchLibrary.mockResolvedValue({
+            data: { items: [result('Quillon'), result('Quillon Two', 'movie')] },
+            error: null,
+        });
+        const input = await typeInPanel('Quillon');
+        await screen.findByTestId('home-assistant-results');
+        await fireEvent.keyDown(input, { key: 'ArrowDown' });
+        await fireEvent.keyDown(input, { key: 'ArrowDown' });
+        expect(input.getAttribute('aria-activedescendant')).toBe('home-assistant-results-1');
+        await fireEvent.keyDown(input, { key: 'Enter' });
+        expect(openHandler).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'Quillon Two' }),
+            expect.anything(),
+        );
+        expect(sent).toHaveLength(0);
+    });
+
+    it('asks the full assistant on Enter when no result is picked', async () => {
+        searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+        const input = await typeInPanel('Quillon');
+        await screen.findByTestId('home-assistant-results');
+        await fireEvent.keyDown(input, { key: 'Enter' });
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(sent[0].payload).toMatchObject({ message: 'Quillon', surface: 'home' });
+    });
+
+    it('does not start the quick answer for a title the results show', async () => {
+        searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+        await typeInPanel('Quillon');
+        await screen.findByTestId('home-assistant-results');
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        expect(sent).toHaveLength(0);
+        expect(screen.queryByTestId('home-assistant-quick')).toBeNull();
+    });
+
+    it('starts a read-only quick answer after a pause for a question, and shows it', async () => {
+        await typeInPanel('wann läuft Quillon');
+        await waitFor(() => expect(sent).toHaveLength(1), { timeout: 2500 });
+        expect(sent[0].payload).toMatchObject({
+            message: 'wann läuft Quillon',
+            surface: 'home_quick',
+            ui: false,
+        });
+        sent[0].handlers.onDone?.(done('Heute um 20:15.') as never);
+        sent[0].finish();
+        const quick = await screen.findByTestId('home-assistant-quick');
+        expect(quick.textContent).toContain('Heute um 20:15.');
+        // "Think it through" asks the full assistant with the same text.
+        await fireEvent.click(screen.getByTestId('home-assistant-think'));
+        await waitFor(() => expect(sent).toHaveLength(2));
+        expect(sent[1].payload).toMatchObject({ message: 'wann läuft Quillon', surface: 'home' });
+    });
+
+    it('turns the quick answer off after the assistant refuses (daily limit)', async () => {
+        const input = await typeInPanel('wann läuft Quillon');
+        await waitFor(() => expect(sent).toHaveLength(1), { timeout: 2500 });
+        sent[0].handlers.onError?.({ message: 'limit', status: 429 });
+        sent[0].finish();
+        await fireEvent.input(input, { target: { value: 'wann läuft Harbour' } });
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        expect(sent).toHaveLength(1);
+        expect(screen.queryByTestId('home-assistant-quick')).toBeNull();
+    });
+
+    it('is a follow-up, not a search, once a conversation has started', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.input(slotInput(), { target: { value: 'first question' } });
+        await fireEvent.keyDown(slotInput(), { key: 'Enter' });
+        await waitFor(() => expect(sent).toHaveLength(1));
+        await answer(0, 'An answer.');
+        searchLibrary.mockClear();
+        const panel = screen.getByTestId('home-assistant-panel');
+        const input = panel.querySelector('textarea') as HTMLTextAreaElement;
+        await fireEvent.input(input, { target: { value: 'and the second one' } });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(searchLibrary).not.toHaveBeenCalled();
+        expect(screen.queryByTestId('home-assistant-search')).toBeNull();
     });
 });

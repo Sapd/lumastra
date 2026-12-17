@@ -34,7 +34,7 @@
   page never shifts. `prefers-reduced-motion` gets opacity fades only.
 -->
 <script lang="ts">
-    import { tick } from 'svelte';
+    import { tick, untrack } from 'svelte';
     import { fade } from 'svelte/transition';
     import { page } from '$app/stores';
     import { Icon, Sparkles, PaperAirplane, XMark } from 'svelte-hero-icons';
@@ -56,6 +56,24 @@
     import AssistantMessage from '$lib/components/ai-assistant/AssistantMessage.svelte';
     import AssistantUiBlocks from '$lib/components/ai-assistant/AssistantUiBlocks.svelte';
     import { BACKDROP_IN_MS, BACKDROP_OUT_MS, REDUCED_MS, panelIn, panelOut } from './box-motion';
+    import * as contentApi from '$lib/api/content';
+    import type { SearchResultItem } from '$lib/api/content';
+    import { searchPrograms, groupProgramAirings } from '$lib/api/livetv-playback';
+    import type { GroupedProgramSearchResult } from '$lib/schemas/livetv';
+    import { transformSearchItem } from '$lib/utils/search/transformers';
+    import { getItemOpenHandler } from '$lib/utils/search/item-open-handlers';
+    import BoxSearch from './BoxSearch.svelte';
+    import {
+        MIN_SEARCH_LENGTH,
+        PROGRAM_RESULT_LIMIT,
+        QUICK_PAUSE_MS,
+        QuickAnswerCache,
+        SEARCH_DEBOUNCE_MS,
+        SEARCH_RESULT_LIMIT,
+        instantQuestions,
+        shouldAutoAsk,
+        type QuickState,
+    } from './box-search';
     import {
         chipLabel,
         isSafeAssistantHref,
@@ -64,14 +82,18 @@
 
     interface Props {
         data: HomeAssistantData;
+        /** Opens the ⌘F search overlay with this text ("All results"). */
+        onopensearch?: (query: string) => void;
     }
-    let { data }: Props = $props();
+    let { data, onopensearch }: Props = $props();
 
     /** Follow-ups send at most this many earlier turns (three exchanges). */
     const HISTORY_TURNS = 6;
     const MAX_MESSAGE_LENGTH = 5000;
     const PANEL_ID = 'home-assistant-panel';
     const SLOT_INPUT_ID = 'home-assistant-input';
+    const RESULTS_ID = 'home-assistant-results';
+    const resultOptionId = (index: number): string => `${RESULTS_ID}-${index}`;
 
     /** How often the closed slot's placeholder moves on to the next chip. */
     const PLACEHOLDER_ROTATE_MS = 4000;
@@ -109,6 +131,24 @@
     let scrollEl = $state<HTMLElement | null>(null);
     let abortController: AbortController | null = null;
 
+    // ── Search while typing (before Enter; spec Part C) ──────────────────────
+    /** null until the first search for the current text is back. */
+    let searchResults = $state<SearchResultItem[] | null>(null);
+    /** The text `searchResults` belong to. */
+    let resultsFor = $state('');
+    let programResults = $state<GroupedProgramSearchResult[]>([]);
+    let searchLoading = $state(false);
+    /** The result the arrow keys picked; -1 is none (Enter asks the assistant). */
+    let activeResult = $state(-1);
+    let quick = $state<QuickState>({ status: 'idle' });
+    /** Off for this page after the assistant said it cannot answer (limit, unavailable). */
+    let quickOff = $state(false);
+    const quickCache = new QuickAnswerCache();
+    // Plain variables, not state: the quick-pass effect must not rerun on them.
+    let quickFor = '';
+    let quickTypedAt = 0;
+    let quickController: AbortController | null = null;
+
     const chatbotName = $derived(data.chatbotName);
     const hasRequestPermission = $derived($page.data?.user?.hasRequestPermission !== false);
     const requestsEnabled = $derived($page.data?.features?.requests === true);
@@ -126,6 +166,20 @@
             : '',
     );
     const lastAssistantIndex = $derived(messages.findLastIndex((msg) => msg.role === 'assistant'));
+    const hasLiveTv = $derived(
+        $page.data?.features?.liveTV === true && ($page.data?.user?.hasLiveTvPermission ?? false),
+    );
+    /**
+     * The text being searched: what is typed into a NEW question. A follow-up
+     * in a conversation is a question about it, not a search.
+     */
+    const searchText = $derived(open && messages.length === 0 && !waiting ? draft.trim() : '');
+    const searching = $derived(searchText.length >= MIN_SEARCH_LENGTH);
+    /** On screen: the last results, kept while the next ones load (no flicker). */
+    const shownResults = $derived(searching ? searchResults : null);
+    /** The results of exactly this text: what the quick pass decides on. */
+    const exactResults = $derived(searching && resultsFor === searchText ? searchResults : null);
+    const questions = $derived(instantQuestions(shownResults ?? []));
 
     function portal(node: HTMLElement): { destroy: () => void } {
         document.body.appendChild(node);
@@ -365,9 +419,94 @@
     }
 
     function onInputKeydown(event: KeyboardEvent): void {
+        const results = shownResults ?? [];
+        if (searching && results.length > 0 && !event.isComposing) {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                const step = event.key === 'ArrowDown' ? 1 : -1;
+                // -1 (the text itself) is part of the cycle: back to asking.
+                const next = activeResult + step;
+                activeResult = next < -1 ? results.length - 1 : next >= results.length ? -1 : next;
+                document.getElementById(resultOptionId(activeResult))?.scrollIntoView({
+                    block: 'nearest',
+                });
+                return;
+            }
+            if (event.key === 'Enter' && !event.shiftKey && activeResult >= 0) {
+                event.preventDefault();
+                const item = results[activeResult];
+                if (item) openResult(item);
+                return;
+            }
+        }
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
             void send(draft, 'typed');
+        }
+    }
+
+    /** Open a search result the way the ⌘F overlay does (modal, player, album…). */
+    function openResult(item: SearchResultItem): void {
+        const uiItem = transformSearchItem(item, searchText);
+        closePanel();
+        getItemOpenHandler(uiItem.mediaType)(uiItem, { closeSearch: closePanel });
+    }
+
+    function openAllResults(): void {
+        const query = searchText;
+        closePanel();
+        onopensearch?.(query);
+    }
+
+    /**
+     * The short answer for the text typed so far: one read-only round, not
+     * stored, thrown away when the text changes. A failure just leaves the
+     * results; a refusal (daily limit, assistant unavailable) turns it off.
+     */
+    async function runQuickPass(text: string): Promise<void> {
+        quickController?.abort();
+        const controller = new AbortController();
+        quickController = controller;
+        quick = { status: 'loading', partial: '' };
+        let partial = '';
+        try {
+            await aiApi.sendAssistantMessageStream(
+                { message: text, ui: false, origin: 'typed', surface: 'home_quick' },
+                {
+                    onStatus: (status) => {
+                        // A new model round: earlier text was a preamble.
+                        if (status.phase === 'model') partial = '';
+                    },
+                    onText: (delta) => {
+                        if (quickFor !== text) return;
+                        partial += delta;
+                        quick = { status: 'loading', partial };
+                    },
+                    onDone: (done) => {
+                        const answer = {
+                            text: done.response.trim(),
+                            recommendedMovies: done.recommendedMovies ?? [],
+                        };
+                        if (!answer.text) {
+                            if (quickFor === text) quick = { status: 'idle' };
+                            return;
+                        }
+                        quickCache.set(text, answer);
+                        if (quickFor === text) quick = { status: 'done', answer };
+                    },
+                    onError: (err) => {
+                        if (err.status === 429 || err.status === 403 || err.status === 503) {
+                            quickOff = true;
+                        }
+                        if (quickFor === text) quick = { status: 'idle' };
+                    },
+                },
+                controller.signal,
+            );
+        } catch {
+            if (quickFor === text && !controller.signal.aborted) quick = { status: 'idle' };
+        } finally {
+            if (quickController === controller) quickController = null;
         }
     }
 
@@ -449,6 +588,66 @@
     });
 
     $effect(() => () => abortController?.abort());
+    $effect(() => () => quickController?.abort());
+
+    // Library and guide results for the text, shortly after each keystroke.
+    // Earlier results stay on screen until the new ones arrive.
+    $effect(() => {
+        const text = searchText;
+        activeResult = -1;
+        if (text.length < MIN_SEARCH_LENGTH) {
+            searchResults = null;
+            resultsFor = '';
+            programResults = [];
+            searchLoading = false;
+            return;
+        }
+        const withGuide = hasLiveTv;
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
+            searchLoading = true;
+            const [library, guide] = await Promise.all([
+                contentApi
+                    .search(text, { limit: SEARCH_RESULT_LIMIT, signal: controller.signal })
+                    .catch(() => null),
+                withGuide ? searchPrograms(text, 12).catch(() => null) : Promise.resolve(null),
+            ]);
+            if (controller.signal.aborted) return;
+            searchResults = library?.data?.items ?? [];
+            resultsFor = text;
+            programResults = guide?.data
+                ? groupProgramAirings(guide.data.items).slice(0, PROGRAM_RESULT_LIMIT)
+                : [];
+            searchLoading = false;
+        }, SEARCH_DEBOUNCE_MS);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    });
+
+    // The quick answer: after a pause in typing, when the text is more than a
+    // title the results already show (see shouldAutoAsk). The pause counts
+    // from the last keystroke, not from when the results arrived.
+    $effect(() => {
+        const text = searching ? searchText : '';
+        const results = exactResults;
+        const off = quickOff;
+        if (text !== quickFor) {
+            quickController?.abort();
+            quickController = null;
+            quickFor = text;
+            quickTypedAt = Date.now();
+            const cached = text ? quickCache.get(text) : undefined;
+            quick = cached ? { status: 'done', answer: cached } : { status: 'idle' };
+        }
+        if (!text || off || untrack(() => quick.status) !== 'idle') return;
+        const wait = Math.max(0, quickTypedAt + QUICK_PAUSE_MS - Date.now());
+        const timer = setTimeout(() => {
+            if (quickFor === text && shouldAutoAsk(text, results)) void runQuickPass(text);
+        }, wait);
+        return () => clearTimeout(timer);
+    });
 
     // Reduced motion: no rotating placeholder (and no grow, see box-motion.ts).
     $effect(() => {
@@ -595,7 +794,25 @@
             </header>
 
             <div class="panel-scroll" bind:this={scrollEl}>
-                {#if messages.length === 0 && !waiting}
+                {#if searching}
+                    <BoxSearch
+                        query={searchText}
+                        results={shownResults}
+                        programs={programResults}
+                        loading={searchLoading}
+                        {quick}
+                        {questions}
+                        activeIndex={activeResult}
+                        {chatbotName}
+                        listboxId={RESULTS_ID}
+                        optionId={resultOptionId}
+                        onopen={openResult}
+                        onask={(text) => void send(text, 'chip')}
+                        onthink={() => void send(searchText, 'typed')}
+                        onall={openAllResults}
+                        onmovieclick={handleMovieClick}
+                        onhover={(index) => (activeResult = index)} />
+                {:else if messages.length === 0 && !waiting}
                     <p class="text-surface-400 text-sm">{m.home_assistant_empty()}</p>
                     <!-- The slot's chips sit under the panel, so the empty panel repeats them. -->
                     {#if data.chips.length > 0}
@@ -703,6 +920,10 @@
                     maxlength={MAX_MESSAGE_LENGTH}
                     placeholder={m.home_assistant_placeholder()}
                     aria-label={m.home_assistant_label({ name: chatbotName })}
+                    aria-controls={searching ? RESULTS_ID : undefined}
+                    aria-activedescendant={searching && activeResult >= 0
+                        ? resultOptionId(activeResult)
+                        : undefined}
                     class="slot-input"
                     onkeydown={onInputKeydown}></textarea>
                 <button

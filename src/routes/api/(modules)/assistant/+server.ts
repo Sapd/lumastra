@@ -22,7 +22,11 @@ import { Logger } from '$lib/server/utils/logger';
 import { getAiConfig } from '$lib/server/config/domains/ai.js';
 import { getDailyTokenUsage } from '$lib/server/database/queries/assistant-rag.queries.js';
 import { withValidation } from '$lib/server/middleware/validate';
-import { chatMessageBodySchema, HOME_SURFACE_MAX_ROUNDS } from '$lib/schemas/ai';
+import {
+    chatMessageBodySchema,
+    HOME_QUICK_MAX_ROUNDS,
+    HOME_SURFACE_MAX_ROUNDS,
+} from '$lib/schemas/ai';
 import { withErrorHandler } from '$lib/server/middleware/error-handler';
 import { AiUnavailableError } from '@sapd/lumastra-plugin-sdk';
 import {
@@ -111,7 +115,13 @@ export const POST: RequestHandler = withErrorHandler(
 
             // 2. Get validated message + streaming preference
             const { message, history, stream, ui, origin, surface } = validated.body;
-            const maxRounds = surface === 'home' ? HOME_SURFACE_MAX_ROUNDS : undefined;
+            // The box's automatic pass: short, read-only, not stored.
+            const quick = surface === 'home_quick';
+            const maxRounds = quick
+                ? HOME_QUICK_MAX_ROUNDS
+                : surface === 'home'
+                  ? HOME_SURFACE_MAX_ROUNDS
+                  : undefined;
             // The user's UI language: the answer is written in it. Read here, at
             // the top of the request, while paraglide's per-request context is set.
             const locale = getLocale();
@@ -119,7 +129,10 @@ export const POST: RequestHandler = withErrorHandler(
             const turnOrigin = origin === 'typed' ? 'typed' : 'chip';
             // UI blocks (cards, confirmation cards) only for a client that
             // renders them AND can confirm: an interactive browser session.
+            // The quick pass is never UI-capable: without UI tools there are no
+            // write tools either (see runAssistant), so it cannot change anything.
             const uiCapable =
+                !quick &&
                 ui === true &&
                 (locals.authMethod === 'session' ||
                     locals.authMethod === 'forward_auth' ||
@@ -197,7 +210,7 @@ export const POST: RequestHandler = withErrorHandler(
                         };
                         try {
                             const result = await runAssistant(
-                                { message, history, locale, maxRounds },
+                                { message, history, locale, maxRounds, quick },
                                 {
                                     user,
                                     isAdmin,
@@ -294,7 +307,7 @@ export const POST: RequestHandler = withErrorHandler(
             // ── Non-streaming JSON path (byte-for-byte unchanged shape) ─────────
             try {
                 const result = await runAssistant(
-                    { message, history, locale, maxRounds },
+                    { message, history, locale, maxRounds, quick },
                     { user, isAdmin, sql, signal, admission: slot, uiCapable, turnOrigin },
                 );
                 return typedJson(ChatMessageResponseSchema, buildChatPayload(result, isAdmin));
