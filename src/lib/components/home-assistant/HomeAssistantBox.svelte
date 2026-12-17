@@ -37,6 +37,7 @@
   so the page never shifts. `prefers-reduced-motion` gets opacity fades only.
 -->
 <script lang="ts">
+    import { dragScroll } from '$lib/actions/drag-scroll';
     import { tick, untrack } from 'svelte';
     import { fade } from 'svelte/transition';
     import { page } from '$app/stores';
@@ -1555,7 +1556,7 @@
             <Icon src={PaperAirplane} class="w-5 h-5" aria-hidden="true" />
         </button>
     </div>
-    <div class="slot-chips" role="group" aria-label={m.home_assistant_suggestions()}>
+    <div class="slot-chips" role="group" aria-label={m.home_assistant_suggestions()} use:dragScroll>
         {#each data.chips as chip, chipIndex (chipIndex)}
             <button
                 type="button"
@@ -2017,6 +2018,30 @@
 
     .slot-chips::-webkit-scrollbar {
         display: none;
+    }
+
+    /* More chips past an edge: fade that edge (set by the dragScroll action). */
+    .slot-chips[data-overflow-end] {
+        mask-image: linear-gradient(to right, #000 calc(100% - 3rem), transparent);
+    }
+
+    .slot-chips[data-overflow-start] {
+        mask-image: linear-gradient(to right, transparent, #000 3rem);
+    }
+
+    .slot-chips[data-overflow-start][data-overflow-end] {
+        mask-image: linear-gradient(
+            to right,
+            transparent,
+            #000 3rem,
+            #000 calc(100% - 3rem),
+            transparent
+        );
+    }
+
+    .slot-chips[data-dragging] {
+        cursor: grabbing;
+        user-select: none;
     }
 
     .slot-chip {

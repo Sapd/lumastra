@@ -412,13 +412,19 @@ export function parseSearchText(text: string, filter: SearchFilter): ParsedSearc
     const query = stripped.length >= MIN_SEARCH_LENGTH ? stripped : trimmed;
     if (filter !== 'episode') return { query };
     const sxe = /\bs(\d{1,2})\s*e(\d{1,3})\b/iu.exec(trimmed);
-    return {
-        query,
-        season: sxe ? Number(sxe[1]) : firstNumber(trimmed, /\b(?:staffel|season)\s*(\d{1,2})\b/iu),
-        episode: sxe
-            ? Number(sxe[2])
-            : firstNumber(trimmed, /\b(?:folgen?|episoden?|episodes?)\s*(\d{1,3})\b/iu),
-    };
+    const season = sxe
+        ? Number(sxe[1])
+        : firstNumber(trimmed, /\b(?:staffel|season)\s*(\d{1,2})\b/iu);
+    const episode = sxe
+        ? Number(sxe[2])
+        : firstNumber(trimmed, /\b(?:folgen?|episoden?|episodes?)\s*(\d{1,3})\b/iu);
+    // Both numbers and a name: send "Name S2E2", which the search answers from
+    // the series ("Stromberg" alone matches no episode TITLE, so it found nothing).
+    const exact =
+        season !== undefined && episode !== undefined && stripped.length >= MIN_SEARCH_LENGTH
+            ? `${stripped} S${season}E${episode}`
+            : query;
+    return { query: exact, season, episode };
 }
 
 /** Episodes with the asked-for season / episode number first, the rest after. */

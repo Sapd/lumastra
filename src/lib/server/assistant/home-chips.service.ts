@@ -322,6 +322,16 @@ export async function lastFinishedSeriesKey(args: HistoryChipArgs): Promise<stri
  * chips, then the AI-written ones, then the fixed ones to fill, eight at most. Fixed chips for a feature the user does
  * not have (Live TV, requests) are left out.
  */
+/** Lower case, no accents or punctuation: two chips that differ only there are one. */
+function foldChipText(text: string): string {
+    return text
+        .normalize('NFKD')
+        .replace(/\p{M}+/gu, '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+}
+
 export function mixChips(
     history: readonly HomeChip[],
     ai: readonly string[],
@@ -330,10 +340,35 @@ export function mixChips(
     const fixedKeys: HomeChipFixedKey[] = ['what_to_watch', 'surprise_me'];
     if (opts.liveTv) fixedKeys.unshift('tv_tonight');
     if (opts.requests) fixedKeys.push('request_something');
+    const seen = new Set<string>();
+    const fresh = (key: string): boolean => {
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    };
+    const historyChips = history
+        .filter((chip) => chip.kind !== 'resolved')
+        .filter((chip) =>
+            chip.kind === 'history'
+                ? fresh(`history:${chip.template}:${foldChipText(chip.title ?? '')}`)
+                : true,
+        )
+        .slice(0, HISTORY_CHIPS_MAX);
+    // An AI chip about a title a history chip already names says the same thing twice.
+    const named = historyChips.flatMap((chip) =>
+        chip.kind === 'history' && chip.title ? [foldChipText(chip.title)] : [],
+    );
+    const aiChips = ai.filter((text) => {
+        const folded = foldChipText(text);
+        return (
+            !named.some((title) => title && ` ${folded} `.includes(` ${title} `)) &&
+            fresh(`ai:${folded}`)
+        );
+    });
     const chips: HomeChip[] = [
         ...history.filter((chip) => chip.kind === 'resolved').slice(0, RESOLVED_CHIPS_MAX),
-        ...history.filter((chip) => chip.kind !== 'resolved').slice(0, HISTORY_CHIPS_MAX),
-        ...ai.map((text): HomeChip => ({ kind: 'ai', text })),
+        ...historyChips,
+        ...aiChips.map((text): HomeChip => ({ kind: 'ai', text })),
         ...fixedKeys.map((key): HomeChip => ({ kind: 'fixed', key })),
     ];
     return chips.slice(0, HOME_CHIPS_MAX);

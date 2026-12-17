@@ -530,6 +530,24 @@ describe('mixChips', () => {
         ]);
     });
 
+    it('says nothing twice', () => {
+        const chips = mixChips(
+            [
+                { kind: 'history', template: 'similar', title: 'Harbour Lights' },
+                { kind: 'history', template: 'similar', title: 'Harbour Lights' },
+                { kind: 'history', template: 'continue', title: 'Quillon' },
+            ],
+            ['Something like Harbour Lights', 'What is new?', 'what is new'],
+            { liveTv: false, requests: false },
+        );
+        expect(chips.slice(0, 3)).toEqual([
+            { kind: 'history', template: 'similar', title: 'Harbour Lights' },
+            { kind: 'history', template: 'continue', title: 'Quillon' },
+            { kind: 'ai', text: 'What is new?' },
+        ]);
+        expect(chips[3]).toEqual({ kind: 'fixed', key: 'what_to_watch' });
+    });
+
     it('never returns more than eight', () => {
         const ai = Array.from({ length: 8 }, (_, i) => `Ask ${i}`);
         expect(mixChips(history, ai, { liveTv: true, requests: true })).toHaveLength(8);

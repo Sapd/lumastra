@@ -366,3 +366,56 @@ describe('search_media: episode arguments without the episode kind', () => {
         expect(out.filtersNotApplied).toContain('series');
     });
 });
+
+describe('search_media: a name that only an episode carries', () => {
+    it('searches episodes when no title has the name, and the name note stays away', async () => {
+        mocks.searchLibrary.mockResolvedValue(page([film(1)]));
+        mocks.searchEpisodes.mockResolvedValue([episode(EP1, { title: 'Wendel' })]);
+        const res = await searchMediaTool.execute({ query: 'wendel' }, assistantTestCtx());
+        const d = body(res);
+        expect(mocks.searchEpisodes).toHaveBeenCalledTimes(1);
+        expect(mocks.searchLibrary).toHaveBeenCalledTimes(1);
+        expect(d.episodes.results).toHaveLength(1);
+        expect(d.episodeNote).toContain('wendel');
+        expect(d.exactNameMatch).toBeUndefined();
+        expect(res.media?.some((row) => row.episode?.id === EP1)).toBe(true);
+    });
+
+    it('keeps the title answer when no episode carries the name either', async () => {
+        mocks.searchLibrary.mockResolvedValue(page([film(1)]));
+        mocks.searchEpisodes.mockResolvedValue([episode(EP1)]);
+        const d = body(await searchMediaTool.execute({ query: 'wendel' }, assistantTestCtx()));
+        expect(d.exactNameMatch).toBe(false);
+        expect(d.episodes).toBeUndefined();
+    });
+
+    it('keeps the title answer when the episode search fails', async () => {
+        mocks.searchLibrary.mockResolvedValue(page([film(1)]));
+        mocks.searchEpisodes.mockRejectedValue(new Error('down'));
+        const d = body(await searchMediaTool.execute({ query: 'wendel' }, assistantTestCtx()));
+        expect(d.exactNameMatch).toBe(false);
+    });
+
+    it('does not search episodes when a title has the name', async () => {
+        mocks.searchLibrary.mockResolvedValue(page([film(1)]));
+        await searchMediaTool.execute({ query: 'Film 1' }, assistantTestCtx());
+        expect(mocks.searchEpisodes).not.toHaveBeenCalled();
+    });
+
+    it('leaves a call alone that chose its kinds or media type', async () => {
+        mocks.searchLibrary.mockResolvedValue(page([film(1)]));
+        await searchMediaTool.execute({ query: 'wendel', mediaType: 'movie' }, assistantTestCtx());
+        expect(mocks.searchEpisodes).not.toHaveBeenCalled();
+    });
+
+    it('counts an episode name in the broad branch too', async () => {
+        mocks.searchEpisodes.mockResolvedValue([episode(EP1, { title: 'Wendel' })]);
+        const d = body(
+            await searchMediaTool.execute(
+                { query: 'wendel', kinds: ['movie', 'series', 'episode'] },
+                assistantTestCtx(),
+            ),
+        );
+        expect(d.exactNameMatch).toBeUndefined();
+    });
+});

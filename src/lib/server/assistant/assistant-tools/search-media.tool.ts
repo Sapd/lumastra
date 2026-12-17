@@ -32,7 +32,7 @@ import { findByPersonTool } from './find-by-person.tool.js';
 import { findMediaTool } from './find-media.tool.js';
 import { searchLibraryTool } from './search-library.tool.js';
 import { compactMediaSummary, toMediaSummary } from './media-summary.js';
-import { nameMatchFields } from './name-match.js';
+import { nameMatchFields, titleMatchesName } from './name-match.js';
 import { clampLimit, maxResults, parseSummary } from './merged-helpers.js';
 import { resultCounts } from './result-counts.js';
 import {
@@ -227,6 +227,60 @@ export const searchMediaTool: AssistantTool<SearchMediaArgs> = {
     },
 };
 
+/**
+ * A short name that no movie or series carries may be an EPISODE title ("Theo"
+ * is a Stromberg episode). The model left `kinds` out, so episodes were not
+ * searched, and the name note would tell it the title is not in the library.
+ * Search titles and episodes together then, and answer with that when an
+ * episode carries the name. Only on a miss: a found title costs nothing extra.
+ */
+async function withEpisodesOnNameMiss(
+    input: SearchMediaArgs,
+    query: string,
+    titles: AssistantToolExecuteResult,
+    ctx: AssistantToolContext,
+): Promise<AssistantToolExecuteResult | null> {
+    if (input.kinds !== undefined || input.mediaType !== undefined) return null;
+    const summary = parseSummary(titles);
+    if (!summary || typeof summary !== 'object') return null;
+    const body = summary as Record<string, unknown>;
+    if (body.exactNameMatch !== false) return null;
+    // Episodes only: the title search above already ran.
+    const episodeArgs: SearchMediaArgs = {
+        ...input,
+        query,
+        queries: undefined,
+        kinds: ['episode'],
+    };
+    const plan = planBroadSearch(episodeArgs);
+    if (!plan) return null;
+    let found: AssistantToolExecuteResult;
+    try {
+        found = await broadSearch(episodeArgs, plan, ctx, candidateSearch);
+    } catch (error) {
+        // The title answer stands on its own: a failed extra look never costs it.
+        ctx.logger?.warn('search_media: episode fallback failed', {
+            error: error instanceof Error ? error.name : 'unknown',
+        });
+        return null;
+    }
+    const named = (found.media ?? []).filter(
+        (row) => row.episode?.title && titleMatchesName(query, { title: row.episode.title }),
+    );
+    if (named.length === 0) return null;
+    const { exactNameMatch: _match, nameNote: _note, ...rest } = body;
+    const episodes = (parseSummary(found) as Record<string, unknown> | null)?.episodes;
+    return {
+        ...titles,
+        summaryForModel: JSON.stringify({
+            ...rest,
+            episodes,
+            episodeNote: `No movie or series is named "${untrustedInline(query, 80)}", but an episode is: it is in the library. Answer with that episode.`,
+        }),
+        media: [...(titles.media ?? []), ...(found.media ?? [])],
+    };
+}
+
 async function route(
     input: SearchMediaArgs,
     ctx: AssistantToolContext,
@@ -263,7 +317,10 @@ async function route(
             (args.maxAgeRating !== undefined ||
                 args.addedWithinDays !== undefined ||
                 args.sortBy !== undefined);
-        if (args.query && !queryDropped) return candidateSearch('query', args, ctx);
+        if (args.query && !queryDropped) {
+            const titles = await candidateSearch('query', args, ctx);
+            return (await withEpisodesOnNameMiss(input, args.query, titles, ctx)) ?? titles;
+        }
 
         const given = Object.entries(args)
             .filter(([, value]) => value !== undefined)

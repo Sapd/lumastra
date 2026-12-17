@@ -19,6 +19,13 @@ describe('normalizeName', () => {
 });
 
 describe('titleMatchesName', () => {
+    it('lets a plural s differ ("discounter" names "The Discounters")', () => {
+        expect(titleMatchesName('discounter', { title: 'The Quick Counters' })).toBe(false);
+        expect(titleMatchesName('quick counter', { title: 'The Quick Counters' })).toBe(true);
+        expect(titleMatchesName('Quick Counters', { title: 'The Quick Counter' })).toBe(true);
+        expect(titleMatchesName('glas', { title: 'Glass' })).toBe(false);
+    });
+
     it('matches the same name regardless of case, accents and punctuation', () => {
         expect(titleMatchesName('wall-e', { title: 'WALL·E' })).toBe(true);
         expect(titleMatchesName('amelie', { title: 'Amélie' })).toBe(true);

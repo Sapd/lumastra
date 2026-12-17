@@ -375,7 +375,15 @@ export async function broadSearch(
             summary,
             nameMatchFields(
                 plan.queries[0],
-                titleLists.flatMap((l) => l.items),
+                [
+                    ...titleLists.flatMap((l) => l.items),
+                    // An episode carrying the name was found too ("Theo" is a Stromberg episode).
+                    ...episodeLists.flatMap((l) =>
+                        l.items.flatMap((row) =>
+                            row.episode?.title ? [{ title: row.episode.title }] : [],
+                        ),
+                    ),
+                ],
                 ctx,
             ),
         );

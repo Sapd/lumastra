@@ -224,10 +224,12 @@ describe('parseSearchText', () => {
             episode: 7,
         });
         expect(parseSearchText('Quillon S2E4', 'episode')).toEqual({
-            query: 'Quillon',
+            query: 'Quillon S2E4',
             season: 2,
             episode: 4,
         });
+        expect(parseSearchText('quillon s2e4', 'episode').query).toBe('quillon S2E4');
+        expect(parseSearchText('Quillon Staffel 2 Folge 3', 'episode').query).toBe('Quillon S2E3');
         expect(parseSearchText('Staffel 3 von Quillon', 'episode')).toMatchObject({
             query: 'Quillon',
             season: 3,

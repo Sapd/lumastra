@@ -43,6 +43,18 @@ function withoutYear(query: string): string {
 
 const MAX_NAME_WORDS = 6;
 
+/** Each word without a plural s (words of four letters or more, so "bus" and "gas" stay). */
+function singular(name: string): string {
+    return name
+        .split(' ')
+        .map((word) =>
+            word.length >= 4 && word.endsWith('s') && !word.endsWith('ss')
+                ? word.slice(0, -1)
+                : word,
+        )
+        .join(' ');
+}
+
 /** Short enough to be a title rather than a description of what the user wants. */
 export function looksLikeTitleQuery(query: string): boolean {
     const words = normalizeName(query).split(' ').filter(Boolean);
@@ -59,7 +71,12 @@ export function titleMatchesName(query: string, row: NamedRow): boolean {
     return [row.title, row.original_title, row.english_title].some((candidate) => {
         if (!candidate) return false;
         const have = normalizeName(candidate);
-        return have === wanted || ` ${have} `.includes(` ${wanted} `);
+        if (have === wanted || ` ${have} `.includes(` ${wanted} `)) return true;
+        // "discounter" names "The Discounters": a plural s on either side still counts.
+        return (
+            singular(have) === singular(wanted) ||
+            ` ${singular(have)} `.includes(` ${singular(wanted)} `)
+        );
     });
 }
 
