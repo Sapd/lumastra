@@ -60,6 +60,7 @@
     import { resolveRequestUrl } from '$lib/utils/request-url';
     import { trapFocus } from '$lib/utils/focus-trap';
     import { Z } from '$lib/utils/z-index';
+    import { registerSearchOverlay } from '$lib/stores/search-overlay.store';
     import BoxAnswer from './BoxAnswer.svelte';
     import AssistantUiBlocks from '$lib/components/ai-assistant/AssistantUiBlocks.svelte';
     import { BACKDROP_IN_MS, BACKDROP_OUT_MS, REDUCED_MS, panelIn, panelOut } from './box-motion';
@@ -511,6 +512,16 @@
     function noteReaderScroll(): void {
         if (waiting) readerScrolled = true;
     }
+
+    /**
+     * While the modal is open it counts as an overlay for the app's floating
+     * controls: the mobile sidebar toggle (z 2000) hides as it does under the
+     * search overlay, instead of covering the modal's close button.
+     */
+    $effect(() => {
+        if (!open) return;
+        return registerSearchOverlay();
+    });
 
     /** Wheel or touch scrolling while an answer streams means the reader took over. */
     $effect(() => {
@@ -1201,7 +1212,7 @@
     <div
         use:portal
         class="home-assistant-layer"
-        style="z-index: {Z.NAV_POPUP}"
+        style="z-index: {Z.ASSISTANT}"
         data-testid="home-assistant-layer">
         <button
             type="button"

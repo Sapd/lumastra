@@ -70,6 +70,13 @@ export const Z = {
     // Full-screen music player (covers viewport; modals appear above it)
     MUSIC_FULLSCREEN: 950,
 
+    // The homepage assistant modal (HomeAssistantBox). Like SETTINGS_OVERLAY:
+    // above the page chrome (navbar, bottom nav, music bar, the floating menu
+    // button) so nothing pokes through it on a phone, where it is full screen,
+    // but below MODAL so a detail modal opened from one of its cards stacks on
+    // top of it.
+    ASSISTANT: 970,
+
     // Full-screen user-settings overlay (deep-linkable /settings route).
     // Opaque; covers page chrome, the real mini-player (z-40) and nav popups,
     // but sits BELOW the modal tier on purpose so dialogs opened from WITHIN

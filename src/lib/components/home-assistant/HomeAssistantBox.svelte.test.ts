@@ -215,6 +215,18 @@ describe('opening', () => {
         );
     });
 
+    it('counts as an overlay while open, so the mobile sidebar toggle hides under it', async () => {
+        const { searchOverlayOpen } = await import('$lib/stores/search-overlay.store');
+        const { get } = await import('svelte/store');
+        render(HomeAssistantBox, { data });
+        expect(get(searchOverlayOpen)).toBe(false);
+        await fireEvent.click(slotInput());
+        await waitFor(() => expect(layer()).not.toBeNull());
+        expect(get(searchOverlayOpen)).toBe(true);
+        await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+        await waitFor(() => expect(get(searchOverlayOpen)).toBe(false));
+    });
+
     it('does not open on focus alone: tabbing past it must not raise a dialog', async () => {
         render(HomeAssistantBox, { data });
         slotInput().focus();
