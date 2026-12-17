@@ -5923,6 +5923,17 @@ export const configSchema: SettingDefinition[] = [
         dependsOn: 'FEATURE_AI_ASSISTANT',
     },
 
+    {
+        key: 'FEATURE_ASSISTANT_DOSSIER',
+        type: 'boolean',
+        label: 'Assistant Knows the User (Dossier)',
+        description:
+            'Give the assistant a compact, deterministic summary of what this user watches, rates, listens to and has left open (open series with episodes left, dropped series, rewatches, favourite artists, usual viewing times) instead of the last watched titles and ratings. Built from the database for the signed-in user only, restricted to titles that user may see, cached for 30 minutes, never sent on a shared surface. Adds roughly 300 tokens to a question in "Compact" and 4-6k in "Large". Off by default.',
+        defaultValue: false,
+        section: 'ai-assistant',
+        dependsOn: 'FEATURE_AI_ASSISTANT',
+    },
+
     // =========================================================================
     // Browse & Search
     // =========================================================================

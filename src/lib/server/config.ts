@@ -1007,6 +1007,10 @@ export const config = {
             'compact',
         );
     },
+    // Per-user taste dossier in the assistant prompt (see assistant-dossier/).
+    get FEATURE_ASSISTANT_DOSSIER(): boolean {
+        return getBool('FEATURE_ASSISTANT_DOSSIER', env.FEATURE_ASSISTANT_DOSSIER, false);
+    },
     // How dropped turns are handled: 'truncate' (drop oldest) or 'summarize'
     // (one cheap LLM call condenses them into a synthetic summary turn).
     get ASSISTANT_HISTORY_COMPACTION(): 'truncate' | 'summarize' {

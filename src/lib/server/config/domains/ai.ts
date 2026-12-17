@@ -59,6 +59,8 @@ export interface AiConfig {
     readonly assistantHistoryCompaction: 'truncate' | 'summarize';
     /** How much the assistant reads per question ('compact' | 'large'). */
     readonly assistantContextSize: 'compact' | 'large';
+    /** FEATURE_ASSISTANT_DOSSIER: per-user taste dossier in the assistant prompt. */
+    readonly assistantDossier: boolean;
 
     // Derived availability flags
     readonly hasOpenai: boolean;
@@ -128,6 +130,7 @@ export function getAiConfig(): AiConfig {
         assistantHistoryMaxChars: config.ASSISTANT_HISTORY_MAX_CHARS,
         assistantHistoryCompaction: config.ASSISTANT_HISTORY_COMPACTION,
         assistantContextSize: config.ASSISTANT_CONTEXT_SIZE,
+        assistantDossier: config.FEATURE_ASSISTANT_DOSSIER === true,
 
         hasOpenai: !!config.OPENAI_API_KEY,
         hasVoyage: !!config.VOYAGE_API_KEY,

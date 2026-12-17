@@ -1318,6 +1318,21 @@ export const CACHE_NAMESPACES = {
         description: 'Homepage assistant suggestion chips per user',
     },
 
+    /**
+     * The assistant's rendered taste dossier, per user, size and access scope.
+     *
+     * 30 minutes on purpose: the text must stay byte-identical across the
+     * questions of one session so the provider's prompt cache keeps hitting,
+     * and a rebuild costs a handful of queries. Holds user-private text, so the
+     * key always carries the user id and the access suffix.
+     */
+    assistantDossier: {
+        name: 'assistant-dossier',
+        l1TTL: 30 * 60 * 1000, // 30 minutes
+        l2TTL: 30 * 60 * 1000,
+        description: 'Rendered assistant taste dossier per user',
+    },
+
     // =========================================================================
     // ID Resolution
     // =========================================================================

@@ -153,6 +153,22 @@ vi.mock('$lib/server/services/request-manager.service.js', () => ({
 }));
 vi.mock('openai', () => ({ default: class OpenAI {} }));
 
+// The dossier module is mocked at its edge: the real renderer writes the text
+// from a synthetic heavy user, so the test measures the real bytes without a database.
+vi.mock('$lib/server/assistant/assistant-dossier/index', async () => {
+    const { renderDossier, renderRecentPlays } = await import('./assistant-dossier/render.js');
+    const { heavyFacts } = await import('./assistant-dossier/dossier.test-support.js');
+    return {
+        getDossierText: async (args: { size: 'compact' | 'large'; sharedSurface: boolean }) =>
+            args.sharedSurface ? null : renderDossier(heavyFacts(args.size), args.size),
+        loadRecentPlays: async () => [
+            { title: 'Today Harbour', episode: 'S1E2' },
+            { title: 'Tonight Film', episode: null },
+        ],
+        renderRecentPlays,
+    };
+});
+
 const createChat = vi.fn();
 vi.mock('$lib/server/assistant/assistant-provider/index', () => ({
     getChatProvider: () => ({
@@ -409,7 +425,6 @@ describe('token budget of one question', () => {
                 expect(second[0].system).toBe(first[0].system);
                 expect(JSON.stringify(second[0].tools)).toBe(JSON.stringify(first[0].tools));
                 // Nothing that changes per request is in the cached prefix …
-                expect(first[0].system).not.toMatch(/20\d\d-\d\d-\d\d/);
                 expect(first[0].system).not.toContain('Rated Title Number');
                 expect(first[0].system).not.toContain('Watched Title Number');
                 // … it is in front of the question instead.
@@ -588,4 +603,152 @@ describe('context size', () => {
             }
         },
     );
+});
+
+/** Worst case of the compact dossier over today's compact taste blocks. */
+const DELTA_LIMIT = 300;
+
+describe('dossier (FEATURE_ASSISTANT_DOSSIER)', () => {
+    const lastTurn = (calls: ChatCall[]): string =>
+        String((calls[0].messages.at(-1) as { content: string }).content);
+    const firstRound = (calls: ChatCall[]): number =>
+        tokens(calls[0].system.length + JSON.stringify(calls[0].messages).length);
+    const other: UserContext = {
+        ...user,
+        userId: '22222222-2222-4222-8222-222222222222' as UserContext['userId'],
+        username: 'bob',
+    };
+
+    it.runIf(MERGED)(
+        'off (the default) changes nothing: old taste blocks, no dossier',
+        async () => {
+            const calls = await run({ message: 'find Interstellar' }, FIND_TITLE);
+            expect(calls[0].system).not.toContain('Harbour Number');
+            expect(calls[0].system).not.toContain('block at the end of this prompt');
+            expect(lastTurn(calls)).toContain('Rated Title Number 0');
+            expect(lastTurn(calls)).toContain('Watched Title Number 0');
+            expect(lastTurn(calls)).not.toContain('RECENT');
+        },
+    );
+
+    it.runIf(MERGED)(
+        'on: the dossier ends the system prompt, RECENT rides with the question, the old blocks are gone',
+        async () => {
+            aiOverrides.assistantDossier = true;
+            try {
+                const calls = await run({ message: 'find Interstellar' }, FIND_TITLE);
+                const system = calls[0].system;
+                expect(system).toContain('<taste_data>\nPROFILE:');
+                expect(system.endsWith('</taste_data>')).toBe(true);
+                // The dossier is the LAST thing in the system prompt, after the static rules.
+                expect(system.indexOf('What is data:')).toBeLessThan(system.indexOf('PROFILE:'));
+                expect(system).toContain('block at the end of this prompt');
+                const turn = lastTurn(calls);
+                expect(turn).toContain('RECENT (last 24 h');
+                expect(turn).toContain('"Today Harbour" S1E2');
+                // The dossier replaces the old blocks; they are in neither place.
+                for (const text of [system, turn]) {
+                    expect(text).not.toContain('Rated Title Number');
+                    expect(text).not.toContain('Watched Title Number');
+                }
+            } finally {
+                delete aiOverrides.assistantDossier;
+            }
+        },
+    );
+
+    it.runIf(MERGED)(
+        'on: the system prompt is identical for two questions of the same user, and changes only for another user',
+        async () => {
+            aiOverrides.assistantDossier = true;
+            vi.useFakeTimers({ toFake: ['Date'] });
+            try {
+                vi.setSystemTime(new Date('2026-12-16T09:00:00Z'));
+                const first = await run({ message: 'find Interstellar' }, FIND_TITLE);
+                vi.setSystemTime(new Date('2026-12-16T21:30:00Z'));
+                const second = await run(
+                    { message: 'was läuft heute Abend?', systemHint: 'a hint', locale: 'de' },
+                    FIND_TITLE,
+                );
+                expect(second[0].system).toBe(first[0].system);
+                expect(JSON.stringify(second[0].tools)).toBe(JSON.stringify(first[0].tools));
+                // Per-request things stay in front of the question.
+                expect(lastTurn(second)).toContain('2026-12-16');
+                expect(lastTurn(second)).toContain('a hint');
+                expect(lastTurn(second)).toContain('RECENT');
+                // The rules before the dossier are the same for everybody.
+                const rules = (system: string): string =>
+                    system.slice(0, system.lastIndexOf('<taste_data>\nPROFILE'));
+                expect(rules(first[0].system)).not.toMatch(/20\d\d-\d\d-\d\d/);
+                const third = await run({ message: 'find Interstellar' }, FIND_TITLE, other);
+                expect(rules(third[0].system)).toBe(rules(first[0].system));
+            } finally {
+                vi.useRealTimers();
+                delete aiOverrides.assistantDossier;
+            }
+        },
+    );
+
+    it.runIf(MERGED)("on: compact stays near today's compact first round", async () => {
+        const off = await run({ message: 'find Interstellar' }, FIND_TITLE);
+        aiOverrides.assistantDossier = true;
+        try {
+            const on = await run({ message: 'find Interstellar' }, FIND_TITLE);
+            const delta = firstRound(on) - firstRound(off);
+            if (process.env.TOKEN_BUDGET_DETAIL) {
+                console.log(
+                    `[token-budget] first round compact off=${firstRound(off)} dossier=${firstRound(on)} delta=${delta}`,
+                );
+            }
+            // A heavy user with every [C] line full is the worst case of the compact form.
+            expect(delta).toBeLessThanOrEqual(DELTA_LIMIT);
+        } finally {
+            delete aiOverrides.assistantDossier;
+        }
+    });
+
+    it.runIf(MERGED)('on, large: up to ~6k tokens of dossier, every question', async () => {
+        aiOverrides.assistantContextSize = 'large';
+        const off = await run({ message: 'find Interstellar' }, FIND_TITLE);
+        aiOverrides.assistantDossier = true;
+        try {
+            const on = await run({ message: 'find Interstellar' }, FIND_TITLE);
+            expect(on[0].system).toContain('DROPPED:');
+            expect(on[0].system).toContain('WATCHLIST');
+            const dossierTokens = tokens(
+                on[0].system.length - on[0].system.indexOf('<taste_data>'),
+            );
+            expect(dossierTokens).toBeLessThanOrEqual(6_000);
+            if (process.env.TOKEN_BUDGET_DETAIL) {
+                console.log(
+                    `[token-budget] first round large off=${firstRound(off)} dossier=${firstRound(on)} dossierTokens=${dossierTokens}`,
+                );
+            }
+        } finally {
+            delete aiOverrides.assistantContextSize;
+            delete aiOverrides.assistantDossier;
+        }
+    });
+
+    it.runIf(MERGED)('a shared surface never gets the dossier', async () => {
+        aiOverrides.assistantDossier = true;
+        try {
+            const calls: ChatCall[] = [];
+            const steps = [...FIND_TITLE];
+            createChat.mockReset();
+            createChat.mockImplementation(async (req: ChatCall) => {
+                calls.push(JSON.parse(JSON.stringify(req)) as ChatCall);
+                return steps.shift();
+            });
+            await runAssistant(
+                { message: 'find Interstellar' } as never,
+                { user, sql: {} as never, restricted: true } as never,
+            );
+            expect(calls[0].system).not.toContain('PROFILE:');
+            expect(calls[0].system).not.toContain('block at the end of this prompt');
+            expect(JSON.stringify(calls[0].messages)).not.toContain('RECENT');
+        } finally {
+            delete aiOverrides.assistantDossier;
+        }
+    });
 });
