@@ -90,6 +90,8 @@ export const EXPORT_TABLE_ALLOWLIST: ReadonlyArray<string> = [
     'user_year_in_review_dismissals',
     // Per-title audio/subtitle language wishes the subject owns (migration 16.477.0)
     'arr_language_wishes',
+    // Assistant knowledge settings: off switch, deleted lines (migration 16.478.0)
+    'user_assistant_dossier',
     // user_excluded_series and user_notification_dismissals were folded into
     // user_media_flags in migration 16.108.0 — they no longer exist as tables.
     // user_media_flags (already listed above) covers their data.
@@ -463,6 +465,9 @@ export async function collectUserExport(
 
         languageWishRows,
         languageWishCount,
+
+        assistantDossierRows,
+        assistantDossierCount,
 
         playSessionRows,
         playSessionCount,
@@ -993,6 +998,18 @@ export async function collectUserExport(
             { count: string }[]
         >`SELECT COUNT(*)::text AS count FROM arr_language_wishes WHERE requester_user_id = ${userId}::uuid`,
 
+        // user_assistant_dossier — the subject's assistant knowledge settings: off switch,
+        // deleted sections and lines, stored narrative (migration 16.478.0; FK → users.id
+        // ON DELETE CASCADE)
+        sql<Record<string, unknown>[]>`
+            SELECT disabled, hidden, narrative, narrative_built_at, updated_at
+            FROM user_assistant_dossier WHERE user_id = ${userId}::uuid
+            LIMIT ${PER_TABLE_LIMIT}
+        `,
+        sql<
+            { count: string }[]
+        >`SELECT COUNT(*)::text AS count FROM user_assistant_dossier WHERE user_id = ${userId}::uuid`,
+
         // play_sessions — primary viewing session log (capped); FK → users.id ON DELETE CASCADE
         sql<Record<string, unknown>[]>`
             SELECT id, media_id, user_id, device_id, user_agent, client_name, client_version,
@@ -1431,6 +1448,7 @@ export async function collectUserExport(
             countOf(yearInReviewDismissalCount),
         ),
         language_wishes: toSection(languageWishRows, countOf(languageWishCount)),
+        assistant_dossier: toSection(assistantDossierRows, countOf(assistantDossierCount)),
 
         play_sessions: toSection(playSessionRows, countOf(playSessionCount)),
         watch_state_sync_log: toSection(watchStateSyncRows, countOf(watchStateSyncCount)),

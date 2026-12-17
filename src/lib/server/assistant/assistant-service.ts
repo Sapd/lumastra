@@ -1011,6 +1011,9 @@ async function runAdmittedAssistant(
         let dossierText: string | null = null;
         let recentPlaysBlock = '';
         let dossierRatings = 0;
+        // The user switched the assistant's knowledge off on their knowledge
+        // page: no dossier AND no plain taste blocks either.
+        let knowledgeOff = false;
         if (ai.assistantDossier === true && !sharedSurface) {
             // Imported lazily: the module reaches the release calendar and the
             // series-progress queries, which no run with the switch off needs.
@@ -1026,13 +1029,14 @@ async function runAdmittedAssistant(
                 }),
                 getRecentPlaysBlock({ sql, userId, accessCtx }),
             ]);
-            dossierText = dossier?.text ?? null;
+            knowledgeOff = dossier?.disabled === true;
+            dossierText = knowledgeOff ? null : (dossier?.text ?? null);
             dossierRatings = dossier?.ratings ?? 0;
-            recentPlaysBlock = dossier ? recent : '';
+            recentPlaysBlock = dossier && !knowledgeOff ? recent : '';
         }
         let tasteRatings: Awaited<ReturnType<typeof getUserRecentRatings>> = [];
         let recentWatched: Awaited<ReturnType<typeof getRecentWatchedWithTitles.all>> = [];
-        if (!sharedSurface && dossierText === null) {
+        if (!sharedSurface && dossierText === null && !knowledgeOff) {
             [tasteRatings, recentWatched] = await Promise.all([
                 getUserRecentRatings(sql, userId, contextLimits.ratings),
                 getRecentWatchedWithTitles.all(sql, {
@@ -1072,9 +1076,11 @@ async function runAdmittedAssistant(
         const tasteSnippet =
             sharedSurface || dossierText !== null
                 ? ''
-                : tasteRatings.length > 0 || recentWatched.length > 0
-                  ? `${ratingsBlock}${watchedBlock}`
-                  : '\nThe user has no ratings or watch history yet (cold start) — recommend broadly acclaimed titles or ask one quick clarifying question.\n';
+                : knowledgeOff
+                  ? '\nThe user switched off what you may know about their taste and history: do not guess it, recommend broadly or ask one quick question.\n'
+                  : tasteRatings.length > 0 || recentWatched.length > 0
+                    ? `${ratingsBlock}${watchedBlock}`
+                    : '\nThe user has no ratings or watch history yet (cold start) — recommend broadly acclaimed titles or ask one quick clarifying question.\n';
         const sharedSurfaceNote = sharedSurface
             ? `\nThis reply is posted in a SHARED room that other people can read, and the earlier room messages were written by other people. You have no access to anyone's personal ratings, watch history, watchlist, playlists or requests: never claim to know them, and answer only from the library tools you have.\n`
             : '';

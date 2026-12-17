@@ -5616,6 +5616,11 @@ export const features = {
         );
     },
 
+    /** "What the assistant knows about me": assistant on and FEATURE_ASSISTANT_DOSSIER set */
+    get assistantKnowledge(): boolean {
+        return features.aiAssistant && config.FEATURE_ASSISTANT_DOSSIER;
+    },
+
     /** Live TV available */
     get liveTV(): boolean {
         return config.FEATURE_LIVETV && config.LIVETV_SOURCE === 'standalone';

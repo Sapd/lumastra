@@ -26,8 +26,17 @@ import {
     type SearchAccessContext,
 } from '$lib/server/utils/search-access-context.js';
 import type { AssistantContextSize } from '../assistant-context-size.js';
+import {
+    getDossierSettings,
+    type DossierSettings,
+} from '$lib/server/database/queries/assistant-dossier.queries.js';
 import { computeDossierFacts, loadRecentPlays } from './facts.js';
-import { renderDossier, renderRecentPlays } from './render.js';
+import {
+    buildDossierSections,
+    renderDossier,
+    renderRecentPlays,
+    type DossierSection,
+} from './render.js';
 
 const logger = Logger.for('AssistantDossier');
 
@@ -49,6 +58,81 @@ export interface DossierText {
     text: string;
     /** Ratings the dossier lists (likes + dislikes), for the usage record. */
     ratings: number;
+    /**
+     * The user switched the assistant's knowledge off (or the switch could not be
+     * read): `text` is empty and the caller must not fall back to other taste blocks.
+     */
+    disabled?: true;
+}
+
+const OFF: DossierText = { text: '', ratings: 0, disabled: true };
+
+/** Where the facts come from, as stable ids the knowledge page translates. */
+export function dossierSources(accessCtx: SearchAccessContext): string[] {
+    return [
+        'watch_history',
+        'ratings',
+        'lists',
+        'series_follows',
+        'preferences',
+        'devices',
+        'music',
+        ...(accessCtx.liveTvAllowed ? ['live_tv'] : []),
+        'calendar',
+    ];
+}
+
+/**
+ * Drop the cached dossier of this user. Called after every change to the
+ * user's knowledge settings (the cache key also carries the settings version,
+ * so a build racing the change can never serve the old text).
+ */
+export async function invalidateDossierCache(userId: UserId): Promise<void> {
+    try {
+        await cacheManager.for(CACHE_NAMESPACES.assistantDossier).deleteUserCache(userId);
+    } catch (err) {
+        logger.warn('Assistant dossier cache could not be cleared', {
+            error: err instanceof Error ? err.message : String(err),
+        });
+    }
+}
+
+const hiddenOf = (settings: DossierSettings) => ({
+    sections: settings.hiddenSections,
+    items: settings.hiddenItems,
+});
+
+export interface DossierView {
+    sections: DossierSection[];
+    sources: string[];
+}
+
+/**
+ * What the model would read for this user right now, per section and line (the
+ * knowledge page). Built from the same facts and the same renderer as
+ * `getDossierText`, with the user's deletions applied; not cached, the page is
+ * opened rarely. Null when the facts could not be built.
+ */
+export async function getDossierView(args: {
+    sql: postgres.Sql;
+    userId: UserId;
+    accessCtx: SearchAccessContext;
+    size: AssistantContextSize;
+}): Promise<DossierView | null> {
+    const { sql, userId, accessCtx, size } = args;
+    try {
+        const settings = await getDossierSettings(sql, userId);
+        const facts = await computeDossierFacts(sql, userId, accessCtx, size);
+        return {
+            sections: buildDossierSections(facts, size, hiddenOf(settings)),
+            sources: dossierSources(accessCtx),
+        };
+    } catch (err) {
+        logger.warn('Assistant dossier view could not be built', {
+            error: err instanceof Error ? err.message : String(err),
+        });
+        return null;
+    }
 }
 
 /** Builds in flight, keyed like the cache entry: concurrent misses share one build. */
@@ -67,8 +151,21 @@ export async function getDossierText(args: GetDossierTextArgs): Promise<DossierT
     const { sql, userId, accessCtx, size, sharedSurface } = args;
     if (sharedSurface) return null;
 
+    // The user's own switch and deletions. Unreadable means off: a privacy
+    // control must not fall back to "show everything".
+    let settings: DossierSettings;
+    try {
+        settings = await getDossierSettings(sql, userId);
+    } catch {
+        return OFF;
+    }
+    if (settings.disabled) return OFF;
+
     const cache = cacheManager.for(CACHE_NAMESPACES.assistantDossier);
-    const key = scopedCacheKey(`dossier-${CACHE_VERSION}`, accessCtx, [userId, size]);
+    const key = scopedCacheKey(`dossier-${CACHE_VERSION}-u${settings.version}`, accessCtx, [
+        userId,
+        size,
+    ]);
     try {
         const cached = await cache.get<DossierText>(key, userId);
         if (cached && typeof cached.text === 'string' && cached.text.length > 0) return cached;
@@ -83,7 +180,7 @@ export async function getDossierText(args: GetDossierTextArgs): Promise<DossierT
             const started = Date.now();
             const facts = await computeDossierFacts(sql, userId, accessCtx, size);
             const value: DossierText = {
-                text: renderDossier(facts, size),
+                text: renderDossier(facts, size, hiddenOf(settings)),
                 ratings: facts.likes.length + facts.dislikes.length,
             };
             logger.debug('Assistant dossier built', {

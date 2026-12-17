@@ -18,7 +18,26 @@ vi.mock('$lib/server/cache/index.js', () => ({
                 store.set(key, value);
                 sets.push({ key, userId });
             },
+            deleteUserCache: async (userId: string) => {
+                deleted.push(userId);
+            },
         }),
+    },
+}));
+const deleted: string[] = [];
+const settingsState = {
+    value: {
+        disabled: false,
+        hiddenSections: [] as string[],
+        hiddenItems: [] as string[],
+        version: 0,
+    },
+    fail: false,
+};
+vi.mock('$lib/server/database/queries/assistant-dossier.queries.js', () => ({
+    getDossierSettings: async () => {
+        if (settingsState.fail) throw new Error('db down');
+        return settingsState.value;
     },
 }));
 const computeDossierFacts = vi.fn();
@@ -28,8 +47,10 @@ vi.mock('./facts.js', async (importOriginal) => ({
     loadRecentPlays: async () => [{ title: 'Today Harbour', episode: null }],
 }));
 
-const { getDossierText, getRecentPlaysBlock } = await import('./index.js');
+const { getDossierText, getRecentPlaysBlock, getDossierView, invalidateDossierCache } =
+    await import('./index.js');
 const { emptyDossierFacts } = await import('./facts.js');
+const { heavyFacts, id } = await import('./dossier.test-support.js');
 
 const base = {
     sql: {} as never,
@@ -49,6 +70,9 @@ beforeEach(() => {
     store.clear();
     sets.length = 0;
     computeDossierFacts.mockReset();
+    deleted.length = 0;
+    settingsState.fail = false;
+    settingsState.value = { disabled: false, hiddenSections: [], hiddenItems: [], version: 0 };
 });
 
 describe('getDossierText', () => {
@@ -115,5 +139,103 @@ describe('getRecentPlaysBlock', () => {
         const b = await getRecentPlaysBlock(base);
         expect(b).toBe(a);
         expect(sets).toHaveLength(1);
+    });
+});
+
+describe('the knowledge settings of the user', () => {
+    it('gives nothing, and builds nothing, while the user has switched it off', async () => {
+        settingsState.value = { ...settingsState.value, disabled: true, version: 5 };
+        const result = await getDossierText(base);
+        expect(result).toEqual({ text: '', ratings: 0, disabled: true });
+        expect(computeDossierFacts).not.toHaveBeenCalled();
+        expect(sets).toHaveLength(0);
+    });
+
+    it('treats an unreadable switch as off, never as show-everything', async () => {
+        settingsState.fail = true;
+        const result = await getDossierText(base);
+        expect(result?.disabled).toBe(true);
+        expect(computeDossierFacts).not.toHaveBeenCalled();
+    });
+
+    it('drops a deleted line and a deleted section from the text the model receives', async () => {
+        computeDossierFacts.mockResolvedValue(heavyFacts('large'));
+        const all = await getDossierText({ ...base, size: 'large' });
+        expect(all?.text).toContain('Liked Harbour Number 0');
+        expect(all?.text).toContain('MUSIC:');
+
+        settingsState.value = {
+            disabled: false,
+            hiddenSections: ['music'],
+            hiddenItems: [`likes:${id(0)}`],
+            version: 7,
+        };
+        const filtered = await getDossierText({ ...base, size: 'large' });
+        expect(filtered?.text).not.toContain('Liked Harbour Number 0');
+        expect(filtered?.text).toContain('Liked Harbour Number 1');
+        expect(filtered?.text).not.toContain('MUSIC:');
+    });
+
+    it('serves a change at once: the settings version is part of the cache key', async () => {
+        computeDossierFacts.mockResolvedValue(heavyFacts('large'));
+        const first = await getDossierText({ ...base, size: 'large' });
+        // Same settings: cache hit, no rebuild.
+        await getDossierText({ ...base, size: 'large' });
+        expect(computeDossierFacts).toHaveBeenCalledTimes(1);
+
+        settingsState.value = {
+            disabled: false,
+            hiddenSections: [],
+            hiddenItems: [`likes:${id(0)}`],
+            version: 9,
+        };
+        const second = await getDossierText({ ...base, size: 'large' });
+        expect(computeDossierFacts).toHaveBeenCalledTimes(2);
+        expect(second?.text).not.toBe(first?.text);
+        expect(new Set(sets.map((s) => s.key)).size).toBe(2);
+    });
+
+    it('drops the cached dossier of the user on invalidation', async () => {
+        await invalidateDossierCache(base.userId);
+        expect(deleted).toEqual([base.userId]);
+    });
+});
+
+describe('getDossierView', () => {
+    it('lists what the model reads per section and line, with the deletions applied', async () => {
+        computeDossierFacts.mockResolvedValue(heavyFacts('compact'));
+        settingsState.value = {
+            disabled: false,
+            hiddenSections: ['music'],
+            hiddenItems: [`likes:${id(0)}`],
+            version: 3,
+        };
+        const view = await getDossierView({
+            sql: base.sql,
+            userId: base.userId,
+            accessCtx: base.accessCtx,
+            size: 'compact',
+        });
+        expect(view).not.toBeNull();
+        const keys = view!.sections.map((s) => s.key);
+        expect(keys).toContain('likes');
+        expect(keys).not.toContain('music');
+        const likes = view!.sections.find((s) => s.key === 'likes')!;
+        expect(likes.lines.length).toBeGreaterThan(0);
+        expect(likes.lines.map((l) => l.key)).not.toContain(`likes:${id(0)}`);
+        expect(likes.lines.every((l) => likes.text.includes(l.text))).toBe(true);
+        expect(view!.sources).toContain('watch_history');
+    });
+
+    it('is null when the facts cannot be built', async () => {
+        computeDossierFacts.mockRejectedValue(new Error('db down'));
+        expect(
+            await getDossierView({
+                sql: base.sql,
+                userId: base.userId,
+                accessCtx: base.accessCtx,
+                size: 'compact',
+            }),
+        ).toBeNull();
     });
 });

@@ -41,6 +41,8 @@ interface AppFeatures {
     clientDiagnostics?: boolean;
     aiRecommendations?: boolean;
     aiAssistant?: boolean;
+    /** Per-user assistant knowledge page (FEATURE_ASSISTANT_DOSSIER) */
+    assistantKnowledge?: boolean;
     liveTV?: boolean;
     audiobooks?: boolean;
     kavita?: boolean;

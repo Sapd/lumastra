@@ -193,6 +193,8 @@ export const SYNC_IGNORED_TABLES: Readonly<Record<string, string>> = {
     user_widget_order: 'Outside the library sync projection: user widget order.',
     arr_language_wishes:
         'Outside the library sync projection: per-title language wishes of requests (admin *arr tools).',
+    user_assistant_dossier:
+        'Outside the library sync projection: assistant knowledge settings (off switch, deleted lines).',
     user_year_in_review_dismissals:
         'Outside the library sync projection: year-in-review dismissals.',
     watch_history: 'Historical viewing events; user_media_state captures canonical current state.',

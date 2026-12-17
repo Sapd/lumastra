@@ -13,6 +13,7 @@ import {
     InformationCircle,
     Trash,
     EyeSlash,
+    Sparkles,
 } from 'svelte-hero-icons';
 
 /** Inputs that decide which settings sections a user can see. */
@@ -77,6 +78,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
         // nothing to show — and a privacy page that disappears is worse than one
         // with a single control.
         isEnabled: () => true,
+    },
+    {
+        id: 'assistant',
+        label: 'Assistant',
+        icon: Sparkles,
+        // Only where the assistant and its per-user knowledge are on: without
+        // FEATURE_ASSISTANT_DOSSIER there is nothing the assistant knows about the user.
+        isEnabled: (c) => c.features.assistantKnowledge === true,
     },
     { id: 'playback', label: 'Playback', icon: Film, isEnabled: () => true },
     {

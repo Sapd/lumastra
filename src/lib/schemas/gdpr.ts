@@ -178,6 +178,10 @@ export const UserDataExportSchema = z
             'user_year_in_review_dismissals rows — years whose year-in-review popup the subject dismissed (year, dismissed_at).',
         ),
 
+        assistant_dossier: TruncatedSectionSchema.describe(
+            "user_assistant_dossier row — the subject's assistant knowledge settings (disabled, hidden sections and lines, narrative, narrative_built_at, updated_at).",
+        ),
+
         language_wishes: TruncatedSectionSchema.describe(
             'arr_language_wishes rows the subject owns — audio and subtitle languages wanted for a requested title (media_type, tmdb_id, request_id, audio_languages, subtitle_languages, created_at, updated_at).',
         ),

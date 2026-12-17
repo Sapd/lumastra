@@ -192,6 +192,21 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
         ],
     },
     {
+        sectionId: 'assistant',
+        label: () => m.settings_search_label_assistant_knowledge(),
+        keywords: [
+            'assistant',
+            'knowledge',
+            'taste',
+            'memory',
+            'forget',
+            'assistent',
+            'wissen',
+            'geschmack',
+            'vergessen',
+        ],
+    },
+    {
         sectionId: 'display',
         label: () => m.settings_search_label_search_mode(),
         keywords: ['search', 'fulltext', 'semantic', 'suche', 'suchmodus'],

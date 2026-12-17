@@ -39,8 +39,24 @@ const forwardAuthMinimal: SettingsVisibilityContext = {
 };
 
 describe('settings section registry', () => {
-    test('exposes 10 sections in stable order', () => {
+    test('exposes 11 sections in stable order', () => {
         expect(SETTINGS_SECTIONS.map((s) => s.id)).toEqual([
+            'account',
+            'sessions',
+            'connections',
+            'display',
+            'privacy',
+            'assistant',
+            'playback',
+            'subtitles',
+            'home',
+            'about',
+            'data',
+        ]);
+    });
+
+    test('full-access user sees every section but the assistant one, which needs its feature', () => {
+        expect(enabledSections(fullAccess).map((s) => s.id)).toEqual([
             'account',
             'sessions',
             'connections',
@@ -54,19 +70,15 @@ describe('settings section registry', () => {
         ]);
     });
 
-    test('full-access user sees every section', () => {
-        expect(enabledSections(fullAccess).map((s) => s.id)).toEqual([
-            'account',
-            'sessions',
-            'connections',
-            'display',
-            'privacy',
-            'playback',
-            'subtitles',
-            'home',
-            'about',
-            'data',
-        ]);
+    test('the assistant section needs the assistant knowledge feature', () => {
+        expect(isSectionEnabled('assistant', fullAccess)).toBe(false);
+        const on = {
+            ...fullAccess,
+            features: { ...fullAccess.features, assistantKnowledge: true },
+        };
+        expect(isSectionEnabled('assistant', on)).toBe(true);
+        expect(enabledSections(on).map((s) => s.id)).toContain('assistant');
+        expect(settingsRedirectTarget('assistant', fullAccess)).toBe('/settings/account');
     });
 
     test('forward-auth minimal user loses account/connections/home (sessions & data are universal)', () => {

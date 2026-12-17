@@ -170,3 +170,16 @@ export async function insertChatExchange(
         ...assistantMessage,
     });
 }
+
+/**
+ * Delete the user's whole assistant chat history ("also delete my chat history"
+ * on the knowledge page). Token usage and the daily budget live in
+ * `assistant_rate_limits`, which this does not touch. Returns the rows removed.
+ */
+export async function deleteAssistantMessages(
+    sql: postgres.Sql,
+    userId: UserId | string,
+): Promise<number> {
+    const result = await sql`DELETE FROM assistant_messages WHERE user_id = ${userId}::uuid`;
+    return result.count;
+}

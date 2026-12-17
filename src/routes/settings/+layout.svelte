@@ -94,6 +94,7 @@
         connections: m.settings_section_connections,
         display: m.settings_section_display,
         privacy: m.settings_section_privacy,
+        assistant: m.settings_section_assistant,
         playback: m.settings_section_playback,
         subtitles: m.settings_section_subtitles,
         home: m.settings_section_home,
@@ -223,8 +224,9 @@
                                     class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-surface-800/50 hover:bg-surface-700"
                                     onclick={() => (query = '')}>
                                     <span>{r.label}</span>
-                                    <span class="badge variant-soft-surface"
-                                        >{sectionLabel(r.sectionId)}</span>
+                                    <span class="badge variant-soft-surface">
+                                        {sectionLabel(r.sectionId)}
+                                    </span>
                                 </a>
                             </li>
                         {/each}

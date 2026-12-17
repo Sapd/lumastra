@@ -12,6 +12,11 @@ import { RevokeAllDevicesResponseSchema } from '$lib/schemas/devices';
  */
 
 import { z } from 'zod';
+import {
+    AssistantKnowledgeForgetResponseSchema,
+    AssistantKnowledgeResponseSchema,
+    type AssistantKnowledgePatch,
+} from '$lib/schemas/assistant-knowledge.js';
 import { apiGet, apiPost, apiPut, apiPatch, apiDelete } from './client.js';
 import { SuccessTrueResponseSchema } from '$lib/schemas/common.js';
 import { bumpWatchStateVersion } from '$lib/stores/watch-state-version.js';
@@ -248,6 +253,26 @@ export function updateStreamPrivacy(body: {
     shareAudiobookActivity?: boolean;
 }) {
     return apiPost('/api/user/stream-privacy', StreamPrivacyResponseSchema, body);
+}
+
+// =========================================================================
+// What the assistant knows about me
+// =========================================================================
+
+export function getAssistantKnowledge() {
+    return apiGet('/api/me/assistant-knowledge', AssistantKnowledgeResponseSchema);
+}
+
+export function updateAssistantKnowledge(body: AssistantKnowledgePatch) {
+    return apiPatch('/api/me/assistant-knowledge', AssistantKnowledgeResponseSchema, body);
+}
+
+/** "Forget everything"; `chatHistory` also deletes the user's assistant chat history. */
+export function forgetAssistantKnowledge(chatHistory: boolean) {
+    return apiDelete(
+        `/api/me/assistant-knowledge?chatHistory=${chatHistory ? 'true' : 'false'}`,
+        AssistantKnowledgeForgetResponseSchema,
+    );
 }
 
 // =========================================================================
