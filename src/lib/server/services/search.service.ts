@@ -1150,6 +1150,8 @@ export const SearchService = {
         row: Awaited<ReturnType<typeof searchMedia>>[number] & {
             match_source?: string;
             search_source?: string;
+            fuzzy_title?: string | null;
+            fuzzy_similarity?: number | null;
         },
         source: 'fts' | 'fuzzy',
         surface: ApiSurface,
@@ -1176,12 +1178,17 @@ export const SearchService = {
             isAvailable: row.is_available ?? false,
             images: buildImageRefs(id, surface),
             rank: normalizeRank(
-                source === 'fuzzy' && (row.rank ?? 0) >= STRONG_FUZZY_SIMILARITY
+                // rank carries a per-field boost; the plain similarity decides.
+                source === 'fuzzy' && (row.fuzzy_similarity ?? 0) >= STRONG_FUZZY_SIMILARITY
                     ? 'fuzzy_strong'
                     : source,
                 row.rank,
             ),
             matchSource: source === 'fuzzy' ? 'fuzzy' : (row.match_source ?? 'fts'),
+            // The title a typo was closest to, when it is not the one shown.
+            ...(source === 'fuzzy' && row.fuzzy_title && row.fuzzy_title !== row.title
+                ? { matchedTitle: row.fuzzy_title }
+                : {}),
         };
     },
 

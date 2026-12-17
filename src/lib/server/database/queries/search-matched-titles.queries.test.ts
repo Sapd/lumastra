@@ -106,6 +106,28 @@ describe('decorateSearchMatchedTitles', () => {
         expect(out.matchedTitle).toBe('Hexe Spezial Edition');
     });
 
+    it('names the title a typo hit was closest to when the word match finds none', async () => {
+        const { sql } = fakeSql([]);
+        const [out] = await decorateSearchMatchedTitles(
+            sql,
+            [{ ...item(A, 'The Ember Bowl'), matchSource: 'fuzzy', matchedTitle: 'Die Glutbowle' }],
+            'glutbwle',
+            unrestrictedAccess(),
+        );
+        expect(out.matchedTitle).toBe('Die Glutbowle');
+    });
+
+    it('never carries a matched title over from a non-typo row', async () => {
+        const { sql } = fakeSql([]);
+        const [out] = await decorateSearchMatchedTitles(
+            sql,
+            [{ ...item(A, 'The Ember Bowl'), matchSource: 'fts', matchedTitle: 'Stale' }],
+            'ember',
+            unrestrictedAccess(),
+        );
+        expect(out).not.toHaveProperty('matchedTitle');
+    });
+
     it('never claims a match SQL did not return', async () => {
         const { sql } = fakeSql([]);
         const [out] = await decorateSearchMatchedTitles(

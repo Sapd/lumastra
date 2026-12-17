@@ -776,7 +776,15 @@ export async function searchMediaTrigram(
     options: SearchOptions = {},
     excludeIds: string[] = [],
 ): Promise<
-    Array<MediaEmbedding & { rank: number; search_source: 'fuzzy'; is_available?: boolean }>
+    Array<
+        MediaEmbedding & {
+            rank: number;
+            search_source: 'fuzzy';
+            is_available?: boolean;
+            fuzzy_title?: string | null;
+            fuzzy_similarity?: number | null;
+        }
+    >
 > {
     // No offset here: the trigram (typo) pass is a first-page-only fallback merged
     // after FTS; the route skips it entirely when offset > 0.
@@ -808,7 +816,16 @@ export async function searchMediaTrigram(
             // SET LOCAL only affects this transaction — no global side effects
             await tx`SELECT set_config('pg_trgm.similarity_threshold', ${String(trigramThreshold)}, true)`;
 
-            return tx<Array<MediaEmbedding & { rank: number; search_source: 'fuzzy' }>>`
+            return tx<
+                Array<
+                    MediaEmbedding & {
+                        rank: number;
+                        search_source: 'fuzzy';
+                        fuzzy_title: string | null;
+                        fuzzy_similarity: number | null;
+                    }
+                >
+            >`
                 SELECT
                     0 as id,
                     mi.id::text as internal_id,
@@ -877,9 +894,24 @@ export async function searchMediaTrigram(
                         ) + ${RANK_TRIGRAM_ENG_TITLE_BOOST}
                         ELSE 0
                     END as rank,
+                    -- The title the typo was closest to and its plain similarity
+                    -- (rank adds a field boost): the row names it, and a close one
+                    -- ranks above the external guesses (search.service).
+                    best.title AS fuzzy_title,
+                    best.similarity AS fuzzy_similarity,
                     'fuzzy' as search_source
                 FROM media_items mi
                 ${buildMetadataLateralJoinFragment(tx)}
+                CROSS JOIN LATERAL (
+                    SELECT t.title, GREATEST(
+                        similarity(immutable_unaccent(t.title), immutable_unaccent(${query})),
+                        similarity(german_digraph_fold(t.title), german_digraph_fold(${query}))
+                    ) AS similarity
+                    FROM (VALUES (mi.title), (mi.original_title), (mi.english_title)) AS t(title)
+                    WHERE NULLIF(t.title, '') IS NOT NULL
+                    ORDER BY 2 DESC
+                    LIMIT 1
+                ) best
                 WHERE mi.status = 'active'
                   AND mi.media_type = ANY(${mediaTypes})
                   ${availableOnly ? tx`AND mi.has_files = true` : tx`AND (mi.media_type <> 'episode' OR mi.has_files = true)`}

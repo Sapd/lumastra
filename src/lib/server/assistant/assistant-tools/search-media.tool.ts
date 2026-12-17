@@ -31,6 +31,7 @@ import { browseByKeywordTool } from './browse-by-keyword.tool.js';
 import { findByPersonTool } from './find-by-person.tool.js';
 import { findMediaTool } from './find-media.tool.js';
 import { searchLibraryTool } from './search-library.tool.js';
+import { searchAccessBoundary } from '../../utils/search-access-context.js';
 import { compactMediaSummary, toMediaSummary } from './media-summary.js';
 import { nameMatchFields, titleMatchesName } from './name-match.js';
 import { clampLimit, maxResults, parseSummary } from './merged-helpers.js';
@@ -234,6 +235,65 @@ export const searchMediaTool: AssistantTool<SearchMediaArgs> = {
  * Search titles and episodes together then, and answer with that when an
  * episode carries the name. Only on a miss: a found title costs nothing extra.
  */
+/** Trigram similarity from which a misspelled name counts as that title. */
+export const TYPO_CORRECTION_SIMILARITY = 0.4;
+
+/**
+ * A name no title carries may be a light typo ("feuerzangenbwle"). The typo
+ * search knows the closest title in the library; when it is close, search
+ * that title instead and tell the model so, rather than letting it say the
+ * title is missing. Only on a name miss, only for a short title-like query.
+ */
+async function withTypoCorrection(
+    input: SearchMediaArgs,
+    args: SearchMediaArgs,
+    titles: AssistantToolExecuteResult,
+    ctx: AssistantToolContext,
+): Promise<AssistantToolExecuteResult | null> {
+    const query = args.query;
+    if (!query || input.kinds !== undefined) return null;
+    const summary = parseSummary(titles);
+    if (!summary || typeof summary !== 'object') return null;
+    if ((summary as Record<string, unknown>).exactNameMatch !== false) return null;
+    let corrected: string | undefined;
+    try {
+        // Lazy: the search queries pull in the whole search config.
+        const { searchMediaTrigram } = await import('../../database/queries/search.queries.js');
+        const hits = await searchMediaTrigram(ctx.sql, query, searchAccessBoundary(ctx.accessCtx), {
+            limit: 3,
+            mediaTypes: args.mediaType ? [args.mediaType] : ['movie', 'tv'],
+            availableOnly: true,
+        });
+        const best = hits
+            .filter((hit) => (hit.fuzzy_similarity ?? 0) >= TYPO_CORRECTION_SIMILARITY)
+            .sort((a, b) => (b.fuzzy_similarity ?? 0) - (a.fuzzy_similarity ?? 0))[0];
+        corrected = best?.fuzzy_title ?? undefined;
+    } catch (error) {
+        ctx.logger?.warn('search_media: typo lookup failed', {
+            error: error instanceof Error ? error.name : 'unknown',
+        });
+        return null;
+    }
+    if (!corrected || corrected.toLowerCase() === query.toLowerCase()) return null;
+    const again = await candidateSearch('query', { ...args, query: corrected }, ctx);
+    const body = parseSummary(again);
+    if (
+        !body ||
+        typeof body !== 'object' ||
+        (body as Record<string, unknown>).exactNameMatch === false
+    )
+        return null;
+    return {
+        ...again,
+        summaryForModel: JSON.stringify({
+            ...(body as Record<string, unknown>),
+            correctedFrom: untrustedInline(query, 80),
+            correctedTo: untrustedInline(corrected, 80),
+            correctionNote: `"${untrustedInline(query, 80)}" is a misspelling of "${untrustedInline(corrected, 80)}", which IS in the library: these are its results. Answer about it; mention the correction in a few words at most.`,
+        }),
+    };
+}
+
 async function withEpisodesOnNameMiss(
     input: SearchMediaArgs,
     query: string,
@@ -319,7 +379,11 @@ async function route(
                 args.sortBy !== undefined);
         if (args.query && !queryDropped) {
             const titles = await candidateSearch('query', args, ctx);
-            return (await withEpisodesOnNameMiss(input, args.query, titles, ctx)) ?? titles;
+            return (
+                (await withTypoCorrection(input, args, titles, ctx)) ??
+                (await withEpisodesOnNameMiss(input, args.query, titles, ctx)) ??
+                titles
+            );
         }
 
         const given = Object.entries(args)

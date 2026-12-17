@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
     browseByGenre: vi.fn(),
     findMedia: vi.fn(),
     searchEpisodes: vi.fn(),
+    trigram: vi.fn(),
 }));
 
 vi.mock('./search-library.tool.js', () => ({
@@ -38,6 +39,7 @@ vi.mock('../../database/queries/episode-search.queries.js', () => ({
     searchEpisodesForAssistant: mocks.searchEpisodes,
 }));
 vi.mock('../../config.js', () => ({ config: { ASSISTANT_MAX_TOOL_RESULTS: 20 } }));
+vi.mock('../../database/queries/search.queries.js', () => ({ searchMediaTrigram: mocks.trigram }));
 
 import { searchMediaArgsSchema } from '../../../schemas/assistant-merged-tools.js';
 import { searchMediaTool } from './search-media.tool.js';
@@ -88,6 +90,7 @@ beforeEach(() => {
     mocks.searchLibrary.mockResolvedValue(page([]));
     mocks.findByPerson.mockResolvedValue(page([]));
     mocks.searchEpisodes.mockResolvedValue([]);
+    mocks.trigram.mockResolvedValue([]);
 });
 
 describe('search_media schema', () => {
@@ -417,5 +420,37 @@ describe('search_media: a name that only an episode carries', () => {
             ),
         );
         expect(d.exactNameMatch).toBeUndefined();
+    });
+});
+
+describe('search_media: a light typo in a title', () => {
+    const named = (title: string) => ({ ...film(7), title });
+
+    it('searches the closest library title instead and says so', async () => {
+        mocks.searchLibrary.mockImplementation(async ({ query }: { query: string }) =>
+            query === 'Die Glutbowle' ? page([named('Die Glutbowle')]) : page([film(1)]),
+        );
+        mocks.trigram.mockResolvedValue([{ fuzzy_title: 'Die Glutbowle', fuzzy_similarity: 0.62 }]);
+        const res = await searchMediaTool.execute({ query: 'glutbwle' }, assistantTestCtx());
+        const d = body(res);
+        expect(d.correctedTo).toBe('Die Glutbowle');
+        expect(d.exactNameMatch).toBeUndefined();
+        expect(res.media?.[0]?.title).toBe('Die Glutbowle');
+        expect(mocks.searchEpisodes).not.toHaveBeenCalled();
+    });
+
+    it('keeps the plain answer when the closest title is too far off', async () => {
+        mocks.searchLibrary.mockResolvedValue(page([film(1)]));
+        mocks.trigram.mockResolvedValue([{ fuzzy_title: 'Die Glutbowle', fuzzy_similarity: 0.3 }]);
+        const d = body(await searchMediaTool.execute({ query: 'glutbwle' }, assistantTestCtx()));
+        expect(d.correctedTo).toBeUndefined();
+        expect(d.exactNameMatch).toBe(false);
+    });
+
+    it('keeps the plain answer when the typo lookup fails', async () => {
+        mocks.searchLibrary.mockResolvedValue(page([film(1)]));
+        mocks.trigram.mockRejectedValue(new Error('down'));
+        const d = body(await searchMediaTool.execute({ query: 'glutbwle' }, assistantTestCtx()));
+        expect(d.exactNameMatch).toBe(false);
     });
 });

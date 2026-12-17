@@ -75,7 +75,7 @@
     {/if}
     <span class="min-w-0 flex-1">
         <span class="row-title block truncate font-medium">
-            {item.title}{#if matchedTitle}<span class="matched-title"> ({matchedTitle})</span>{/if}
+            {item.title}{#if matchedTitle}<span class="matched-title">({matchedTitle})</span>{/if}
         </span>
         <span class="meta" data-testid="home-assistant-result-meta">
             <Icon src={typeIcon} class="h-3.5 w-3.5 shrink-0 {category?.iconColor ?? ''}" />
@@ -260,6 +260,8 @@
     }
 
     .matched-title {
+        /* Svelte drops a leading space inside the span: keep the gap in CSS. */
+        margin-left: 0.3em;
         font-weight: 400;
         color: var(--color-surface-300);
     }

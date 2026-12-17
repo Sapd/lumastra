@@ -31,6 +31,7 @@ interface SearchTitleRow {
     type: string;
     title: string;
     matchedTitle?: string;
+    matchSource?: string;
 }
 interface StoredTitle {
     media_id: string;
@@ -121,8 +122,14 @@ export async function decorateSearchMatchedTitles<T extends SearchTitleRow>(
     query: string,
     access: MediaAccessBoundary,
 ): Promise<T[]> {
+    // A typo hit arrives naming the title it was closest to (the trigram pass
+    // knows it; the word match below cannot find a misspelling). Kept as the
+    // fallback when the word match names nothing.
+    const fuzzyTitles = new Map<string, string>();
     const clones = items.map((item) => {
         const response = { ...item };
+        if (item.matchSource === 'fuzzy' && item.matchedTitle)
+            fuzzyTitles.set(item.id, item.matchedTitle);
         delete response.matchedTitle;
         return response;
     });
@@ -157,7 +164,7 @@ export async function decorateSearchMatchedTitles<T extends SearchTitleRow>(
         logger.warn('Matched-title lookup failed; returning results undecorated', {
             error: error instanceof Error ? error.message : String(error),
         });
-        return clones;
+        return withFuzzyTitles(clones, fuzzyTitles);
     }
     const byId = new Map<string, string[]>();
     for (const row of titles)
@@ -172,5 +179,18 @@ export async function decorateSearchMatchedTitles<T extends SearchTitleRow>(
             selectMatchedTitle(response.title, query, matched);
         if (matchedTitle) response.matchedTitle = matchedTitle;
     }
-    return clones;
+    return withFuzzyTitles(clones, fuzzyTitles);
+}
+
+/** Name the closest title on typo hits the word match left unnamed. */
+function withFuzzyTitles<T extends SearchTitleRow>(
+    rows: T[],
+    fuzzyTitles: Map<string, string>,
+): T[] {
+    for (const row of rows) {
+        if (row.matchedTitle) continue;
+        const closest = secondaryTitle(fuzzyTitles.get(row.id), row.title);
+        if (closest) row.matchedTitle = closest;
+    }
+    return rows;
 }
