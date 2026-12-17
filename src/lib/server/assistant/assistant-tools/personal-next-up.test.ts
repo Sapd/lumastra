@@ -9,6 +9,7 @@ import { assistantTestUser } from './test-context.js';
 vi.mock('../../database/queries/series-progress.queries.js', () => ({
     listSeriesInProgress: vi.fn(),
     resolveSeriesProgress: vi.fn(),
+    listSeriesFollow: vi.fn(async () => new Map()),
 }));
 vi.mock('../../database/queries/recent-unwatched-episodes.queries.js', () => ({
     listRecentUnwatchedEpisodes: vi.fn(),
@@ -142,5 +143,27 @@ describe('loadPersonalNextUp', () => {
         const out = await loadPersonalNextUp(ctx());
         expect(out.continueWatching).toEqual([]);
         expect(out.newEpisodes).toHaveLength(1);
+    });
+
+    it('leaves out the new episodes of a series the user dropped', async () => {
+        const q = await import('../../database/queries/series-progress.queries.js');
+        vi.mocked(listSeriesInProgress).mockResolvedValue([]);
+        vi.mocked(q.listSeriesFollow).mockResolvedValueOnce(new Map([['s9', 'lapsed']]) as never);
+        vi.mocked(listRecentUnwatchedEpisodes).mockResolvedValue([
+            {
+                seriesId: 's9',
+                seriesTitle: 'Old Habit',
+                moreEpisodes: 0,
+                episodes: [ep('d1', true)],
+            },
+            {
+                seriesId: 's2',
+                seriesTitle: 'Fresh Show',
+                moreEpisodes: 0,
+                episodes: [ep('r1', true)],
+            },
+        ]);
+        const out = await loadPersonalNextUp(ctx());
+        expect(out.newEpisodes.map((e) => e.ref)).toEqual(['episode:r1']);
     });
 });

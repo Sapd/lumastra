@@ -14,6 +14,7 @@
  */
 
 import {
+    listSeriesFollow,
     listSeriesInProgress,
     resolveSeriesProgress,
 } from '../../database/queries/series-progress.queries.js';
@@ -113,8 +114,15 @@ export async function loadPersonalNextUp(ctx: AssistantToolContext): Promise<Per
             maxSeries: MAX_NEW + MAX_CONTINUE,
             maxEpisodesPerSeries: 1,
         });
+        // A series the user dropped (no watch in 90 days) is not one of "theirs".
+        const follow = await listSeriesFollow(ctx.sql, {
+            userId: ctx.userId,
+            access,
+            seriesIds: groups.map((g) => g.seriesId),
+        }).catch(() => null);
         for (const g of groups) {
             if (out.newEpisodes.length >= MAX_NEW) break;
+            if (follow?.get(g.seriesId) === 'lapsed') continue;
             const e = g.episodes[0];
             // Back catalogue that only arrived lately is not "new": it is no pick of its own.
             if (!e || !e.airedRecently || seen.has(e.id)) continue;
