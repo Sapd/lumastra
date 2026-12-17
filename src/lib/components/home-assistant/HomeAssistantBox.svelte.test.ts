@@ -13,7 +13,7 @@
  *
  * Example titles are invented.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantStreamHandlers, AssistantStreamPayload } from '$lib/api/ai';
 import type { HomeAssistantData } from '$lib/schemas/assistant-ui.js';
@@ -1120,19 +1120,30 @@ describe('search while typing', () => {
 });
 
 describe('modal: header, new conversation, history, retry, entry points', () => {
-    const HISTORY = {
-        data: {
-            messages: [
-                { role: 'user', content: 'Something cosy?', createdAt: '2026-12-16T20:00:00Z' },
-                {
-                    role: 'assistant',
-                    content: 'Try The Long Harbour.',
-                    createdAt: '2026-12-16T20:00:05Z',
-                },
-            ],
-        },
-        error: null,
-    };
+    const MINUTE = 60 * 1000;
+    /** A conversation whose last message was `minutesAgo` minutes ago. */
+    function historyFrom(minutesAgo: number) {
+        const last = Date.now() - minutesAgo * MINUTE;
+        return {
+            data: {
+                messages: [
+                    {
+                        role: 'user',
+                        content: 'Something cosy?',
+                        createdAt: new Date(last - 5000).toISOString(),
+                    },
+                    {
+                        role: 'assistant',
+                        content: 'Try The Long Harbour.',
+                        createdAt: new Date(last).toISOString(),
+                    },
+                ],
+            },
+            error: null,
+        };
+    }
+    // Still going: restored as it is.
+    const HISTORY = historyFrom(10);
 
     it('has no "Open full chat" link', async () => {
         render(HomeAssistantBox, { data });
@@ -1211,6 +1222,62 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
         await fireEvent.click(slotInput());
         await waitFor(() => expect(layer()).not.toBeNull());
         expect(getAssistantHistory).toHaveBeenCalledTimes(1);
+    });
+
+    describe('after a quiet gap', () => {
+        it('opens empty after two quiet hours, and Continue brings the earlier talk back', async () => {
+            getAssistantHistory.mockResolvedValue(historyFrom(3 * 60));
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            const dialog = await screen.findByRole('dialog');
+            const resume = await screen.findByTestId('home-assistant-continue-earlier');
+            expect(dialog.textContent).not.toContain('Try The Long Harbour.');
+            expect(screen.getByTestId('home-assistant-panel-chips')).toBeTruthy();
+
+            await fireEvent.click(resume);
+            await waitFor(() => expect(dialog.textContent).toContain('Try The Long Harbour.'));
+            expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
+            // Continuing sets no cutoff: the conversation simply goes on.
+            expect(localStorage.getItem('assistant:historyCutoff')).toBeNull();
+        });
+
+        it('the first new question leaves the earlier talk out, now and after a reload', async () => {
+            getAssistantHistory.mockResolvedValue(historyFrom(3 * 60));
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            await screen.findByTestId('home-assistant-continue-earlier');
+            const before = Date.now();
+
+            const chips = screen.getByTestId('home-assistant-panel-chips');
+            await fireEvent.click(within(chips).getByRole('button', { name: 'Surprise me' }));
+
+            await waitFor(() => expect(sent).toHaveLength(1));
+            // No earlier turns go to the model as context.
+            expect(sent[0].payload.history).toEqual([]);
+            const cutoff = localStorage.getItem('assistant:historyCutoff');
+            expect(cutoff).not.toBeNull();
+            expect(Date.parse(cutoff!)).toBeGreaterThanOrEqual(before - 1000);
+            expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
+        });
+
+        it('offers nothing to continue after a day', async () => {
+            getAssistantHistory.mockResolvedValue(historyFrom(25 * 60));
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            const dialog = await screen.findByRole('dialog');
+            await screen.findByTestId('home-assistant-panel-chips');
+            expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
+            expect(dialog.textContent).not.toContain('Try The Long Harbour.');
+        });
+
+        it('keeps a conversation that is still going', async () => {
+            getAssistantHistory.mockResolvedValue(historyFrom(90));
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            const dialog = await screen.findByRole('dialog');
+            await waitFor(() => expect(dialog.textContent).toContain('Try The Long Harbour.'));
+            expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
+        });
     });
 
     it('asks only for what came after the stored cutoff', async () => {

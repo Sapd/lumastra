@@ -13434,6 +13434,7 @@
     "home_assistant_placeholder": "Ask anything about your library…",
     "home_assistant_send": "Send",
     "home_assistant_close": "Close",
+    "home_assistant_continue_earlier": "Continue earlier conversation",
     "home_assistant_new_conversation": "New conversation",
     "home_assistant_new_confirm": "Start over?",
     "home_assistant_retry": "Try again",

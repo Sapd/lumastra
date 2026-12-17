@@ -40,7 +40,14 @@
     import { tick, untrack } from 'svelte';
     import { fade } from 'svelte/transition';
     import { page } from '$app/stores';
-    import { Icon, Sparkles, PaperAirplane, XMark, MagnifyingGlass } from 'svelte-hero-icons';
+    import {
+        Icon,
+        Sparkles,
+        PaperAirplane,
+        XMark,
+        MagnifyingGlass,
+        ArrowUturnLeft,
+    } from 'svelte-hero-icons';
     import {
         addRecentSearch,
         clearRecentSearches,
@@ -62,6 +69,7 @@
     import { Z } from '$lib/utils/z-index';
     import { registerSearchOverlay } from '$lib/stores/search-overlay.store';
     import BoxAnswer from './BoxAnswer.svelte';
+    import { gapDecision, lastMessageAt } from './conversation-gap';
     import AssistantUiBlocks from '$lib/components/ai-assistant/AssistantUiBlocks.svelte';
     import { BACKDROP_IN_MS, BACKDROP_OUT_MS, REDUCED_MS, panelIn, panelOut } from './box-motion';
     import * as contentApi from '$lib/api/content';
@@ -142,6 +150,17 @@
     let open = $state(false);
     let draft = $state('');
     let messages = $state<BoxMessage[]>([]);
+    /**
+     * A conversation set aside after a quiet gap (see conversation-gap.ts):
+     * "Continue earlier conversation" brings it back. Null when there is none
+     * or it is older than a day.
+     */
+    let earlier = $state<BoxMessage[] | null>(null);
+    /**
+     * Set when a quiet gap started a fresh conversation. The first question
+     * then sets the history cutoff, so a reload shows only the new one.
+     */
+    let freshStart = false;
     let waiting = $state(false);
     /** '' while thinking; a tool line while a tool runs. */
     let statusLine = $state('');
@@ -320,6 +339,10 @@
         openedFromSlot = fromSlot;
         motionSlot = fromSlot && slotInView() ? slotEl : null;
         placePanel();
+        // A page left open for hours: the conversation on screen is set aside too.
+        if (messages.length > 0 && !waiting && setAsideIfQuiet(messages).length === 0) {
+            clearConversation();
+        }
         open = true;
         await tick();
         panelInputEl?.focus();
@@ -348,13 +371,15 @@
                 cutoff ?? undefined,
             );
             if (error || !history?.messages?.length || messages.length > 0) return;
-            messages = history.messages.map((message) => ({
-                role: message.role,
-                content: message.content,
-                timestamp: new Date(message.createdAt),
-                recommendedMovies: [],
-                restored: true,
-            }));
+            messages = setAsideIfQuiet(
+                history.messages.map((message) => ({
+                    role: message.role,
+                    content: message.content,
+                    timestamp: new Date(message.createdAt),
+                    recommendedMovies: [],
+                    restored: true,
+                })),
+            );
             await tick();
             if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
         } catch {
@@ -406,22 +431,56 @@
         panelInputEl?.focus();
     }
 
-    function newConversation(): void {
-        if (waiting) return;
-        confirmingNew = false;
+    function clearConversation(): void {
         messages = [];
         liveBlocks = [];
         errorText = '';
         lastFailed = null;
-        draft = '';
         pinned = false;
         spacerHeight = 0;
-        // Stays cleared across reloads: the history call only returns what came after.
+    }
+
+    /** Hide what came before from the history call, across reloads. Nothing is deleted. */
+    function setHistoryCutoff(): void {
         try {
             localStorage.setItem(HISTORY_CUTOFF_KEY, new Date().toISOString());
         } catch {
             /* localStorage may be unavailable (private mode / quota): non-fatal */
         }
+    }
+
+    /**
+     * After a quiet gap the conversation is set aside (kept for "Continue
+     * earlier conversation" for a day) and an empty one is returned; else the
+     * list as it was.
+     */
+    function setAsideIfQuiet(list: BoxMessage[]): BoxMessage[] {
+        const decision = gapDecision(lastMessageAt(list), Date.now());
+        if (decision === 'continue') return list;
+        earlier = decision === 'fresh-resumable' ? list : null;
+        freshStart = true;
+        return [];
+    }
+
+    async function continueEarlier(): Promise<void> {
+        if (!earlier || waiting) return;
+        messages = earlier;
+        earlier = null;
+        freshStart = false;
+        await tick();
+        if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+        panelInputEl?.focus();
+    }
+
+    function newConversation(): void {
+        if (waiting) return;
+        confirmingNew = false;
+        clearConversation();
+        draft = '';
+        earlier = null;
+        freshStart = false;
+        // Stays cleared across reloads: the history call only returns what came after.
+        setHistoryCutoff();
         panelInputEl?.focus();
     }
 
@@ -644,6 +703,12 @@
         historyRequested = true;
         await openPanel(options.fromSlot === true);
 
+        // The first question after a quiet gap starts the new conversation for good.
+        if (freshStart) {
+            freshStart = false;
+            earlier = null;
+            setHistoryCutoff();
+        }
         const retrying = options.retry === true && messages.at(-1)?.role === 'user';
         const history = aiApi.assistantHistoryToSend(
             retrying ? messages.slice(0, -1) : messages,
@@ -1308,6 +1373,16 @@
                         onall={openAllResults}
                         onmovieclick={handleMovieClick} />
                 {:else if messages.length === 0 && !waiting && emptyReady}
+                    {#if earlier}
+                        <button
+                            type="button"
+                            class="continue-earlier"
+                            data-testid="home-assistant-continue-earlier"
+                            onclick={() => void continueEarlier()}>
+                            <Icon src={ArrowUturnLeft} class="h-3.5 w-3.5" aria-hidden="true" />
+                            {m.home_assistant_continue_earlier()}
+                        </button>
+                    {/if}
                     <p class="text-surface-400 text-sm">{m.home_assistant_empty()}</p>
                     <!-- The slot's chips sit under the panel, so the empty panel repeats them. -->
                     {#if data.chips.length > 0}
@@ -1750,6 +1825,30 @@
         align-items: center;
         justify-content: space-between;
         margin-bottom: 0.125rem;
+    }
+
+    .continue-earlier {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.375rem;
+        margin-bottom: 0.75rem;
+        padding: 0.25rem 0.625rem;
+        border-radius: 9999px;
+        border: 1px solid rgb(255 255 255 / 0.08);
+        background: rgb(255 255 255 / 0.03);
+        color: var(--color-primary-200);
+        font-size: 0.8125rem;
+        transition:
+            background-color 0.15s ease,
+            border-color 0.15s ease;
+    }
+    .continue-earlier:hover {
+        background: rgb(99 102 241 / 0.12);
+        border-color: rgb(99 102 241 / 0.35);
+    }
+    .continue-earlier:focus-visible {
+        outline: 2px solid rgb(129 140 248);
+        outline-offset: 2px;
     }
 
     .recent-title {
