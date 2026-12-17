@@ -809,7 +809,7 @@ describe('visible search process', () => {
         await answer(0, 'Found it.');
     });
 
-    it('shows cards above the status row without waiting for the text', async () => {
+    it('shows cards under the status row without waiting for the text', async () => {
         const waiting = await ask();
         sent[0].handlers.onUi?.({
             type: 'pending_action',
@@ -820,11 +820,56 @@ describe('visible search process', () => {
             expiresAt: Date.now() + 300_000,
         });
         const live = await screen.findByTestId('home-assistant-live-blocks');
+        // Under the status (and later the text): arriving cards never move the
+        // line being read.
         expect(
-            live.compareDocumentPosition(waiting) & Node.DOCUMENT_POSITION_FOLLOWING,
+            waiting.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING,
         ).toBeTruthy();
         expect(live.textContent).toContain('Request Dawn (2024)');
         await answer(0, 'Please confirm.');
+    });
+});
+
+describe('streaming answer', () => {
+    async function ask() {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        return screen.findByTestId('home-assistant-waiting');
+    }
+
+    it('turns a title into a link the moment its reference is complete', async () => {
+        const waiting = await ask();
+        sent[0].handlers.onText?.('Tonight try [Harbour Ni');
+        await waitFor(() => expect(waiting.textContent).toContain('Tonight try Harbour Ni'));
+        expect(waiting.textContent).not.toContain('[');
+        expect(waiting.querySelector('a')).toBeNull();
+
+        sent[0].handlers.onText?.('ght](ref:11:movie) and more');
+        await waitFor(() => expect(waiting.querySelector('a[data-ref="11:movie"]')).not.toBeNull());
+        expect(waiting.textContent).not.toContain('ref:');
+        await answer(0, 'Tonight try [Harbour Night](ref:11:movie) and more');
+        expect(
+            screen.getByTestId('box-answer').querySelector('a[data-ref="11:movie"]'),
+        ).not.toBeNull();
+    });
+
+    it('keeps cards that arrive while the text streams under the text', async () => {
+        const waiting = await ask();
+        sent[0].handlers.onText?.('Two picks for tonight.');
+        sent[0].handlers.onUi?.({
+            type: 'pending_action',
+            id: 'action-3',
+            kind: 'create_request',
+            summary: 'Request Dawn (2024)',
+            display: { titles: ['Dawn (2024)'] },
+            expiresAt: Date.now() + 300_000,
+        });
+        const live = await screen.findByTestId('home-assistant-live-blocks');
+        const text = waiting.querySelector('[data-streaming-answer]') as HTMLElement;
+        expect(text.textContent).toContain('Two picks for tonight.');
+        expect(text.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        await answer(0, 'Two picks for tonight.');
     });
 });
 

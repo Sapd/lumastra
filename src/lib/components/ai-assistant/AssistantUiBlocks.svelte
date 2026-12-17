@@ -26,6 +26,12 @@
         blocks: readonly AssistantUiBlock[];
         /** Card groups are shown here; pass false where a rail already shows them. */
         showCards?: boolean;
+        /**
+         * 'rail' (default): the full cards with their action button. 'tile':
+         * compact poster tiles in a narrow rail, details on hover/focus (the
+         * homepage box, where the cards sit under the text being read).
+         */
+        cardVariant?: 'rail' | 'tile';
         hasRequestPermission?: boolean;
         /** Whether follow-up chips can be clicked (not while an answer is streaming). */
         interactive?: boolean;
@@ -37,6 +43,7 @@
     let {
         blocks,
         showCards = true,
+        cardVariant = 'rail',
         hasRequestPermission = true,
         interactive = true,
         onfollowup,
@@ -56,19 +63,35 @@
                 {#if block.title}
                     <h3 class="text-sm font-semibold text-surface-200 mb-2">{block.title}</h3>
                 {/if}
-                <div
-                    class={block.layout === 'list'
-                        ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2'
-                        : 'flex gap-2 overflow-x-auto pb-2'}>
-                    {#each block.items as movie, movieIndex (cardKey(movie, movieIndex))}
-                        <AssistantRecommendationCard
-                            {movie}
-                            {hasRequestPermission}
-                            {onplay}
-                            {onrequest}
-                            onclick={onmovieclick} />
-                    {/each}
-                </div>
+                {#if cardVariant === 'tile'}
+                    <div class="tile-rail" data-testid="assistant-tile-rail">
+                        {#each block.items as movie, movieIndex (cardKey(movie, movieIndex))}
+                            <div class="tile-slot">
+                                <AssistantRecommendationCard
+                                    {movie}
+                                    variant="tile"
+                                    {hasRequestPermission}
+                                    {onplay}
+                                    {onrequest}
+                                    onclick={onmovieclick} />
+                            </div>
+                        {/each}
+                    </div>
+                {:else}
+                    <div
+                        class={block.layout === 'list'
+                            ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2'
+                            : 'flex gap-2 overflow-x-auto pb-2'}>
+                        {#each block.items as movie, movieIndex (cardKey(movie, movieIndex))}
+                            <AssistantRecommendationCard
+                                {movie}
+                                {hasRequestPermission}
+                                {onplay}
+                                {onrequest}
+                                onclick={onmovieclick} />
+                        {/each}
+                    </div>
+                {/if}
             </section>
         {/if}
     {:else if block.type === 'guide'}
@@ -114,3 +137,22 @@
         </div>
     {/if}
 {/each}
+
+<style>
+    /* Narrow posters in one scrolling row; each slot has a fixed width and the
+       tile a fixed 2:3 poster, so loading images never change the height. */
+    .tile-rail {
+        display: flex;
+        gap: 0.625rem;
+        overflow-x: auto;
+        padding-bottom: 0.375rem;
+        scroll-snap-type: x proximity;
+        scrollbar-width: thin;
+    }
+
+    .tile-slot {
+        flex: none;
+        width: 7.25rem;
+        scroll-snap-align: start;
+    }
+</style>

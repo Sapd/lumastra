@@ -261,12 +261,29 @@ export function resolveMovieByRef<
 }
 
 export function linkifyTitles(html: string, movies: ReadonlyArray<{ title: string }>): string {
-    if (!movies || movies.length === 0) return html;
+    return linkifyTitlesOnce(html, movies, new Set()).html;
+}
+
+/**
+ * {@link linkifyTitles} for text rendered in parts (one paragraph at a time):
+ * titles whose index is in `alreadyLinked` are skipped, and the indexes linked
+ * here are returned, so each title is still linked only at its first mention.
+ */
+export function linkifyTitlesOnce(
+    html: string,
+    movies: ReadonlyArray<{ title: string }>,
+    alreadyLinked: ReadonlySet<number>,
+): { html: string; linked: number[] } {
+    const linked: number[] = [];
+    if (!movies || movies.length === 0) return { html, linked };
     let result = html;
     movies.forEach((movie, index) => {
+        if (alreadyLinked.has(index)) return;
         const needle = escapeHtml((movie.title ?? '').trim());
         if (needle.length < 2) return;
-        result = wrapFirstPlainOccurrence(result, needle, index);
+        const next = wrapFirstPlainOccurrence(result, needle, index);
+        if (next !== result) linked.push(index);
+        result = next;
     });
-    return result;
+    return { html: result, linked };
 }

@@ -53,7 +53,7 @@
     import { resolveRequestUrl } from '$lib/utils/request-url';
     import { trapFocus } from '$lib/utils/focus-trap';
     import { Z } from '$lib/utils/z-index';
-    import AssistantMessage from '$lib/components/ai-assistant/AssistantMessage.svelte';
+    import BoxAnswer from './BoxAnswer.svelte';
     import AssistantUiBlocks from '$lib/components/ai-assistant/AssistantUiBlocks.svelte';
     import { BACKDROP_IN_MS, BACKDROP_OUT_MS, REDUCED_MS, panelIn, panelOut } from './box-motion';
     import * as contentApi from '$lib/api/content';
@@ -119,6 +119,8 @@
         uiBlocks?: AssistantUiBlock[];
         /** The cards were already on screen while the answer was coming. */
         blocksShownLive?: boolean;
+        /** The text was on screen while it streamed: it replaces it without an entrance. */
+        streamed?: boolean;
     };
 
     let open = $state(false);
@@ -314,11 +316,101 @@
         }
     }
 
-    function scrollToEnd(): void {
+    /**
+     * The titles an answer can link to: the ones the server recommended, or
+     * the cards shown with it (while streaming, the cards that arrived so far).
+     */
+    function answerMovies(
+        recommended: readonly RecommendedMovie[] | undefined,
+        blocks: readonly AssistantUiBlock[] | undefined,
+    ): RecommendedMovie[] {
+        if (recommended && recommended.length > 0) return [...recommended];
+        return (blocks ?? []).flatMap((block) => (block.type === 'cards' ? block.items : []));
+    }
+
+    /** Empty room under the latest turn, so its question can sit at the top. */
+    let spacerHeight = $state(0);
+    let spacerEl = $state<HTMLElement>();
+    /** The reader scrolled since the question was pinned: stop following the text. */
+    let readerScrolled = false;
+
+    function latestQuestion(): HTMLElement | null {
+        const all = scrollEl?.querySelectorAll<HTMLElement>('.box-question');
+        return all && all.length > 0 ? all[all.length - 1] : null;
+    }
+
+    /**
+     * Room under the latest turn: enough that its question can sit at the top
+     * of the panel while the answer grows below it, and none once the answer
+     * fills the panel. The spacer's own top does not depend on its height.
+     */
+    function updateSpacer(): void {
+        const question = latestQuestion();
+        if (!scrollEl || !spacerEl || !question) {
+            spacerHeight = 0;
+            return;
+        }
+        const turnHeight = spacerEl.offsetTop - question.offsetTop;
+        spacerHeight = Math.max(0, scrollEl.clientHeight - turnHeight - 12);
+    }
+
+    /**
+     * A new turn: its question moves to the top of the panel and the answer
+     * grows down from there, so nothing has to scroll while it is read.
+     */
+    function pinLatestQuestion(): void {
+        readerScrolled = false;
         void tick().then(() => {
-            if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+            updateSpacer();
+            const question = latestQuestion();
+            if (!scrollEl || !question) return;
+            scrollEl.scrollTo({
+                top: Math.max(0, question.offsetTop - 8),
+                behavior: reducedMotion ? 'auto' : 'smooth',
+            });
         });
     }
+
+    /**
+     * Keep the newest line of a long answer in view while it streams, unless
+     * the reader scrolled. Cards below the text are never scrolled to.
+     */
+    function followText(): void {
+        if (readerScrolled) return;
+        void tick().then(() => {
+            updateSpacer();
+            const text = scrollEl?.querySelector<HTMLElement>('[data-streaming-answer]');
+            if (!scrollEl || !text) return;
+            const bottom = text.offsetTop + text.offsetHeight;
+            const visibleBottom = scrollEl.scrollTop + scrollEl.clientHeight;
+            if (bottom > visibleBottom - 16)
+                scrollEl.scrollTop = bottom - scrollEl.clientHeight + 24;
+        });
+    }
+
+    function noteReaderScroll(): void {
+        if (waiting) readerScrolled = true;
+    }
+
+    /** Wheel or touch scrolling while an answer streams means the reader took over. */
+    $effect(() => {
+        const el = scrollEl;
+        if (!el) return;
+        el.addEventListener('wheel', noteReaderScroll, { passive: true });
+        el.addEventListener('touchmove', noteReaderScroll, { passive: true });
+        return () => {
+            el.removeEventListener('wheel', noteReaderScroll);
+            el.removeEventListener('touchmove', noteReaderScroll);
+        };
+    });
+
+    /** Cards and text that arrive change the turn's height: keep the room right. */
+    $effect(() => {
+        void messages.length;
+        void liveBlocks.length;
+        void waiting;
+        void tick().then(updateSpacer);
+    });
 
     function handleBlock(block: AssistantUiBlock): void {
         // Asked for directly ("play X"): the server marks it `auto`, and only
@@ -335,7 +427,7 @@
             return;
         }
         liveBlocks = [...liveBlocks, block];
-        scrollToEnd();
+        void tick().then(updateSpacer);
     }
 
     /**
@@ -360,7 +452,7 @@
         clearSteps();
         streamingText = '';
         liveBlocks = [];
-        scrollToEnd();
+        pinLatestQuestion();
 
         abortController = new AbortController();
         let finished = false;
@@ -383,7 +475,7 @@
                         // The answer is coming: the search is over.
                         clearSteps();
                         streamingText += delta;
-                        scrollToEnd();
+                        followText();
                     },
                     onUi: handleBlock,
                     onDone: (done) => {
@@ -405,6 +497,7 @@
                                 timestamp: new Date(),
                                 recommendedMovies: movies,
                                 blocksShownLive: liveShown,
+                                streamed: streamingText.length > 0,
                                 uiBlocks:
                                     hasCards || movies.length === 0
                                         ? blocks
@@ -418,6 +511,11 @@
                                           ],
                             },
                         ];
+                        // The finished answer takes the streamed one's place in
+                        // the same update: no frame shows both.
+                        waiting = false;
+                        streamingText = '';
+                        liveBlocks = [];
                     },
                     onError: (err) => {
                         finished = true;
@@ -439,7 +537,7 @@
             streamingText = '';
             liveBlocks = [];
             abortController = null;
-            scrollToEnd();
+            void tick().then(updateSpacer);
         }
     }
 
@@ -458,7 +556,7 @@
             { role: 'assistant', content: chip.answer, timestamp: now, uiBlocks: chip.ui },
         ];
         errorText = '';
-        scrollToEnd();
+        pinLatestQuestion();
     }
 
     /** A click on a chip: answered ones show at once, the others start a question. */
@@ -949,46 +1047,46 @@
                 {/if}
 
                 {#each messages as message, messageIndex (messageIndex)}
-                    <div class="panel-enter">
-                        <AssistantMessage
-                            {message}
-                            username={$page.data?.user?.username}
-                            {chatbotName}
-                            onmovieClick={handleMovieClick} />
-                    </div>
-                    {#if message.uiBlocks?.length}
-                        <div class="panel-blocks" class:panel-enter={!message.blocksShownLive}>
-                            <AssistantUiBlocks
-                                blocks={message.uiBlocks}
-                                {hasRequestPermission}
-                                interactive={!waiting && messageIndex === lastAssistantIndex}
-                                onfollowup={(text) => void send(text, 'chip')}
-                                onplay={handlePlay}
-                                onrequest={handleRequest}
+                    {#if message.role === 'user'}
+                        <p class="box-question panel-enter">
+                            {message.content}
+                        </p>
+                    {:else}
+                        <div class:panel-enter={!message.streamed}>
+                            <BoxAnswer
+                                content={message.content}
+                                movies={answerMovies(message.recommendedMovies, message.uiBlocks)}
                                 onmovieclick={handleMovieClick} />
                         </div>
+                        {#if message.uiBlocks?.length}
+                            <div class="panel-blocks" class:panel-enter={!message.blocksShownLive}>
+                                <AssistantUiBlocks
+                                    blocks={message.uiBlocks}
+                                    cardVariant="tile"
+                                    {hasRequestPermission}
+                                    interactive={!waiting && messageIndex === lastAssistantIndex}
+                                    onfollowup={(text) => void send(text, 'chip')}
+                                    onplay={handlePlay}
+                                    onrequest={handleRequest}
+                                    onmovieclick={handleMovieClick} />
+                            </div>
+                        {/if}
                     {/if}
                 {/each}
 
                 {#if waiting}
-                    {#if liveBlocks.length > 0}
-                        <!-- Cards show as they arrive, above the status row, without waiting for text. -->
-                        <div
-                            class="panel-blocks panel-enter"
-                            data-testid="home-assistant-live-blocks">
-                            <AssistantUiBlocks
-                                blocks={liveBlocks}
-                                {hasRequestPermission}
-                                interactive={false}
-                                onplay={handlePlay}
-                                onrequest={handleRequest}
-                                onmovieclick={handleMovieClick} />
-                        </div>
-                    {/if}
-                    <!-- Announced once when it settles, not token by token. -->
+                    <!-- The answer takes the place it will keep: text (or the search
+                         steps) first, cards under it, so arriving cards never move
+                         the line being read. Announced once when it settles. -->
                     <div class="panel-waiting" role="status" data-testid="home-assistant-waiting">
                         {#if streamingText}
-                            <p class="whitespace-pre-wrap break-words">{streamingText}</p>
+                            <div data-streaming-answer>
+                                <BoxAnswer
+                                    content={streamingText}
+                                    movies={answerMovies(undefined, liveBlocks)}
+                                    streaming
+                                    onmovieclick={handleMovieClick} />
+                            </div>
                         {:else}
                             <div class="panel-status" data-testid="home-assistant-status">
                                 {#if doneSteps.length > 0}
@@ -1010,10 +1108,32 @@
                             </div>
                         {/if}
                     </div>
+                    {#if liveBlocks.length > 0}
+                        <div
+                            class="panel-blocks panel-enter"
+                            data-testid="home-assistant-live-blocks">
+                            <AssistantUiBlocks
+                                blocks={liveBlocks}
+                                cardVariant="tile"
+                                {hasRequestPermission}
+                                interactive={false}
+                                onplay={handlePlay}
+                                onrequest={handleRequest}
+                                onmovieclick={handleMovieClick} />
+                        </div>
+                    {/if}
                 {/if}
 
                 {#if errorText}
                     <p class="text-warning-400 text-sm" role="alert">{errorText}</p>
+                {/if}
+                {#if messages.length > 0 || waiting}
+                    <div
+                        class="turn-spacer"
+                        bind:this={spacerEl}
+                        style:height="{spacerHeight}px"
+                        aria-hidden="true">
+                    </div>
                 {/if}
             </div>
 
@@ -1216,12 +1336,38 @@
     }
 
     .panel-scroll {
+        /* Offsets of the question and the spacer are measured against it. */
+        position: relative;
         flex: 1;
         min-height: 0;
         overflow-y: auto;
+        overflow-anchor: none;
         display: flex;
         flex-direction: column;
-        gap: 0.75rem;
+        gap: 0.875rem;
+    }
+
+    /* The question of a turn: a compact pill on the right. */
+    .box-question {
+        align-self: flex-end;
+        max-width: min(80%, 36rem);
+        margin: 0.5rem 0 0.125rem;
+        padding: 0.5rem 0.875rem;
+        border-radius: 1.125rem 1.125rem 0.375rem 1.125rem;
+        background: var(--color-surface-700);
+        color: var(--color-surface-50);
+        font-size: 0.9375rem;
+        line-height: 1.45;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    .box-question:first-child {
+        margin-top: 0;
+    }
+
+    .turn-spacer {
+        flex: none;
     }
 
     .panel-chips {
