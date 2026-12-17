@@ -583,7 +583,7 @@ export async function searchMediaByTitle(
               ${buildLibraryAccessFilter(sql, access.library)}
               ${buildAgeRatingFilter(sql, access.age)}
             ORDER BY
-                (mi.title ILIKE ${`%${title}%`} OR mi.original_title ILIKE ${`%${title}%`} OR mi.english_title ILIKE ${`%${title}%`}) DESC,
+                COALESCE(mi.title ILIKE ${`%${title}%`} OR mi.original_title ILIKE ${`%${title}%`} OR mi.english_title ILIKE ${`%${title}%`}, false) DESC,
                 GREATEST(similarity(mi.title, ${title}), similarity(COALESCE(mi.original_title, ''), ${title}), similarity(COALESCE(mi.english_title, ''), ${title})) DESC,
                 ${bestScoreExpr(sql)} DESC NULLS LAST
             LIMIT ${limit}
@@ -620,7 +620,7 @@ export async function searchMediaByTitle(
           ${buildLibraryAccessFilter(sql, access.library)}
           ${buildAgeRatingFilter(sql, access.age)}
         ORDER BY
-            (mi.title ILIKE ${`%${title}%`} OR mi.original_title ILIKE ${`%${title}%`} OR mi.english_title ILIKE ${`%${title}%`}) DESC,
+            COALESCE(mi.title ILIKE ${`%${title}%`} OR mi.original_title ILIKE ${`%${title}%`} OR mi.english_title ILIKE ${`%${title}%`}, false) DESC,
             GREATEST(similarity(mi.title, ${title}), similarity(COALESCE(mi.original_title, ''), ${title}), similarity(COALESCE(mi.english_title, ''), ${title})) DESC,
             ${bestScoreExpr(sql)} DESC NULLS LAST
         LIMIT ${limit}

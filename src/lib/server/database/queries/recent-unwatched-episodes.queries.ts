@@ -39,12 +39,17 @@ export interface RecentUnwatchedEpisode {
     premiereDate: string | null;
     /** `YYYY-MM-DD`: when the file came into the library. */
     addedDate: string | null;
+    /**
+     * Aired inside the window. False = back catalogue: it aired earlier and was
+     * only added to the library recently (a re-import, a newly added season).
+     */
+    airedRecently: boolean;
 }
 
 export interface RecentUnwatchedSeries {
     seriesId: string;
     seriesTitle: string;
-    /** Newest first, at most `maxEpisodesPerSeries`. */
+    /** Freshly aired first, then back catalogue; newest first inside each. At most `maxEpisodesPerSeries`. */
     episodes: RecentUnwatchedEpisode[];
     /** Episodes beyond the cap. */
     moreEpisodes: number;
@@ -71,6 +76,7 @@ interface Row {
     runtime_seconds: number | null;
     premiere_date: Date | string | null;
     added_at: Date | string | null;
+    aired_recently: boolean;
     series_rank: number | string;
     ep_rank: number | string;
     ep_total: number | string;
@@ -108,6 +114,8 @@ export async function listRecentUnwatchedEpisodes(
                    ep.runtime_seconds,
                    ep.premiere_date,
                    COALESCE(ep.library_added_at, ep.created_at) AS added_at,
+                   COALESCE(ep.premiere_date >= (CURRENT_DATE - ${windowDays}::int)
+                            AND ep.premiere_date <= CURRENT_DATE, false) AS aired_recently,
                    GREATEST(
                        COALESCE(ep.premiere_date::timestamptz, 'epoch'::timestamptz),
                        COALESCE(ep.library_added_at, ep.created_at, 'epoch'::timestamptz)
@@ -149,21 +157,29 @@ export async function listRecentUnwatchedEpisodes(
               )
         ),
         with_series_newest AS (
-            SELECT c.*, MAX(c.newest_at) OVER (PARTITION BY c.series_id) AS series_newest_at
+            SELECT c.*,
+                   MAX(c.newest_at) OVER (PARTITION BY c.series_id) AS series_newest_at,
+                   -- Latest air date among the freshly aired episodes (NULL when the
+                   -- series only has back catalogue): freshly aired series go first.
+                   MAX(CASE WHEN c.aired_recently THEN c.premiere_date END)
+                       OVER (PARTITION BY c.series_id) AS series_aired_at
             FROM candidates c
         ),
         ranked AS (
             SELECT c.*,
                    ROW_NUMBER() OVER (
                        PARTITION BY c.series_id
-                       ORDER BY c.newest_at DESC, c.season_number DESC, c.episode_number DESC
+                       ORDER BY c.aired_recently DESC, c.newest_at DESC,
+                                c.season_number DESC, c.episode_number DESC
                    ) AS ep_rank,
                    COUNT(*) OVER (PARTITION BY c.series_id) AS ep_total,
-                   DENSE_RANK() OVER (ORDER BY c.series_newest_at DESC, c.series_id) AS series_rank
+                   DENSE_RANK() OVER (
+                       ORDER BY c.series_aired_at DESC NULLS LAST, c.series_newest_at DESC, c.series_id
+                   ) AS series_rank
             FROM with_series_newest c
         )
         SELECT id, series_id, series_title, season_number, episode_number, title, overview,
-               runtime_seconds, premiere_date, added_at, series_rank, ep_rank, ep_total
+               runtime_seconds, premiere_date, added_at, aired_recently, series_rank, ep_rank, ep_total
         FROM ranked
         WHERE series_rank <= ${maxSeries}::int AND ep_rank <= ${maxEpisodes}::int
         ORDER BY series_rank, ep_rank
@@ -190,6 +206,7 @@ export async function listRecentUnwatchedEpisodes(
             runtimeSeconds: row.runtime_seconds != null ? Number(row.runtime_seconds) : null,
             premiereDate: isoDay(row.premiere_date),
             addedDate: isoDay(row.added_at),
+            airedRecently: row.aired_recently === true,
         });
     }
     return [...bySeries.values()];

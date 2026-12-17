@@ -196,6 +196,38 @@ describe('Assistant RAG Queries', () => {
             expect(result[0]?.primary_ext_id ?? null).toBeNull();
         });
 
+        it('ranks the lexical title match first although a similar title has no English title', async () => {
+            // Regression: `ILIKE OR ILIKE OR ILIKE` is NULL (not false) for a row whose
+            // english_title is NULL, and ORDER BY ... DESC sorts NULL first, so the
+            // shorter similar title beat the exact one.
+            const exact = createTestMediaItem({
+                media_type: 'tv',
+                title: 'Harbor Light: Return',
+                original_title: 'Harbor Light: Return',
+                has_files: true,
+            });
+            const similar = createTestMediaItem({
+                media_type: 'tv',
+                title: 'Return',
+                original_title: 'Return',
+                has_files: true,
+            });
+            await insertTestMediaItem(sql, exact);
+            await insertTestMediaItem(sql, similar);
+            await sql`UPDATE media_items SET english_title = NULL WHERE id IN (${exact.id}::uuid, ${similar.id}::uuid)`;
+
+            for (const year of [undefined, exact.year ?? undefined]) {
+                const result = await searchMediaByTitle(sql, {
+                    title: 'Harbor Light: Return',
+                    ...(year ? { year } : {}),
+                    mediaTypes: ['tv'],
+                    limit: 5,
+                    access: unrestrictedAccess(),
+                });
+                expect(result[0]?.title).toBe('Harbor Light: Return');
+            }
+        });
+
         it('returns the original and English titles next to the title (for name matching)', async () => {
             const media = createTestMediaItem({
                 media_type: 'movie',

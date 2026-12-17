@@ -19,9 +19,15 @@ vi.mock('../../database/queries/assistant-rag.queries.js', () => ({
 vi.mock('../../database/queries/user-ratings.queries.js', () => ({
     getUserRatingsFullMetadata: { all: vi.fn() },
 }));
+vi.mock('../../database/queries/user-watch-history.queries.js', () => ({
+    getRecentWatchedWithTitles: { all: vi.fn() },
+}));
+vi.mock('./personal-next-up.js', () => ({ loadPersonalNextUp: vi.fn() }));
 
 import { findRelevantMediaByVector } from '../../database/queries/assistant-rag.queries.js';
 import { getUserRatingsFullMetadata } from '../../database/queries/user-ratings.queries.js';
+import { getRecentWatchedWithTitles } from '../../database/queries/user-watch-history.queries.js';
+import { loadPersonalNextUp } from './personal-next-up.js';
 import { assistantTestUser } from './test-context.js';
 
 function makeCtx(embedSpy?: (t: string) => Promise<string>): AssistantToolContext {
@@ -63,7 +69,15 @@ const candidates = [
 ] as unknown as AssistantMovieSimilarityRow[];
 
 describe('getRecommendationsTool', () => {
-    beforeEach(() => vi.clearAllMocks());
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(getRecentWatchedWithTitles.all).mockResolvedValue([]);
+        vi.mocked(loadPersonalNextUp).mockResolvedValue({
+            continueWatching: [],
+            newEpisodes: [],
+            rows: [],
+        });
+    });
 
     it('seeds the search from the user taste and excludes already-rated titles', async () => {
         const embed = vi.fn(async (_t: string) => '[0,0]');
@@ -115,5 +129,48 @@ describe('getRecommendationsTool', () => {
         vi.mocked(findRelevantMediaByVector).mockResolvedValue([]);
         await getRecommendationsTool.execute({ includeWatched: true }, makeCtx());
         expect(vi.mocked(findRelevantMediaByVector).mock.calls[0][1].excludeWatched).toBe(false);
+    });
+
+    it('seeds the search from the watch history when there are no ratings', async () => {
+        const embed = vi.fn(async (_t: string) => '[0,0]');
+        vi.mocked(getUserRatingsFullMetadata.all).mockResolvedValue([]);
+        vi.mocked(getRecentWatchedWithTitles.all).mockResolvedValue([
+            { title: 'Quiet Orchard', tmdb_id: '1', media_type: 'tv', watched_at: new Date() },
+        ] as never);
+        vi.mocked(findRelevantMediaByVector).mockResolvedValue([candidates[1]]);
+        await getRecommendationsTool.execute({}, makeCtx(embed));
+        expect(embed.mock.calls[0][0]).toContain('Quiet Orchard');
+    });
+
+    it('puts the next-up episodes of the user first, with their cards and a lead-with-them note', async () => {
+        vi.mocked(getUserRatingsFullMetadata.all).mockResolvedValue([]);
+        vi.mocked(findRelevantMediaByVector).mockResolvedValue([candidates[1]]);
+        const episodeRow = {
+            media_id: 's1',
+            media_type: 'tv',
+            title: 'Moon Dock',
+            episode: { id: 'e1', seasonNumber: 2, episodeNumber: 5, title: 'Tide' },
+        };
+        vi.mocked(loadPersonalNextUp).mockResolvedValue({
+            continueWatching: [{ ref: 'episode:e1', series: 'Moon Dock', code: 'S02E05' }],
+            newEpisodes: [],
+            rows: [episodeRow as never],
+        });
+        const result = await getRecommendationsTool.execute({}, makeCtx());
+        const out = JSON.parse(result.summaryForModel) as {
+            forYou: { continueWatching: { code: string }[] };
+            forYouNote: string;
+        };
+        expect(out.forYou.continueWatching[0].code).toBe('S02E05');
+        expect(out.forYouNote).toContain('FIRST');
+        expect(Object.keys(JSON.parse(result.summaryForModel))[0]).toBe('forYou');
+        expect(result.media?.map((m) => m.title)).toEqual(['Moon Dock', 'Collateral']);
+    });
+
+    it('does not read next-up for a mood request', async () => {
+        vi.mocked(getUserRatingsFullMetadata.all).mockResolvedValue([]);
+        vi.mocked(findRelevantMediaByVector).mockResolvedValue([]);
+        await getRecommendationsTool.execute({ mood: 'cozy' }, makeCtx());
+        expect(loadPersonalNextUp).not.toHaveBeenCalled();
     });
 });

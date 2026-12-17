@@ -527,6 +527,7 @@ describe('get_upcoming_releases — recently released, unwatched (onlyMyShows)',
                     runtimeSeconds: 2700,
                     premiereDate: '2026-12-14',
                     addedDate: '2026-12-15',
+                    airedRecently: true,
                 },
             ],
         },
@@ -570,6 +571,70 @@ describe('get_upcoming_releases — recently released, unwatched (onlyMyShows)',
         expect(String(out.note ?? out.recentNote)).toContain('ALREADY out');
         expect(res.media).toHaveLength(1);
         expect(res.media?.[0].episode?.id).toBe('ep-recent-1');
+    });
+
+    it('marks back catalogue for the model and gives only freshly aired episodes cards, two per series', async () => {
+        const ep = (id: string, n: number, fresh: boolean) => ({
+            id,
+            seasonNumber: 1,
+            episodeNumber: n,
+            title: `Ep ${n}`,
+            overview: null,
+            runtimeSeconds: 1800,
+            premiereDate: fresh ? '2026-12-15' : '2020-01-01',
+            addedDate: '2026-12-16',
+            airedRecently: fresh,
+        });
+        vi.mocked(listRecentUnwatchedEpisodes).mockResolvedValue([
+            {
+                seriesId: SERIES_A,
+                seriesTitle: 'Fresh Show',
+                moreEpisodes: 0,
+                episodes: [ep('f1', 1, true), ep('f2', 2, true), ep('f3', 3, true)],
+            },
+            {
+                seriesId: SERIES_B,
+                seriesTitle: 'Archive Show',
+                moreEpisodes: 0,
+                episodes: [ep('a1', 1, false), ep('a2', 2, false)],
+            },
+        ]);
+        const res = await getUpcomingReleasesTool.execute({ onlyMyShows: true }, makeCtx());
+        const out = parse(res.summaryForModel) as {
+            recentlyNew: { series: { episodes: { backCatalogue?: true }[] }[] };
+        };
+        expect(out.recentlyNew.series[0].episodes.some((e) => e.backCatalogue)).toBe(false);
+        expect(out.recentlyNew.series[1].episodes.every((e) => e.backCatalogue === true)).toBe(
+            true,
+        );
+        expect(res.media?.map((m) => m.episode?.id)).toEqual(['f1', 'f2']);
+    });
+
+    it('falls back to a few back-catalogue cards only when nothing aired lately', async () => {
+        const archive = (seriesId: string, title: string, id: string) => ({
+            seriesId,
+            seriesTitle: title,
+            moreEpisodes: 0,
+            episodes: [
+                {
+                    id,
+                    seasonNumber: 1,
+                    episodeNumber: 1,
+                    title: 'Old',
+                    overview: null,
+                    runtimeSeconds: null,
+                    premiereDate: '2020-01-01',
+                    addedDate: '2026-12-16',
+                    airedRecently: false,
+                },
+            ],
+        });
+        vi.mocked(listRecentUnwatchedEpisodes).mockResolvedValue([
+            archive(SERIES_A, 'One', 'x1'),
+            archive(SERIES_B, 'Two', 'x2'),
+        ]);
+        const res = await getUpcomingReleasesTool.execute({ onlyMyShows: true }, makeCtx());
+        expect(res.media?.map((m) => m.episode?.id)).toEqual(['x1', 'x2']);
     });
 
     it('still returns the recent part when nothing is upcoming', async () => {

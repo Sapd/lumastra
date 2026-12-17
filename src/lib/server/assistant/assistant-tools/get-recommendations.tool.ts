@@ -22,14 +22,46 @@ import {
     type AssistantMovieRow,
 } from '../../database/queries/assistant-rag.queries.js';
 import { getUserRatingsFullMetadata } from '../../database/queries/user-ratings.queries.js';
+import { getRecentWatchedWithTitles } from '../../database/queries/user-watch-history.queries.js';
 import { searchAccessBoundary } from '../../utils/search-access-context.js';
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
 import { summarizeMediaForModel } from './media-summary.js';
 import { markKeywordFallback, tryEmbed } from './embedding-fallback.js';
 import { findMediaTool } from './find-media.tool.js';
+import { loadPersonalNextUp, type PersonalNextUp } from './personal-next-up.js';
 
 const DEFAULT_LIMIT = 8;
 const LIKED_RATING_MIN = 7;
+const WATCHED_SEED_LIMIT = 8;
+
+const NEXT_UP_NOTE =
+    'forYou = what this user can pick up now: continueWatching (next episode of a series in progress) and newEpisodes (just aired in a series they follow). Answer with them FIRST, one line each, then at most two of the other picks. Do not call other search tools.';
+
+/** Add the user's own next-up items (and their cards) to a recommendations result. */
+function withNextUp(
+    result: AssistantToolExecuteResult,
+    nextUp: PersonalNextUp,
+): AssistantToolExecuteResult {
+    if (nextUp.rows.length === 0) return result;
+    let summaryForModel = result.summaryForModel;
+    try {
+        const parsed: unknown = JSON.parse(result.summaryForModel);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            // First in the JSON, so it is the first thing the model reads.
+            summaryForModel = JSON.stringify({
+                forYou: {
+                    continueWatching: nextUp.continueWatching,
+                    newEpisodes: nextUp.newEpisodes,
+                },
+                forYouNote: NEXT_UP_NOTE,
+                ...parsed,
+            });
+        }
+    } catch {
+        return result;
+    }
+    return { ...result, summaryForModel, media: [...nextUp.rows, ...(result.media ?? [])] };
+}
 
 export const getRecommendationsTool: AssistantTool<GetRecommendationsArgs> = {
     name: ASSISTANT_BACKEND_NAMES.GET_RECOMMENDATIONS,
@@ -51,7 +83,36 @@ export const getRecommendationsTool: AssistantTool<GetRecommendationsArgs> = {
             limit: 20,
             access: searchAccessBoundary(ctx.accessCtx),
         });
-        const likedTitles = liked.map((l) => l.title).filter((t): t is string => Boolean(t));
+        let likedTitles = liked.map((l) => l.title).filter((t): t is string => Boolean(t));
+
+        // Few or no ratings is common; the watch history is then the taste signal.
+        // Watched titles are also what the user must not be offered again.
+        const [recentWatched, nextUp] = await Promise.all([
+            likedTitles.length >= 3
+                ? Promise.resolve([])
+                : (async () => {
+                      try {
+                          return await getRecentWatchedWithTitles.all(ctx.sql, {
+                              userId: ctx.userId,
+                              limit: WATCHED_SEED_LIMIT,
+                              access: searchAccessBoundary(ctx.accessCtx),
+                          });
+                      } catch {
+                          return [];
+                      }
+                  })(),
+            args.mood || args.includeWatched
+                ? Promise.resolve<PersonalNextUp>({
+                      continueWatching: [],
+                      newEpisodes: [],
+                      rows: [],
+                  })
+                : loadPersonalNextUp(ctx),
+        ]);
+        if (likedTitles.length < 3) {
+            const seeds = recentWatched.map((w) => w.title).filter((t): t is string => Boolean(t));
+            likedTitles = [...new Set([...likedTitles, ...seeds])];
+        }
 
         const seed = args.mood
             ? likedTitles.length > 0
@@ -78,11 +139,16 @@ export const getRecommendationsTool: AssistantTool<GetRecommendationsArgs> = {
             const picked = (found.media ?? [])
                 .filter((r) => !ratedByTitle.has(`${r.primary_ext_id}:${r.media_type}`))
                 .slice(0, limit);
-            return markKeywordFallback(
-                { summaryForModel: summarizeMediaForModel(picked, limit), media: picked },
-                args.mood
-                    ? `the mood "${args.mood}" could not be used: these are the best reviewed titles, not matched to it`
-                    : 'these are the best reviewed unwatched titles, not matched to the user taste',
+            return withNextUp(
+                markKeywordFallback(
+                    { summaryForModel: summarizeMediaForModel(picked, limit), media: picked },
+                    args.mood
+                        ? `the mood "${args.mood}" could not be used: these are the best reviewed titles, not matched to it`
+                        : nextUp.rows.length > 0
+                          ? 'besides forYou, these are well reviewed unwatched titles'
+                          : 'these are the best reviewed unwatched titles, not matched to the user taste',
+                ),
+                nextUp,
             );
         }
         const rows = await findRelevantMediaByVector(ctx.sql, {
@@ -110,9 +176,6 @@ export const getRecommendationsTool: AssistantTool<GetRecommendationsArgs> = {
             returned: media.length,
         });
 
-        return {
-            summaryForModel: summarizeMediaForModel(media, limit),
-            media,
-        };
+        return withNextUp({ summaryForModel: summarizeMediaForModel(media, limit), media }, nextUp);
     },
 };

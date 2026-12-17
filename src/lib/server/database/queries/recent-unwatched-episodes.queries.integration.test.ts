@@ -240,4 +240,29 @@ describe('recent-unwatched-episodes queries (integration)', () => {
         expect(capped).toHaveLength(1);
         expect(capped[0].seriesTitle).toBe('Second Harbour');
     });
+    it('ranks freshly aired episodes before back catalogue that was only added lately', async () => {
+        // Added today, aired long ago: arrived in the library, is not new.
+        const catalogue = await seedSeries('Archive Harbour', [
+            { episode: 1, airedDaysAgo: 400, addedDaysAgo: 0 },
+            { episode: 2, airedDaysAgo: 400, addedDaysAgo: 0 },
+        ]);
+        // Aired yesterday, added yesterday.
+        const fresh = await seedSeries('Fresh Harbour', [
+            { episode: 1, airedDaysAgo: 1, addedDaysAgo: 1 },
+        ]);
+        const result = await list();
+        expect(result.map((g) => g.seriesId)).toEqual([fresh.seriesId, catalogue.seriesId]);
+        expect(result[0].episodes[0].airedRecently).toBe(true);
+        expect(result[1].episodes.every((e) => e.airedRecently === false)).toBe(true);
+    });
+
+    it('lists a freshly aired episode before back catalogue inside one series', async () => {
+        const s = await seedSeries('Mixed Harbour', [
+            { episode: 1, airedDaysAgo: 400, addedDaysAgo: 0 },
+            { episode: 2, airedDaysAgo: 3, addedDaysAgo: 3 },
+        ]);
+        const result = await list();
+        expect(result[0].episodes.map((e) => e.id)).toEqual([s.ids.get(2), s.ids.get(1)]);
+        expect(result[0].episodes.map((e) => e.airedRecently)).toEqual([true, false]);
+    });
 });

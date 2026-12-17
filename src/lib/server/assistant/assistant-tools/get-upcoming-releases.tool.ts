@@ -125,7 +125,12 @@ interface SeriesGroup {
 }
 
 const RECENT_NOTE =
-    'recentlyNew lists episodes that are ALREADY out (aired or added to the library in the last 14 days) of series the user watches and has not watched yet, including series they are otherwise caught up on. Lead with them; the upcoming dates come after.';
+    'recentlyNew lists episodes that are ALREADY out of series the user watches and has not watched yet, including series they are otherwise caught up on. Lead with them, the ones that aired in the last 14 days first; the upcoming dates come after. backCatalogue:true = aired long ago, only just added to the library: mention it last, as "added", never as new.';
+
+/** Cards for a recent-episodes answer: few, fresh first, never one series only. */
+const MAX_RECENT_CARDS = 6;
+const MAX_RECENT_CARDS_PER_SERIES = 2;
+const MAX_BACK_CATALOGUE_CARDS = 3;
 
 interface RecentlyNew {
     windowDays: number;
@@ -141,6 +146,8 @@ interface RecentlyNew {
             title: string | null;
             aired?: string;
             added?: string;
+            /** Aired before the window; only its arrival in the library is recent. */
+            backCatalogue?: true;
         }[];
         moreEpisodes?: number;
     }[];
@@ -162,33 +169,60 @@ function toRecentlyNew(groups: RecentUnwatchedSeries[]): RecentlyNew {
                         : null,
                 ...(e.premiereDate ? { aired: e.premiereDate } : {}),
                 ...(e.addedDate ? { added: e.addedDate } : {}),
+                ...(e.airedRecently ? {} : { backCatalogue: true as const }),
             })),
             ...(g.moreEpisodes > 0 ? { moreEpisodes: g.moreEpisodes } : {}),
         })),
     };
 }
 
-/** Card rows of the recent episodes, so the answer can show them like other episode results. */
+/**
+ * Card rows of the recent episodes, so the answer can show them like other
+ * episode results. Only episodes that really aired recently get cards (newest
+ * first, at most two per series so one show cannot fill every slot). Back
+ * catalogue that merely arrived in the library gets cards only when nothing
+ * fresh exists, and then only a few.
+ */
 function toRecentMedia(groups: RecentUnwatchedSeries[]): AssistantMovieRow[] {
-    return groups.flatMap((g) =>
-        g.episodes.map((e) =>
-            toEpisodeRow({
-                id: e.id,
-                seriesId: g.seriesId,
-                seriesTitle: g.seriesTitle,
-                seriesMetaId: null,
-                seriesMetaProvider: null,
-                seasonNumber: e.seasonNumber,
-                episodeNumber: e.episodeNumber,
-                title: e.title,
-                overview: e.overview,
-                runtimeSeconds: e.runtimeSeconds,
-                premiereDate: e.premiereDate ?? e.addedDate,
-                watched: false,
-                relevanceScore: 0,
-            }),
-        ),
+    const pick = (
+        fresh: boolean,
+        perSeries: number,
+        total: number,
+    ): RecentUnwatchedEpisodeCard[] => {
+        const out: RecentUnwatchedEpisodeCard[] = [];
+        // Round-robin over series so a long list of one show cannot crowd out the rest.
+        for (let round = 0; round < perSeries && out.length < total; round++) {
+            for (const g of groups) {
+                const e = g.episodes.filter((x) => x.airedRecently === fresh)[round];
+                if (e && out.length < total) out.push({ g, e });
+            }
+        }
+        return out;
+    };
+    let chosen = pick(true, MAX_RECENT_CARDS_PER_SERIES, MAX_RECENT_CARDS);
+    if (chosen.length === 0) chosen = pick(false, 1, MAX_BACK_CATALOGUE_CARDS);
+    return chosen.map(({ g, e }) =>
+        toEpisodeRow({
+            id: e.id,
+            seriesId: g.seriesId,
+            seriesTitle: g.seriesTitle,
+            seriesMetaId: null,
+            seriesMetaProvider: null,
+            seasonNumber: e.seasonNumber,
+            episodeNumber: e.episodeNumber,
+            title: e.title,
+            overview: e.overview,
+            runtimeSeconds: e.runtimeSeconds,
+            premiereDate: e.premiereDate ?? e.addedDate,
+            watched: false,
+            relevanceScore: 0,
+        }),
     );
+}
+
+interface RecentUnwatchedEpisodeCard {
+    g: RecentUnwatchedSeries;
+    e: RecentUnwatchedSeries['episodes'][number];
 }
 
 /** UTC calendar day, the same reduction `getCalendarItemsFromDb` applies. */
