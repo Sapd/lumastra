@@ -393,7 +393,7 @@ describe('the card cap', () => {
         execute: async () => ({ summaryForModel: '{}', media: rows as never }),
     };
 
-    function runSearch(finalText: string) {
+    function runSearch(finalText: string, userMessage = 'q') {
         const createChat = vi
             .fn()
             .mockResolvedValueOnce(result(calls('search_media', 1)))
@@ -407,7 +407,7 @@ describe('the card cap', () => {
         return runAssistantToolLoop({
             provider,
             systemPrompt: 's',
-            userMessage: 'q',
+            userMessage: userMessage,
             tools: [searchTool],
             ctx: {} as AssistantToolContext,
         });
@@ -432,5 +432,22 @@ describe('the card cap', () => {
         expect(loop.mediaForCards.map((r) => r.title)).toContain('Linked Series');
         expect(loop.mediaForCards[0].title).toBe('Linked Series');
         expect(loop.mediaForCards).toHaveLength(6);
+    });
+
+    it('keeps titles the answer writes without a link, in text order', async () => {
+        const loop = await runSearch('Try **Title 9** first, then **Title 2**. Title 4 fits too.');
+        expect(loop.mediaForCards.slice(0, 3).map((r) => r.title)).toEqual([
+            'Title 9',
+            'Title 2',
+            'Title 4',
+        ]);
+    });
+
+    it('does not let a link on the title the user asked about pick another card', async () => {
+        const loop = await runSearch(
+            'Like [Asked Show](ref:101:movie) fits **Title 7** and **Title 3**.',
+            'Something like Asked Show, das ich noch nicht kenne',
+        );
+        expect(loop.mediaForCards.slice(0, 2).map((r) => r.title)).toEqual(['Title 7', 'Title 3']);
     });
 });

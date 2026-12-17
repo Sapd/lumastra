@@ -126,13 +126,13 @@ function addedLinkTokens(original: string, candidate: string): string[] {
 const REPAIR_LENGTH_TOLERANCE = 0.4;
 
 /**
- * Last resort for internal wording the repair could not remove: drop the
- * sentences that carry it, as long as the answer keeps at least one sentence
- * and all of its links. Returns null when that is not possible.
+ * Drop the sentences `unwanted` flags, as long as the answer keeps at least one
+ * sentence and all of its links. Returns null when nothing is flagged or
+ * dropping would lose a link or everything.
  */
-export function dropInternalSentences(text: string): string | null {
+function dropSentencesWhere(text: string, unwanted: (visible: string) => boolean): string | null {
     const sentences = text.match(/[^.!?\n]+(?:[.!?]+|$)|\n+/g) ?? [text];
-    const kept = sentences.filter((part) => !INTERNAL_WORDING.test(maskExempt(part)));
+    const kept = sentences.filter((part) => !unwanted(maskExempt(part)));
     if (kept.length === sentences.length) return null;
     const out = kept
         .join('')
@@ -141,6 +141,24 @@ export function dropInternalSentences(text: string): string | null {
         .trim();
     if (!out || linkTargets(out).join('|') !== linkTargets(text).join('|')) return null;
     return out;
+}
+
+/**
+ * Last resort for internal wording the repair could not remove: drop the
+ * sentences that carry it, as long as the answer keeps at least one sentence
+ * and all of its links. Returns null when that is not possible.
+ */
+export function dropInternalSentences(text: string): string | null {
+    return dropSentencesWhere(text, (visible) => INTERNAL_WORDING.test(visible));
+}
+
+/**
+ * Last resort for an English fragment in a German answer ("Continue with ...")
+ * the repair could not fix: drop the sentences that carry it. Same limits as
+ * `dropInternalSentences`.
+ */
+export function dropEnglishSentences(text: string): string | null {
+    return dropSentencesWhere(text, (visible) => ENGLISH_IN_GERMAN.test(visible));
 }
 
 export interface GuardResult {
@@ -212,6 +230,13 @@ export async function guardAnswer(args: {
     }
     if (issues.includes('internal-wording')) {
         const dropped = dropInternalSentences(text);
+        if (dropped !== null) {
+            text = dropped;
+            stripped = true;
+        }
+    }
+    if (args.language === 'de' && issues.includes('english-in-german')) {
+        const dropped = dropEnglishSentences(text);
         if (dropped !== null) {
             text = dropped;
             stripped = true;

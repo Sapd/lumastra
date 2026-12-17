@@ -224,6 +224,24 @@ describe('get_upcoming_releases — row handling', () => {
         expect((series[1].episodes as unknown[]).length).toBe(2);
     });
 
+    it('hands the model one ready episode code, so a high season number is not garbled', async () => {
+        vi.mocked(getCalendarItemsFromDb).mockResolvedValue([
+            episodeRow({ id: 'e1', season_number: 38, episode_number: 12 }),
+            episodeRow({ id: 'e2', season_number: null, episode_number: 3 }),
+        ]);
+
+        const out = parse((await getUpcomingReleasesTool.execute({}, makeCtx())).summaryForModel);
+        const eps = (out.series as Array<Record<string, unknown>>)[0].episodes as Array<
+            Record<string, unknown>
+        >;
+        const coded = eps.find((e) => e.code === 'S38E12');
+        expect(coded).toBeDefined();
+        expect(coded).not.toHaveProperty('season');
+        expect(coded).not.toHaveProperty('episode');
+        const partial = eps.find((e) => e.code === undefined);
+        expect(partial).toMatchObject({ season: null, episode: 3 });
+    });
+
     it('nulls out placeholder episode titles like "Episode 8"', async () => {
         vi.mocked(getCalendarItemsFromDb).mockResolvedValue([
             episodeRow({ title: 'Episode 8' }),

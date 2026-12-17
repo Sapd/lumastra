@@ -134,3 +134,84 @@ export function validateChips(raw: unknown, max: number, language?: AnswerLangua
     }
     return out;
 }
+
+// ---------------------------------------------------------------------------
+// Chips written by the model about the user's own titles
+// ---------------------------------------------------------------------------
+
+/** Lower case, no accents or punctuation: "Hunger Games!" and "hunger games" are one name. */
+function foldName(text: string): string {
+    return text
+        .normalize('NFKD')
+        .replace(/\p{M}+/gu, '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+}
+
+/**
+ * First words of a request or question, English and German. A chip that does
+ * not end in "?" must open with one of them: "Cooper's Camera" is a title,
+ * not something to click.
+ */
+const REQUEST_STARTERS = new Set(
+    // Folded like the chip's first word ("ähnlich" is "ahnlich" there).
+    (
+        'something anything a an any some more another what whats where which who whom how is are do does ' +
+        'can could show find pick give play recommend suggest surprise new short quick continue resume ' +
+        'whats similar like tonight movies films series shows episodes ' +
+        'etwas ein eine einen einem irgendwas was wo welche welcher welches wer wie ist sind gibt gibts ' +
+        'kann zeig zeige finde such suche empfiehl empfehle überrasch ueberrasch neues neue neu mehr ' +
+        'weiter kurz kurze kurzer ähnlich ähnliches aehnlich noch spiel filme serien folgen'
+    )
+        .split(' ')
+        .map(foldName),
+);
+
+/**
+ * Chip wording that is followed by a title. The tail must be one of the
+ * user's titles: the model translates and invents ("Ähnlich wie Die Hungrigen
+ * und die Schar" for The Hunger Games).
+ */
+const TITLE_FRAMES: readonly RegExp[] = [
+    /(?:^|\s)(?:like|similar to)\s+(.+)$/iu,
+    /\s(?:wie|ähnlich wie|ähnliches wie|aehnlich wie|im stil von|aus der welt von)\s+(.+)$/iu,
+    /(?:^|\s)where was i (?:in|with|on)\s+(.+)$/iu,
+    /(?:^|\s)wo war ich (?:bei|in)\s+(.+)$/iu,
+    /^(?:continue|resume|weiter mit)\s+(.+)$/iu,
+];
+
+/**
+ * The text starts with the folded name, on a word edge. A number right after
+ * it makes it another title ("Quiet Silo 3" is not "Quiet Silo").
+ */
+const startsWithName = (folded: string, name: string): boolean =>
+    folded === name ||
+    (folded.startsWith(`${name} `) && !/^\d/.test(folded.slice(name.length + 1)));
+
+/**
+ * The chips that are requests or questions and name only titles from `titles`
+ * (the exact titles the model was given). Dropped, never repaired:
+ * - a bare title ("Cooper's Camera", or any text that is not a request),
+ * - a chip whose title slot holds a translated, shortened or invented title.
+ * Order is kept.
+ */
+export function chipsAboutKnownTitles(
+    chips: readonly string[],
+    titles: readonly string[],
+): string[] {
+    const names = titles.map(foldName).filter((name) => name.length > 0);
+    return chips.filter((chip) => {
+        const folded = foldName(chip);
+        if (names.includes(folded)) return false;
+        const first = folded.split(' ')[0] ?? '';
+        if (!chip.trim().endsWith('?') && !REQUEST_STARTERS.has(first)) return false;
+        for (const frame of TITLE_FRAMES) {
+            const tail = frame.exec(chip.trim().replace(/[?!.]+$/u, ''))?.[1];
+            if (tail === undefined) continue;
+            const foldedTail = foldName(tail);
+            return names.some((name) => startsWithName(foldedTail, name));
+        }
+        return true;
+    });
+}

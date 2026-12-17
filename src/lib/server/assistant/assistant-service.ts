@@ -1535,6 +1535,11 @@ Guidance:
                 stripped: guarded.stripped,
             });
         }
+        if (guarded.text !== responseContent) {
+            // A repaired or cut answer may name fewer titles: the cards follow the text shown.
+            recommendedMovies = filterCardsByText(recommendedMovies, guarded.text, message);
+            uiBlocks = withFilteredCards(uiBlocks, recommendedMovies);
+        }
         responseContent = guarded.text;
         inputTokens += guardTokens;
     }

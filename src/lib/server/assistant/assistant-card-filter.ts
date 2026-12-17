@@ -24,6 +24,51 @@ export function refsInText(text: string): string[] {
     return refs;
 }
 
+const REF_LINK_WITH_TEXT_RE = /\[([^\]\n]*)\]\(ref:([^)\s]+)\)/g;
+/** Titles shorter than this are too likely to be ordinary words to find in prose. */
+const TITLE_MENTION_MIN_CHARS = 4;
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Where the text names `title` in plain words (case as written, whole words), or -1. */
+function titlePosition(text: string, title: string): number {
+    const words = title.match(/[\p{L}\p{N}]+/gu) ?? [];
+    if (words.join('').length < TITLE_MENTION_MIN_CHARS) return -1;
+    const re = new RegExp(
+        `(?<![\\p{L}\\p{N}])${words.map(escapeRegExp).join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`,
+        'u',
+    );
+    return re.exec(text)?.index ?? -1;
+}
+
+/**
+ * The items an answer names, in text order: by a `[Title](ref:...)` link, or,
+ * when the model wrote the title without a link (**Title**), by the title
+ * itself. A link whose text is `subject` (the title the user asked
+ * "something like") picks nothing: models put the wrong ref on it.
+ */
+export function mentionedInTextOrder<T>(
+    text: string,
+    items: readonly T[],
+    describe: (item: T) => { refs: readonly string[]; title: string | readonly string[] },
+    subject: string | null = null,
+): T[] {
+    const refPosition = new Map<string, number>();
+    for (const match of text.matchAll(REF_LINK_WITH_TEXT_RE)) {
+        if (isSubject(match[1], subject)) continue;
+        if (!refPosition.has(match[2])) refPosition.set(match[2], match.index ?? 0);
+    }
+    const found: { item: T; at: number }[] = [];
+    for (const item of items) {
+        const { refs, title } = describe(item);
+        const positions = [
+            ...refs.flatMap((ref) => refPosition.get(ref) ?? []),
+            ...[title].flat().map((name) => titlePosition(text, name)),
+        ].filter((at) => at >= 0);
+        if (positions.length > 0) found.push({ item, at: Math.min(...positions) });
+    }
+    return found.sort((a, b) => a.at - b.at).map((entry) => entry.item);
+}
+
 /**
  * Every ref a card can be linked by (`<ext id>:<type>`, `episode:<id>`). An
  * episode card carries its series' provider ids, so it is linked by its
@@ -58,6 +103,12 @@ const normalize = (value: string): string =>
         .replace(/[^\p{L}\p{N}]+/gu, ' ')
         .trim();
 
+/** True when `title` is the title the user asked "something like" about (the subject may run on into the sentence). */
+export function isSubject(title: string, subject: string | null): boolean {
+    const name = normalize(title);
+    return Boolean(subject && name && (name === subject || subject.startsWith(`${name} `)));
+}
+
 /** "something like X" / "etwas wie X" / "similar to X": the X, or null. */
 export function likeSubject(message: string): string | null {
     const match =
@@ -69,9 +120,9 @@ export function likeSubject(message: string): string | null {
 }
 
 /**
- * `cards` reduced to the titles `text` links, in text order. With no ref in
- * the text (or none that matches a card) the cards stay as they are, except
- * the title the user asked "something like" about.
+ * `cards` reduced to the titles `text` names (linked, or written out), in text
+ * order. With none named the cards stay as they are, except the title the user
+ * asked "something like" about.
  */
 export function filterCardsByText(
     cards: RecommendedMovie[],
@@ -82,19 +133,22 @@ export function filterCardsByText(
 ): RecommendedMovie[] {
     const subject = likeSubject(userMessage);
     const withoutSubject = (list: RecommendedMovie[]): RecommendedMovie[] =>
-        subject ? list.filter((card) => normalize(card.title) !== subject) : list;
+        list.filter((card) => !isSubject(card.title, subject));
 
-    const picked: RecommendedMovie[] = [];
-    const seen = new Set<string>();
-    for (const ref of refsInText(text)) {
-        for (const card of [...cards, ...pool]) {
-            if (!cardRefs(card).includes(ref)) continue;
-            const key = cardKey(card);
-            if (seen.has(key)) continue;
-            seen.add(key);
-            picked.push(card);
-        }
-    }
+    const pool_ = [...cards, ...pool];
+    const unique = pool_.filter(
+        (card, index) => pool_.findIndex((other) => cardKey(other) === cardKey(card)) === index,
+    );
+    const picked = mentionedInTextOrder(
+        text,
+        unique,
+        (card) => ({
+            refs: cardRefs(card),
+            // An episode card is named by its series ("Quiet Silo S1E2: Pilot" is Quiet Silo).
+            title: card.episode ? [card.title, card.episode.seriesTitle] : card.title,
+        }),
+        subject,
+    );
     return picked.length > 0 ? withoutSubject(picked) : withoutSubject(cards);
 }
 

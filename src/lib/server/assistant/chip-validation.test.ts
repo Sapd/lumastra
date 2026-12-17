@@ -4,6 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     CHIP_MAX_CHARS,
+    chipsAboutKnownTitles,
     sanitizeChipPart,
     validateChipText,
     validateChips,
@@ -126,5 +127,64 @@ describe('sanitizeChipPart', () => {
         expect(sanitizeChipPart('<b>x</b>')).toBeNull();
         expect(sanitizeChipPart('a'.repeat(CHIP_MAX_CHARS + 1))).toBeNull();
         expect(sanitizeChipPart(5)).toBeNull();
+    });
+});
+
+describe('chipsAboutKnownTitles', () => {
+    const titles = ['Quiet Silo', "Cooper's Camera", 'Haiyu!!', 'The Long Harbour'];
+
+    it('keeps requests that name a given title exactly, ignoring case and punctuation', () => {
+        expect(
+            chipsAboutKnownTitles(
+                [
+                    'Something like Quiet Silo',
+                    'Wo war ich bei Haiyu??',
+                    'More like the long harbour',
+                ],
+                titles,
+            ),
+        ).toEqual([
+            'Something like Quiet Silo',
+            'Wo war ich bei Haiyu??',
+            'More like the long harbour',
+        ]);
+    });
+
+    it('keeps a title followed by more words', () => {
+        expect(chipsAboutKnownTitles(['Something like Quiet Silo, but lighter'], titles)).toEqual([
+            'Something like Quiet Silo, but lighter',
+        ]);
+    });
+
+    it('drops a bare title, also in capitals', () => {
+        expect(
+            chipsAboutKnownTitles(["Cooper's Camera", 'QUIET SILO', 'Dusk Atlas'], titles),
+        ).toEqual([]);
+    });
+
+    it('drops a translated, shortened or invented title in the title slot', () => {
+        expect(
+            chipsAboutKnownTitles(
+                ['Ähnlich wie Die Stille Silo', 'Something like Silo', 'Etwas wie Pocket Comet'],
+                titles,
+            ),
+        ).toEqual([]);
+    });
+
+    it('drops a continue chip for a title that is not exactly one of the given', () => {
+        expect(
+            chipsAboutKnownTitles(['Continue Quiet Silo 3?', 'Continue Quiet Silo'], titles),
+        ).toEqual(['Continue Quiet Silo']);
+    });
+
+    it('keeps generic requests and questions', () => {
+        const chips = ['What is new in the library?', 'A film for two hours', 'Wie viel ist neu?'];
+        expect(chipsAboutKnownTitles(chips, titles)).toEqual(chips);
+    });
+
+    it('drops text that is neither a question nor a request', () => {
+        expect(chipsAboutKnownTitles(['Fantasy-Empfehlung aus der Bibliothek'], titles)).toEqual(
+            [],
+        );
     });
 });

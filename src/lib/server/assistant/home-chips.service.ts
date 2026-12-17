@@ -36,6 +36,7 @@ import {
 import { Logger } from '$lib/server/utils/logger';
 import {
     listRecentlyWatchedSeriesAiringSoon,
+    listSeriesFollow,
     listSeriesInProgress,
     resolveSeriesProgress,
 } from '$lib/server/database/queries/series-progress.queries.js';
@@ -54,6 +55,7 @@ import {
 import { withEpisodeCardExtras } from './episode-card-extras.js';
 import {
     buildAiringCard,
+    buildEpisodeCard,
     cardsBlock,
     progressCard,
     shortEpisodeCode,
@@ -75,6 +77,8 @@ const RECENTLY_WATCHED_DAYS = 30;
 const AIRING_SOON_DAYS = 7;
 /** Two new-episode chips at most, and only when both series are followed on air. */
 const NEW_EPISODE_CHIPS_MAX = 2;
+/** An episode that came out this recently, unwatched and playable, gets an "is out" chip. */
+const OUT_NOW_DAYS_BACK = 3;
 /** "This week for me": announced within a week, or released in the last two days. */
 const RELEASES_DAYS_BACK = 2;
 /** The chip needs this many different followed series: for one, "new episode …" says it. */
@@ -167,7 +171,12 @@ async function continueChip(args: HistoryChipArgs, locale: ChipLocale): Promise<
  * the user follows on air go first; a second chip is added only when it is a
  * regular one too.
  */
-async function newEpisodeChips(args: HistoryChipArgs, locale: ChipLocale): Promise<HomeChip[]> {
+async function newEpisodeChips(
+    args: HistoryChipArgs,
+    locale: ChipLocale,
+    /** Series that already have an "is out" chip. */
+    skipSeries: ReadonlySet<string> = new Set(),
+): Promise<HomeChip[]> {
     const access = searchAccessBoundary(args.accessCtx);
     const now = args.now ?? new Date();
     const includeMonitored = calendarIncludesMonitored(access);
@@ -187,6 +196,7 @@ async function newEpisodeChips(args: HistoryChipArgs, locale: ChipLocale): Promi
     const chips: HomeChip[] = [];
     for (const { seriesId, follow } of soon) {
         if (chips.length >= NEW_EPISODE_CHIPS_MAX) break;
+        if (skipSeries.has(seriesId)) continue;
         if (chips.length > 0 && follow !== 'regular') break;
         if (
             exclusions &&
@@ -223,6 +233,84 @@ async function newEpisodeChips(args: HistoryChipArgs, locale: ChipLocale): Promi
         if (chip) chips.push(chip);
     }
     return chips;
+}
+
+/**
+ * "<series>: new episode is out": a series the user follows on air (`regular`)
+ * has an episode that came out in the last three days, is in the library and
+ * not watched yet. The answer is a card that plays it. The earliest such
+ * episode of a series is the one offered (the next to watch).
+ */
+async function outNowChips(
+    args: HistoryChipArgs,
+    locale: ChipLocale,
+): Promise<{ chips: HomeChip[]; seriesIds: Set<string> }> {
+    const now = args.now ?? new Date();
+    const releases = await loadWatchedReleases({
+        sql: args.sql,
+        userId: args.userId,
+        accessCtx: args.accessCtx,
+        daysAhead: 0,
+        daysBack: OUT_NOW_DAYS_BACK,
+        watchedWithinDays: RECENTLY_WATCHED_DAYS,
+        limit: RELEASES_LOAD_LIMIT,
+        now,
+    });
+    // Releases come soonest first: the first per series is the earliest unwatched one.
+    const firstPerSeries = new Map<string, (typeof releases)[number]>();
+    for (const release of releases) {
+        if (
+            !release.released ||
+            !release.available ||
+            !release.episodeId ||
+            release.seasonNumber === null ||
+            release.episodeNumber === null ||
+            firstPerSeries.has(release.seriesId)
+        ) {
+            continue;
+        }
+        firstPerSeries.set(release.seriesId, release);
+    }
+    const none = { chips: [], seriesIds: new Set<string>() };
+    if (firstPerSeries.size === 0) return none;
+    const follow = await listSeriesFollow(args.sql, {
+        userId: args.userId,
+        access: searchAccessBoundary(args.accessCtx),
+        seriesIds: [...firstPerSeries.keys()],
+        now,
+    });
+    const chips: HomeChip[] = [];
+    const seriesIds = new Set<string>();
+    // Newest release first: the one the user missed most recently.
+    const candidates = [...firstPerSeries.values()]
+        .filter((release) => follow.get(release.seriesId) === 'regular')
+        .sort((a, b) => b.date.localeCompare(a.date));
+    for (const release of candidates) {
+        if (chips.length >= NEW_EPISODE_CHIPS_MAX) break;
+        const title = chipTitle(release.seriesTitle);
+        if (!title || release.seasonNumber === null || release.episodeNumber === null) continue;
+        const episode = shortEpisodeCode(release.seasonNumber, release.episodeNumber);
+        const [card] = await withEpisodeCardExtras(args.sql, args.userId, [
+            buildEpisodeCard(release.seriesId, release.seriesTitle, {
+                id: release.episodeId,
+                seasonNumber: release.seasonNumber,
+                episodeNumber: release.episodeNumber,
+                title: release.title,
+                releaseDate: release.date,
+                available: true,
+            }),
+        ]);
+        const chip = resolvedChip(
+            m.home_assistant_chip_new_episode_out({ title }, { locale }),
+            m.home_assistant_answer_new_episode_available({ series: title, episode }, { locale }),
+            card,
+        );
+        if (chip) {
+            chips.push(chip);
+            seriesIds.add(release.seriesId);
+        }
+    }
+    return { chips, seriesIds };
 }
 
 /**
@@ -279,7 +367,15 @@ export async function buildHistoryChips(args: HistoryChipArgs): Promise<HomeChip
         quiet(() => thisWeekChip(args, locale)),
         (async (): Promise<HomeChip[]> => {
             try {
-                return await newEpisodeChips(args, locale);
+                // An "is out" chip first (playable now); the announced ones fill up to two.
+                const out = await outNowChips(args, locale).catch((err: unknown) => {
+                    logger.debug('History chip unavailable', {
+                        error: err instanceof Error ? err.message : String(err),
+                    });
+                    return { chips: [] as HomeChip[], seriesIds: new Set<string>() };
+                });
+                const soon = await newEpisodeChips(args, locale, out.seriesIds);
+                return [...out.chips, ...soon].slice(0, NEW_EPISODE_CHIPS_MAX);
             } catch (err) {
                 logger.debug('History chip unavailable', {
                     error: err instanceof Error ? err.message : String(err),

@@ -85,6 +85,7 @@ describe('series_progress', () => {
             finished: false,
         });
         expect(body.note).toContain('A card with a Play button is on screen');
+        expect(body.note).toContain('never as a button label');
         expect(body.nextAiring).toBeUndefined();
 
         expect(result.ui).toHaveLength(2);

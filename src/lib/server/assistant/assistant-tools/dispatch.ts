@@ -33,6 +33,7 @@ import { buildNeutralToolDefs } from './to-openai-schema.js';
 import { escapeFenceDelimiters, fenceUntrusted } from './untrusted-text.js';
 import type { AssistantUiBlock } from '../../../schemas/assistant-ui.js';
 import { mediaRef } from './write-result.js';
+import { likeSubject, mentionedInTextOrder } from '../assistant-card-filter.js';
 import type {
     ChatProvider,
     ChatRequest,
@@ -544,20 +545,17 @@ export async function runAssistantToolLoop(
     // The ref the model links is in the PUBLIC type vocabulary ("series", not "tv").
     const refKey = (row: AssistantMovieRow): string => mediaRef(row) ?? mediaKey(row);
     const orderCardsByMention = (finalText: string): AssistantMovieRow[] => {
-        const mentionRank = new Map<string, number>();
-        for (const match of finalText.matchAll(/\(ref:([^)\s]+)\)/g)) {
-            if (!mentionRank.has(match[1])) mentionRank.set(match[1], mentionRank.size);
-        }
-        const mentioned: AssistantMovieRow[] = [];
-        const rest: AssistantMovieRow[] = [];
-        for (const row of mediaByKey.values()) {
-            (mentionRank.has(refKey(row)) ? mentioned : rest).push(row);
-        }
-        mentioned.sort(
-            (a, b) => (mentionRank.get(refKey(a)) ?? 0) - (mentionRank.get(refKey(b)) ?? 0),
+        // Named by a ref link or written out as a title (**Title**), in text order.
+        const mentioned = mentionedInTextOrder(
+            finalText,
+            [...mediaByKey.values()],
+            (row) => ({ refs: [refKey(row)], title: row.title }),
+            likeSubject(userMessage),
         );
+        const taken = new Set(mentioned);
+        const rest = [...mediaByKey.values()].filter((row) => !taken.has(row));
         rest.reverse();
-        // Cards the answer links are always kept. Of the others, only the first
+        // Cards the answer names are always kept. Of the others, only the first
         // few: ten cards under three sentences is a wall, and the model can
         // link what it wants shown.
         return [...mentioned, ...rest.slice(0, Math.max(0, MAX_CARDS - mentioned.length))];

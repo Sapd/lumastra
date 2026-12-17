@@ -115,6 +115,16 @@ describe('generateAiChips', () => {
         ]);
     });
 
+    it('unwraps a list the model put inside another list', async () => {
+        const { provider } = providerAnswering(
+            '```json\n[["A short film tonight", "More like The Long Harbour"]]\n```',
+        );
+        await expect(generateAiChips(args, { provider })).resolves.toEqual([
+            'A short film tonight',
+            'More like The Long Harbour',
+        ]);
+    });
+
     it('returns nothing when the answer is prose', async () => {
         const { provider } = providerAnswering('Sure! Here are some ideas: watch more films.');
         await expect(generateAiChips(args, { provider })).resolves.toEqual([]);
@@ -126,7 +136,7 @@ describe('generateAiChips', () => {
     });
 
     it('cuts a longer list at eight', async () => {
-        const many = Array.from({ length: 12 }, (_, i) => `Idea number ${i}`);
+        const many = Array.from({ length: 12 }, (_, i) => `A film idea number ${i}`);
         const { provider } = providerAnswering(JSON.stringify(many));
         await expect(generateAiChips(args, { provider })).resolves.toHaveLength(8);
     });
@@ -266,12 +276,47 @@ describe('scheduleAiChips', () => {
     });
 
     it('re-validates what it reads from the cache', async () => {
-        store.set(`v1:ai-chips:${userId}|scope`, {
+        store.set(`v2:ai-chips:${userId}|scope`, {
             chips: ['Fine idea', 'http://planted.example'],
             fingerprint: 'series-1',
             day: '2026-12-16',
         });
         await expect(getCachedAiChips(userId, accessCtx)).resolves.toEqual(['Fine idea']);
+    });
+});
+
+describe('generateAiChips: titles and shape', () => {
+    it('drops bare titles, translated titles and titles the model was not given', async () => {
+        watched.mockResolvedValue([
+            { title: 'The Long Harbour', media_type: 'tv' },
+            { title: 'Lantern Games', media_type: 'movie' },
+            { title: 'Moonlit Camera', media_type: 'movie' },
+        ]);
+        const { provider } = providerAnswering(
+            JSON.stringify([
+                'MOONLIT CAMERA',
+                'Lantern Games',
+                'Ähnlich wie Die Laternenspiele',
+                'Ähnlich wie Lantern Games',
+                'Something like Glass Orchard',
+                'Etwas wie Pocket Comet',
+                'Wo war ich bei The Long Harbour?',
+                'A calm film for tonight',
+                'Silent Cartographers',
+            ]),
+        );
+        await expect(generateAiChips({ ...args, locale: 'de' }, { provider })).resolves.toEqual([
+            'Ähnlich wie Lantern Games',
+            'Wo war ich bei The Long Harbour?',
+        ]);
+    });
+
+    it('asks for requests and exact titles', async () => {
+        const { provider, createChat } = providerAnswering('[]');
+        await generateAiChips(args, { provider });
+        const req = createChat.mock.calls[0] as unknown as [{ system: string }];
+        expect(req[0].system).toContain('Never a bare title');
+        expect(req[0].system).toContain('never translated');
     });
 });
 

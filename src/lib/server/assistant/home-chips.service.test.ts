@@ -17,6 +17,7 @@ const airingSoon = vi.fn();
 const resolveProgress = vi.fn();
 const watchedReleases = vi.fn();
 const excluded = vi.fn();
+const followOf = vi.fn();
 const none = {
     itemIds: new Set<string>(),
     tmdbTv: new Set<string>(),
@@ -35,6 +36,7 @@ vi.mock('$lib/server/database/queries/series-progress.queries.js', () => ({
     listRecentlyWatchedSeriesAiringSoon: (...a: unknown[]) => airingSoon(...a),
     resolveSeriesProgress: (...a: unknown[]) => resolveProgress(...a),
     listWatchedSeriesReleases: (...a: unknown[]) => watchedReleases(...a),
+    listSeriesFollow: (...a: unknown[]) => followOf(...a),
 }));
 vi.mock('./series-calendar.js', () => ({
     calendarIncludesMonitored: () => false,
@@ -95,6 +97,7 @@ beforeEach(() => {
     resolveProgress.mockReset().mockResolvedValue(null);
     watchedReleases.mockReset().mockResolvedValue([]);
     excluded.mockReset().mockResolvedValue(none);
+    followOf.mockReset().mockResolvedValue(new Map());
 });
 
 describe('buildHistoryChips', () => {
@@ -610,5 +613,100 @@ describe('mixChips', () => {
     it('never returns more than eight', () => {
         const ai = Array.from({ length: 8 }, (_, i) => `Ask ${i}`);
         expect(mixChips(history, ai, { liveTv: true, requests: true })).toHaveLength(8);
+    });
+});
+
+describe('"new episode is out" chip', () => {
+    const out = (overrides: Record<string, unknown> = {}): Record<string, unknown> =>
+        release({ date: '2026-12-15', released: true, available: true, ...overrides });
+
+    it('offers Play for an unwatched episode that came out lately, of a series followed on air', async () => {
+        watchedReleases.mockResolvedValue([out()]);
+        followOf.mockResolvedValue(new Map([[SERIES_ID, 'regular']]));
+        const chips = await buildHistoryChips(args);
+        const chip = chips.find((c) => c.kind === 'resolved' && /is out/.test(c.text));
+        expect(chip).toMatchObject({
+            kind: 'resolved',
+            text: 'The Long Harbour: new episode is out',
+            answer: 'The Long Harbour: S6E2 is available now.',
+        });
+        const [block] = (chip as Extract<HomeChip, { kind: 'resolved' }>).ui;
+        expect(block).toMatchObject({
+            type: 'cards',
+            items: [{ actionType: 'watch', actionUrl: `/watch/${EPISODE_ID}` }],
+        });
+        // Looked back three days, not forward.
+        expect(
+            watchedReleases.mock.calls.some((c) => c[1].daysBack === 3 && c[1].daysAhead === 0),
+        ).toBe(true);
+    });
+
+    it('writes the German chip', async () => {
+        watchedReleases.mockResolvedValue([out()]);
+        followOf.mockResolvedValue(new Map([[SERIES_ID, 'regular']]));
+        const chips = await buildHistoryChips({ ...args, locale: 'de' });
+        expect(chips.map((c) => (c as { text?: string }).text)).toContain(
+            'The Long Harbour: neue Folge ist da',
+        );
+    });
+
+    it.each(['casual', 'lapsed'])('stays quiet for a %s series', async (follow) => {
+        watchedReleases.mockResolvedValue([out()]);
+        followOf.mockResolvedValue(new Map([[SERIES_ID, follow]]));
+        const chips = await buildHistoryChips(args);
+        expect(chips.some((c) => c.kind === 'resolved' && /is out/.test(c.text))).toBe(false);
+    });
+
+    it('stays quiet for an episode that is not playable yet', async () => {
+        watchedReleases.mockResolvedValue([out({ available: false })]);
+        followOf.mockResolvedValue(new Map([[SERIES_ID, 'regular']]));
+        const chips = await buildHistoryChips(args);
+        expect(chips.some((c) => c.kind === 'resolved' && /is out/.test(c.text))).toBe(false);
+    });
+
+    it('offers the earliest unwatched episode of a series, one chip per series', async () => {
+        watchedReleases.mockResolvedValue([
+            out({ episodeNumber: 2, date: '2026-12-14' }),
+            out({ episodeId: OTHER_EPISODE_ID, episodeNumber: 3, date: '2026-12-15' }),
+        ]);
+        followOf.mockResolvedValue(new Map([[SERIES_ID, 'regular']]));
+        const chips = await buildHistoryChips(args);
+        const outChips = chips.filter((c) => c.kind === 'resolved' && /is out/.test(c.text));
+        expect(outChips).toHaveLength(1);
+        expect((outChips[0] as { answer: string }).answer).toContain('S6E2');
+    });
+
+    it('does not add a second chip for a series that already has one', async () => {
+        watchedReleases.mockResolvedValue([out()]);
+        followOf.mockResolvedValue(new Map([[SERIES_ID, 'regular']]));
+        airingSoon.mockResolvedValue([
+            { seriesId: SERIES_ID, date: '2026-12-21', follow: 'regular' },
+        ]);
+        const chips = await buildHistoryChips(args);
+        expect(
+            chips.filter((c) => c.kind === 'resolved' && c.text.startsWith('The Long Harbour')),
+        ).toHaveLength(1);
+        expect(resolveProgress).not.toHaveBeenCalled();
+    });
+
+    it('keeps at most three answered chips', async () => {
+        inProgress.mockResolvedValue([SERIES_ID]);
+        resolveProgress.mockResolvedValue(progress());
+        watchedReleases.mockResolvedValue([
+            out(),
+            out({
+                seriesId: OTHER_SERIES_ID,
+                seriesTitle: 'Glass Orchard',
+                episodeId: OTHER_EPISODE_ID,
+            }),
+        ]);
+        followOf.mockResolvedValue(
+            new Map([
+                [SERIES_ID, 'regular'],
+                [OTHER_SERIES_ID, 'regular'],
+            ]),
+        );
+        const chips = await buildHistoryChips(args);
+        expect(chips.filter((c) => c.kind === 'resolved').length).toBeLessThanOrEqual(3);
     });
 });

@@ -41,6 +41,46 @@ describe('refsInText', () => {
     });
 });
 
+describe('filterCardsByText: titles written without a link', () => {
+    const noir = card('Midnight Noir', '55', 'movie');
+    it('keeps the cards of the titles the answer names, in text order', () => {
+        const text = 'Tonight: **Lamp Keepers**, or maybe **Quiet Silo**. Midnight Noir is darker.';
+        expect(filterCardsByText([silo, paw, empress, lamp, noir], text)).toEqual([
+            lamp,
+            silo,
+            noir,
+        ]);
+    });
+    it('names an episode card by its series', () => {
+        const episode = {
+            ...card('Quiet Silo S01E02: Pilot', '11', 'series'),
+            episode: {
+                id: 'ep-1',
+                seriesTitle: 'Quiet Silo',
+                seasonNumber: 1,
+                episodeNumber: 2,
+                title: 'Pilot',
+            },
+        } as RecommendedMovie;
+        expect(filterCardsByText([paw, episode], 'New: Quiet Silo is back.')).toEqual([episode]);
+    });
+    it('matches whole words in the written case only', () => {
+        const text = 'The paw pals are not here, and quiet silo neither.';
+        expect(filterCardsByText([silo, paw], text)).toEqual([silo, paw]);
+    });
+    it("ignores a link on the asked title that carries another title's ref", () => {
+        const text =
+            'Like [Asked Show](ref:11:series) are **Paw Pals** and **The Empress** (Quiet Silo is the other).';
+        expect(
+            filterCardsByText(
+                [silo, paw, empress],
+                text,
+                'Something like Asked Show, das ich noch nicht kenne',
+            ),
+        ).toEqual([paw, empress, silo]);
+    });
+});
+
 describe('filterCardsByText', () => {
     it('keeps only the linked cards, in text order', () => {
         const text = 'Try [Lamp Keepers](ref:44:movie) and [Quiet Silo](ref:11:series).';

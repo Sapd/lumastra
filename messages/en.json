@@ -13441,6 +13441,7 @@
     "home_assistant_chip_new_this_week": "What's new this week?",
     "home_assistant_chip_continue_episode": "Continue {title} · {episode}",
     "home_assistant_chip_new_episode": "{title}: new episode {when}",
+    "home_assistant_chip_new_episode_out": "{title}: new episode is out",
     "home_assistant_answer_continue": "You are at {episode} “{title}”.",
     "home_assistant_answer_continue_untitled": "You are at {episode}.",
     "home_assistant_answer_new_episode": "{series}: {episode} airs {when}.",

@@ -108,8 +108,11 @@ const HORIZON_NOTE =
     'The release calendar only holds about 90 days of future air dates, so a later date may simply not be announced yet rather than not existing.';
 
 interface EpisodeEntry {
-    season: number | null;
-    episode: number | null;
+    /** "S38E12", ready to quote: a model that composes it from two numbers garbles them. */
+    code?: string;
+    /** Only without a code (one of the numbers is unknown). */
+    season?: number | null;
+    episode?: number | null;
     title: string | null;
     airDate: string | null;
     /** Present only when true: the file is already in the library. */
@@ -243,6 +246,15 @@ function utcDay(d: Date): string {
     return d.toISOString().split('T')[0];
 }
 
+/** The entry with its numbers folded into one `code` when both are known. */
+function withCode(entry: EpisodeEntry): EpisodeEntry {
+    const { season, episode, ...rest } = entry;
+    if (season === null || season === undefined || episode === null || episode === undefined) {
+        return entry;
+    }
+    return { code: episodeCode(season, episode), ...rest };
+}
+
 function toEpisodeEntry(row: CalendarRow): EpisodeEntry {
     const title = row.title && !PLACEHOLDER_TITLE.test(row.title.trim()) ? row.title : null;
     const entry: EpisodeEntry = {
@@ -306,6 +318,7 @@ function groupBySeries(
                 (a.episode ?? 0) - (b.episode ?? 0),
         );
         group.nextAirDate = group.episodes[0]?.airDate ?? null;
+        group.episodes = group.episodes.map(withCode);
         if (group.episodes.length > MAX_EPISODES_PER_SERIES) {
             group.moreEpisodes = group.episodes.length - MAX_EPISODES_PER_SERIES;
             group.episodes = group.episodes.slice(0, MAX_EPISODES_PER_SERIES);

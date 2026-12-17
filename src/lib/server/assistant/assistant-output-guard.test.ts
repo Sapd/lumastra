@@ -3,6 +3,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
+    dropEnglishSentences,
     dropInternalSentences,
     findIssues,
     guardAnswer,
@@ -209,5 +210,32 @@ describe('repair candidates are checked', () => {
     it('fences the answer as data in the instruction', () => {
         expect(repairInstruction('de')).toMatch(/data to rewrite/);
         expect(repairInstruction('de')).toContain(REPAIR_FENCE_TAG);
+    });
+});
+
+describe('an English fragment the repair could not fix', () => {
+    const TEXT =
+        'Du hast zuletzt Folge 3 gesehen. Continue with Quiet Harbour – das ist Folge 4 und läuft 42 Minuten. ' +
+        'Danach kommt [Lamp Keepers](ref:1:series).';
+
+    it('drops the English sentence and keeps the links', () => {
+        expect(dropEnglishSentences(TEXT)).toBe(
+            'Du hast zuletzt Folge 3 gesehen. Danach kommt [Lamp Keepers](ref:1:series).',
+        );
+    });
+
+    it('keeps the text when the English sentence carries the only link', () => {
+        expect(dropEnglishSentences('Continue with [Lamp Keepers](ref:1:series).')).toBeNull();
+    });
+
+    it('cuts it when the repair returns the text unchanged', async () => {
+        const result = await guardAnswer({
+            text: TEXT,
+            language: 'de',
+            repair: async (_instruction, text) => text,
+        });
+        expect(result.text).not.toMatch(/Continue/);
+        expect(result.text).toContain('[Lamp Keepers](ref:1:series)');
+        expect(result.stripped).toBe(true);
     });
 });

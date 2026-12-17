@@ -194,6 +194,7 @@ export function progressForModel(progress: SeriesProgress, hasCard: boolean): st
         hasCard
             ? 'A card with a Play button is on screen; answer in one or two sentences.'
             : 'No card is on screen.',
+        'Say the next step in your own words in the answer language, never as a button label.',
         progress.finished && !nextAiring
             ? 'The user has seen every available episode and none is announced.'
             : '',
