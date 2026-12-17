@@ -135,6 +135,12 @@ describe('taste narrative (integration)', () => {
         await ensureTestUser(sql, userId);
         await rated('Salt Harbour Alpha', 9, [35, 80]);
         await rated('Iron Meadow Beta', 10, [35]);
+        await rated('Copper Lantern Gamma', 9, [35]);
+        // Library titles the user has not touched: the tag is distinctive for them.
+        for (const title of ['Plain One', 'Plain Two', 'Plain Three']) {
+            await sql`INSERT INTO media_items (id, title, media_type, status, has_files)
+                      VALUES (${crypto.randomUUID()}::uuid, ${title}, 'movie', 'active', true)`;
+        }
         await invalidateDossierCache(userId);
     });
 
@@ -142,8 +148,9 @@ describe('taste narrative (integration)', () => {
         const { started, p } = await generate(NOTE);
         expect(started).toBe(true);
         const sent = prompts(p);
-        expect(sent).toContain('Comedy 2');
-        expect(sent).toContain('heist 2');
+        expect(sent).toContain('Comedy 3');
+        expect(sent).toContain('heist 3');
+        expect(sent).not.toMatch(/Salt Harbour|Iron Meadow/);
         expect(sent).toContain('Language: English');
 
         const settings = await getDossierSettings(sql, userId);

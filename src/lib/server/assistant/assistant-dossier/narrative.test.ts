@@ -11,6 +11,7 @@ import {
     buildNarrativeInput,
     hasNarrativeHistory,
     isContentTag,
+    rankTagsByLift,
     NARRATIVE_SYSTEM_PROMPTS,
     validateNarrative,
     type TasteLabels,
@@ -37,6 +38,8 @@ const GOOD_EN = [
     'This viewer tends to watch series in long sessions. Heist stories and comedies come up often. Mornings are rarely used for viewing.',
     'This viewer seems to like documentaries and slow thrillers. Viewing is spread over the week with a peak on Saturdays. Subtitles are usually off.',
 ];
+const GOOD_EN_LONG =
+    'This viewer tends to gravitate toward intense, action-driven content centered on violence, suspense, and high-stakes scenarios, often rewatching favored titles rather than exploring broadly. Viewing occurs most frequently at night and in the evening, with a tendency toward marathon sessions. Music listening seems peripheral, with a notable skip rate suggesting content is rarely played while watching.';
 const GOOD_DE = [
     'Diese Person scheint ruhige Dramen und gelegentlich Krimikomödien zu mögen. Geschaut wird meist am Wochenende abends. Musik wird oft gehört, selten übersprungen.',
     'Diese Person schaut Serien oft in langen Abenden. Heist-Geschichten und Komödien tauchen häufig auf. Morgens wird selten geschaut.',
@@ -44,8 +47,24 @@ const GOOD_DE = [
 ];
 
 describe('validateNarrative', () => {
-    it.each([...GOOD_EN, ...GOOD_DE])('accepts %s', (text) => {
+    it.each([...GOOD_EN, GOOD_EN_LONG])('accepts %s', (text) => {
         expect(validateNarrative(text)).toEqual({ ok: true, text });
+    });
+    it.each(GOOD_DE)('accepts the German text %s', (text) => {
+        expect(validateNarrative(text, 'de')).toEqual({ ok: true, text });
+    });
+
+    it.each([
+        'Beim Hören seems sie eher treu zu sein. Sie hört oft Synthpop. Das ist meist abends.',
+        'Diese Person: noticeable ist eine hohe Zahl an Wiederholungen. Serien laufen meist abends.',
+        'Diese Person seemt sie eher treu zu sein. Geschaut wird meist abends.',
+        'Diese Person schaut Filme and Serien am Abend.',
+    ])('rejects English words in a German text: %s', (text) => {
+        expect(validateNarrative(text, 'de')).toEqual({ ok: false, reason: 'wrong_language' });
+    });
+
+    it('does not apply the English-word check to an English narrative', () => {
+        expect(validateNarrative(GOOD_EN[0], 'en').ok).toBe(true);
     });
 
     it('collapses repeated spaces in what it stores', () => {
@@ -101,9 +120,43 @@ describe('validateNarrative', () => {
         expect(verdict).toEqual({ ok: false, reason });
     });
 
-    it('rejects a narrative over 520 characters and accepts exactly 520', () => {
-        expect(validateNarrative('x'.repeat(520)).ok).toBe(true);
-        expect(validateNarrative('x'.repeat(521))).toEqual({ ok: false, reason: 'too_long' });
+    it('rejects a narrative over 560 characters and accepts exactly 560', () => {
+        expect(validateNarrative('x'.repeat(560)).ok).toBe(true);
+        expect(validateNarrative('x'.repeat(561))).toEqual({ ok: false, reason: 'too_long' });
+    });
+});
+
+describe('rankTagsByLift', () => {
+    it('ranks by distinctiveness for this user, not raw count', () => {
+        const user = [
+            { label: 'drama', count: 20 }, // everyone has it
+            { label: 'heist', count: 6 },
+            { label: 'whodunit', count: 4 },
+            { label: 'rare', count: 2 }, // below the count floor
+            { label: 'golden-globe', count: 9 }, // award label
+            { label: 'space opera', count: 3 },
+        ];
+        const library = new Map([
+            ['drama', 500],
+            ['heist', 20],
+            ['whodunit', 40],
+            ['rare', 2],
+            ['golden-globe', 10],
+            ['space opera', 100],
+        ]);
+        // 30 user titles of 1000 in the library.
+        const ranked = rankTagsByLift(user, 30, library, 1000);
+        expect(ranked.map((t) => t.label)).toEqual(['heist', 'whodunit']);
+    });
+
+    it('keeps at most 8 and needs a library to compare with', () => {
+        const user = Array.from({ length: 12 }, (_, i) => ({
+            label: `tag${'abcdefghijkl'[i]}`,
+            count: 5,
+        }));
+        const lib = new Map(user.map((t) => [t.label, 5]));
+        expect(rankTagsByLift(user, 10, lib, 1000)).toHaveLength(8);
+        expect(rankTagsByLift(user, 10, lib, 0)).toEqual([]);
     });
 });
 

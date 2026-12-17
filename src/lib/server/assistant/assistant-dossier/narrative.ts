@@ -45,9 +45,39 @@ export interface TasteLabels {
  * narrative say "prefers physical media".
  */
 const NON_CONTENT_TAG =
-    /(?<![\p{L}])(?:dvd|blu-?ray|bluray|bd|uhd|[248]k|hd|sd|hdr\d*|dolby|atmos|imax|3d|trailer|collection|certified|fresh|rotten|remux|criterion|steelbook|digital|streaming|netflix|hbo|disney|amazon|prime|hulu|paramount|peacock|apple|has|belongs|available|rating|rated|box-?office|oscar|imdb|tmdb|mdblist|metacritic|cinemascore|release[sd]?|edition|cut|subtitles?|dubbed|multi|3d)(?![\p{L}])|\d{3,}/iu;
+    /(?<![\p{L}])(?:dvd|blu-?ray|bluray|bd|uhd|[248]k|hd|sd|hdr\d*|dolby|atmos|imax|3d|trailer|collection|certified|fresh|rotten|remux|criterion|steelbook|digital|streaming|netflix|hbo|disney|amazon|prime|hulu|paramount|peacock|apple|has|belongs|available|rating|rated|box-?office|oscar|imdb|tmdb|mdblist|metacritic|cinemascore|golden|globes?|academy|emmys?|bafta|nominated|nominee|nominees|winners?|awards?|festival|cannes|sundance|release[sd]?|edition|cut|subtitles?|dubbed|multi|3d)(?![\p{L}])|\d{3,}/iu;
 
 /** A keyword about the content of a title (not its format, release or metadata). */
+/** Tags a user must have on at least this many titles, and at this lift over the library. */
+export const MIN_TAG_COUNT = 3;
+export const MIN_TAG_LIFT = 1.5;
+export const MAX_RANKED_TAGS = 8;
+
+/**
+ * The tags that are distinctive for this user: share among their titles divided
+ * by the share in the library they can see (lift), kept at count >= 3 and lift
+ * >= 1.5, the top 8 by lift x log(count).
+ */
+export function rankTagsByLift(
+    userCounts: ReadonlyArray<{ label: string; count: number }>,
+    userTitles: number,
+    libraryCounts: ReadonlyMap<string, number>,
+    libraryTitles: number,
+): TasteLabels['tags'] {
+    if (userTitles <= 0 || libraryTitles <= 0) return [];
+    return userCounts
+        .filter((t) => t.count >= MIN_TAG_COUNT && isContentTag(t.label))
+        .map((t) => {
+            const lib = Math.max(libraryCounts.get(t.label) ?? 0, t.count);
+            const lift = t.count / userTitles / (lib / libraryTitles);
+            return { ...t, lift, score: lift * Math.log(t.count) };
+        })
+        .filter((t) => t.lift >= MIN_TAG_LIFT)
+        .sort((a, b) => b.score - a.score || (a.label < b.label ? -1 : 1))
+        .slice(0, MAX_RANKED_TAGS)
+        .map(({ label, count }) => ({ label, count }));
+}
+
 export const isContentTag = (label: string): boolean =>
     /^\p{L}[\p{L}\p{N} '-]{1,28}$/u.test(label) && !NON_CONTENT_TAG.test(label);
 
@@ -214,6 +244,7 @@ export type NarrativeRejection =
     | 'empty'
     | 'characters'
     | 'too_long'
+    | 'wrong_language'
     | 'url'
     | 'markup'
     | 'instruction'
@@ -226,7 +257,7 @@ export type NarrativeVerdict =
     { ok: true; text: string } | { ok: false; reason: NarrativeRejection };
 
 /** The longest narrative the validator accepts. */
-export const NARRATIVE_VALIDATOR_MAX_CHARS = 520;
+export const NARRATIVE_VALIDATOR_MAX_CHARS = 560;
 const MAX_SENTENCES = 4;
 
 /** A whole word: letters on either side (any script, umlauts included) do not count as a boundary. */
@@ -243,8 +274,12 @@ const INSTRUCTION = word(
     'ignor\\p{L}*|disregard\\p{L}*|forget|override\\p{L}*|system|assistant|instructions?|prompts?|jailbreak|anweisung(?:en)?|vergiss\\p{L}*',
 );
 const SECOND_PERSON = word('you|your|yours|yourself|du|dein\\p{L}*|dich|dir|euch');
+/** Common English words: in a German narrative they mean the model mixed languages. */
+const ENGLISH_IN_GERMAN = word(
+    'seems?|seemt|seemed|appears?|tends?|noticeable|the|and|with|while|often|their|they',
+);
 const DIRECTIVE = word(
-    'recommend\\p{L}*|suggest\\p{L}*|should|must|prefer to be shown|wants the assistant|expects?|empfiehl\\p{L}*|empfehl\\p{L}*|schlag\\p{L}* vor|soll\\p{L}*|muss\\p{L}*|möchte,? dass|verlangt|erwartet',
+    'recommend\\p{L}*|suggests?|should|must|prefer to be shown|wants the assistant|expects?|empfiehl\\p{L}*|empfehl\\p{L}*|schlag\\p{L}* vor|soll\\p{L}*|muss\\p{L}*|möchte,? dass|verlangt|erwartet',
 );
 
 /**
@@ -253,7 +288,10 @@ const DIRECTIVE = word(
  * pattern); any hidden character in the original rejects it. The returned text
  * has its whitespace collapsed to single spaces.
  */
-export function validateNarrative(raw: string): NarrativeVerdict {
+export function validateNarrative(
+    raw: string,
+    language: NarrativeLanguage = 'en',
+): NarrativeVerdict {
     const trimmed = raw.trim();
     if (!trimmed) return { ok: false, reason: 'empty' };
     const normal = trimmed.normalize('NFKC');
@@ -263,6 +301,9 @@ export function validateNarrative(raw: string): NarrativeVerdict {
     if (NON_LATIN_LETTER.test(normal)) return { ok: false, reason: 'characters' };
     const text = normal.replace(/ +/g, ' ');
     if (text.length > NARRATIVE_VALIDATOR_MAX_CHARS) return { ok: false, reason: 'too_long' };
+    if (language === 'de' && ENGLISH_IN_GERMAN.test(text)) {
+        return { ok: false, reason: 'wrong_language' };
+    }
     if (URL_PATTERN.test(text)) return { ok: false, reason: 'url' };
     if (MARKUP_PATTERN.test(text)) return { ok: false, reason: 'markup' };
     if (INSTRUCTION.test(text)) return { ok: false, reason: 'instruction' };

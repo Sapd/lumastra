@@ -28,6 +28,7 @@ import { getAiConfig } from '$lib/server/config/domains/ai.js';
 import { Logger } from '$lib/server/utils/logger.js';
 import { GenreService } from '$lib/server/services/genre.service.js';
 import {
+    scopedCacheKey,
     searchAccessBoundary,
     type SearchAccessContext,
 } from '$lib/server/utils/search-access-context.js';
@@ -47,6 +48,9 @@ import {
     EMPTY_TASTE_LABELS,
     hasNarrativeHistory,
     isContentTag,
+    rankTagsByLift,
+    MIN_TAG_COUNT,
+    MAX_RANKED_TAGS,
     tasteTitleIds,
     validateNarrative,
     type NarrativeLanguage,
@@ -150,22 +154,116 @@ export async function loadTasteLabels(
            AND mi.media_type IN ('movie', 'tv') ${lib()} ${age()}
     `;
     const genres = new Map<string, number>();
-    const tags: TasteLabels['tags'] = [];
+    const userTags: TasteLabels['tags'] = [];
     for (const row of rows) {
         if (row.kind === 'genre') {
             const name = GenreService.getGenreName(Number(row.label));
             if (name && name !== 'Unknown') genres.set(name, (genres.get(name) ?? 0) + row.n);
-        } else if (isContentTag(row.label) && row.n >= 2) {
-            tags.push({ label: row.label, count: row.n });
+        } else if (isContentTag(row.label) && row.n >= MIN_TAG_COUNT) {
+            userTags.push({ label: row.label, count: row.n });
         }
     }
+    const titles = total[0]?.n ?? 0;
+    const tags = await distinctiveTags(sql, accessCtx, userTags, titles);
     return {
         genres: [...genres.entries()]
             .map(([label, count]) => ({ label, count }))
             .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
-        tags: tags.slice(0, 20),
-        titles: total[0]?.n ?? 0,
+        tags,
+        titles,
     };
+}
+
+interface LibraryTagCounts {
+    total: number;
+    counts: Record<string, number>;
+}
+const LIBRARY_TAGS_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How many titles of the library this scope can see carry each tag. Cached per
+ * access scope for a day (no user data in it), and only ever computed for the
+ * tags some user holds, so the scan over keywords is paid once per tag and day.
+ */
+async function libraryTagCounts(
+    sql: postgres.Sql,
+    accessCtx: SearchAccessContext,
+    tags: readonly string[],
+): Promise<LibraryTagCounts> {
+    const cache = cacheManager.for(CACHE_NAMESPACES.assistantDossier);
+    const key = scopedCacheKey('narrative-library-tags-v1', accessCtx);
+    const cached = (await cache.get<LibraryTagCounts>(key).catch(() => null)) ?? {
+        total: 0,
+        counts: {},
+    };
+    const missing = tags.filter((t) => !(t in cached.counts));
+    if (cached.total > 0 && missing.length === 0) return cached;
+    const access = searchAccessBoundary(accessCtx);
+    const lib = () => buildLibraryAccessFilter(sql, access.library, 'mi');
+    const age = () => buildAgeRatingFilter(sql, access.age, 'mi');
+    if (cached.total === 0) {
+        const [row] = await sql<{ n: number }[]>`
+            SELECT count(*)::int AS n FROM media_items mi
+             WHERE mi.status = 'active' AND mi.media_type IN ('movie', 'tv') ${lib()} ${age()}
+        `;
+        cached.total = row?.n ?? 0;
+    }
+    if (missing.length > 0) {
+        const rows = await sql<{ label: string; n: number }[]>`
+            SELECT label, count(DISTINCT media_id)::int AS n FROM (
+                SELECT pm.media_id, lower(kw) AS label
+                  FROM provider_metadata pm
+                  JOIN media_items mi ON mi.id = pm.media_id
+                       AND mi.status = 'active' AND mi.media_type IN ('movie', 'tv')
+                       ${lib()} ${age()}
+                  CROSS JOIN LATERAL jsonb_array_elements_text(
+                      CASE WHEN jsonb_typeof(pm.metadata->'keywords') = 'array'
+                           THEN pm.metadata->'keywords' ELSE '[]'::jsonb END) AS kw
+                 WHERE lower(kw) IN ${sql([...missing])}
+                UNION
+                SELECT pm.media_id, lower(kw)
+                  FROM provider_metadata pm
+                  JOIN media_items mi ON mi.id = pm.media_id
+                       AND mi.status = 'active' AND mi.media_type IN ('movie', 'tv')
+                       ${lib()} ${age()}
+                  CROSS JOIN LATERAL jsonb_array_elements_text(
+                      CASE WHEN jsonb_typeof(pm.metadata->'mdblist_keywords') = 'array'
+                           THEN pm.metadata->'mdblist_keywords' ELSE '[]'::jsonb END) AS kw
+                 WHERE lower(kw) IN ${sql([...missing])}
+            ) t
+            GROUP BY label
+        `;
+        for (const t of missing) cached.counts[t] = 0;
+        for (const r of rows) cached.counts[r.label] = r.n;
+    }
+    await cache.set(key, cached, LIBRARY_TAGS_TTL_MS).catch(() => undefined);
+    return cached;
+}
+
+/** The user's most distinctive tags (lift over the visible library); raw top counts if the library side fails. */
+async function distinctiveTags(
+    sql: postgres.Sql,
+    accessCtx: SearchAccessContext,
+    userTags: TasteLabels['tags'],
+    userTitles: number,
+): Promise<TasteLabels['tags']> {
+    if (userTags.length === 0) return [];
+    const candidates = [...userTags].sort((a, b) => b.count - a.count).slice(0, 60);
+    try {
+        const library = await libraryTagCounts(
+            sql,
+            accessCtx,
+            candidates.map((t) => t.label),
+        );
+        return rankTagsByLift(
+            candidates,
+            userTitles,
+            new Map(Object.entries(library.counts)),
+            library.total,
+        );
+    } catch {
+        return candidates.slice(0, MAX_RANKED_TAGS);
+    }
 }
 
 export interface ScheduleNarrativeArgs {
@@ -222,39 +320,51 @@ export async function generateNarrative(
             : 'en';
         const input = buildNarrativeInput(args.facts, labels, language);
         const provider = deps.provider ?? getChatProvider();
-        const result = await provider.createChat(
-            {
-                system: input.system,
-                messages: [{ role: 'user', content: input.user }],
-                maxOutputTokens: MAX_TOKENS,
-                suppressThinking: true,
-            },
-            { signal: AbortSignal.timeout(CALL_TIMEOUT_MS) },
-        );
-        try {
-            await recordChatTokenUsage(
+        let reason = 'error';
+        // One immediate retry on a rejected answer (same input), then give up
+        // until the next attempt window.
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            const result = await provider.createChat(
+                {
+                    system: input.system,
+                    messages: [{ role: 'user', content: input.user }],
+                    maxOutputTokens: MAX_TOKENS,
+                    suppressThinking: true,
+                },
+                { signal: AbortSignal.timeout(CALL_TIMEOUT_MS) },
+            );
+            try {
+                await recordChatTokenUsage(
+                    sql,
+                    userId,
+                    args.isAdmin === true,
+                    result.usage.inputTokens + result.usage.outputTokens,
+                    false,
+                );
+            } catch {
+                logger.warn('Narrative token usage could not be recorded');
+            }
+            const verdict = validateNarrative(result.text ?? '', language);
+            if (!verdict.ok) {
+                logger.info('Assistant narrative rejected', { reason: verdict.reason, attempt });
+                reason = verdict.reason;
+                continue;
+            }
+            const stored = await setDossierNarrative(
                 sql,
                 userId,
-                args.isAdmin === true,
-                result.usage.inputTokens + result.usage.outputTokens,
-                false,
+                verdict.text,
+                args.settings.version,
             );
-        } catch {
-            logger.warn('Narrative token usage could not be recorded');
+            if (!stored) {
+                logger.info('Assistant narrative dropped: settings changed meanwhile');
+                return { stored: false, reason: 'settings_changed' };
+            }
+            logger.debug('Assistant narrative stored', { chars: verdict.text.length });
+            await args.onStored?.().catch(() => undefined);
+            return { stored: true };
         }
-        const verdict = validateNarrative(result.text ?? '');
-        if (!verdict.ok) {
-            logger.info('Assistant narrative rejected', { reason: verdict.reason });
-            return { stored: false, reason: verdict.reason };
-        }
-        const stored = await setDossierNarrative(sql, userId, verdict.text, args.settings.version);
-        if (!stored) {
-            logger.info('Assistant narrative dropped: settings changed meanwhile');
-            return { stored: false, reason: 'settings_changed' };
-        }
-        logger.debug('Assistant narrative stored', { chars: verdict.text.length });
-        await args.onStored?.().catch(() => undefined);
-        return { stored: true };
+        return { stored: false, reason };
     } catch (err) {
         logger.warn('Assistant narrative could not be written', {
             error: err instanceof Error ? err.message : String(err),
