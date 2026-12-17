@@ -7443,6 +7443,7 @@
     "settings_search_label_assistant_knowledge": "What the assistant knows about me (Assistant)",
     "settings_assistant_title": "What the assistant knows about me",
     "settings_assistant_intro": "This is what the assistant knows about you and reads with every question.",
+    "settings_assistant_tools_note": "This only governs what the assistant reads about you on its own with every question; when you ask it directly, for example what you rated or watched, it still looks that up.",
     "settings_assistant_enabled_label": "Let the assistant use this",
     "settings_assistant_enabled_hint": "Switch it off and the assistant reads none of this. It then answers without knowing your taste.",
     "settings_assistant_off_notice": "Switched off: the assistant reads nothing about you.",

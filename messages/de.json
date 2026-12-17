@@ -7397,6 +7397,7 @@
     "settings_search_label_assistant_knowledge": "Was der Assistent über mich weiß (Assistent)",
     "settings_assistant_title": "Was der Assistent über mich weiß",
     "settings_assistant_intro": "Das weiß der Assistent über dich und liest es bei jeder Frage mit.",
+    "settings_assistant_tools_note": "Das regelt nur, was der Assistent bei jeder Frage von sich aus über dich liest; fragst du ihn direkt, zum Beispiel was du bewertet oder gesehen hast, schaut er es trotzdem nach.",
     "settings_assistant_enabled_label": "Assistent darf das nutzen",
     "settings_assistant_enabled_hint": "Wenn du das ausschaltest, liest der Assistent nichts davon. Er antwortet dann, ohne deinen Geschmack zu kennen.",
     "settings_assistant_off_notice": "Ausgeschaltet: Der Assistent liest nichts über dich.",

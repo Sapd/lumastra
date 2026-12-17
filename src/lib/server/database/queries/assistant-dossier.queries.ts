@@ -97,13 +97,16 @@ export async function hideDossierSection(
     `;
 }
 
-/** Delete one line (by its stable key). Idempotent; bounded at MAX_HIDDEN_ITEMS. */
+/**
+ * Delete one line (by its stable key). Idempotent. Returns false when the list
+ * is full (MAX_HIDDEN_ITEMS) and the key could not be added.
+ */
 export async function hideDossierItem(
     sql: postgres.Sql,
     userId: string,
     itemKey: string,
-): Promise<void> {
-    await sql`
+): Promise<boolean> {
+    const rows = await sql<{ ok: boolean }[]>`
         INSERT INTO user_assistant_dossier (user_id, hidden)
         VALUES (${userId}::uuid, jsonb_build_object(
             'sections', '[]'::jsonb, 'items', jsonb_build_array(${itemKey}::text)))
@@ -116,7 +119,9 @@ export async function hideDossierItem(
                         ELSE user_assistant_dossier.hidden->'items' || to_jsonb(${itemKey}::text)
                    END),
                updated_at = now()
+        RETURNING jsonb_exists(hidden->'items', ${itemKey}::text) AS ok
     `;
+    return rows[0]?.ok === true;
 }
 
 /** Bring back every deleted section and line. */

@@ -407,6 +407,13 @@ function moviesBuilt(facts: DossierFacts, cap: number, visible: Visible): Built 
     return { body: parts.join('. '), shown };
 }
 
+/** `WATCHLIST (N)` when more titles exist than the list holds; counts visible entries only. */
+function watchlistLabel(facts: DossierFacts, hiddenItems: ReadonlySet<string>): string {
+    const hiddenCount = facts.watchlist.filter((w) => hiddenItems.has(`watchlist:${w.id}`)).length;
+    const total = facts.watchlistTotal - hiddenCount;
+    return total > facts.watchlist.length - hiddenCount ? `WATCHLIST (${total})` : 'WATCHLIST';
+}
+
 /**
  * The dossier sections for one user, exactly as the model reads them, with what
  * the user deleted already taken out: a hidden section is omitted, a hidden line
@@ -508,10 +515,7 @@ export function buildDossierSections(
             },
             {
                 key: 'watchlist',
-                label:
-                    facts.watchlistTotal > facts.watchlist.length
-                        ? `WATCHLIST (${facts.watchlistTotal})`
-                        : 'WATCHLIST',
+                label: watchlistLabel(facts, hiddenItems),
                 cap: caps.other,
                 built: () => titleList('watchlist', facts.watchlist, ', ', caps.other, visible),
             },
@@ -595,10 +599,31 @@ export function renderDossier(
     return fenceUntrusted('taste_data', kept.length > 0 ? kept.join('\n') : empty);
 }
 
+/**
+ * A play is dropped when the user deleted a section or line it would appear in:
+ * a movie as `movies:<id>` / `recently_finished:<id>`, an episode by its series
+ * as `open_series:<seriesId>` / `recently_finished:<seriesId>`.
+ */
+function recentPlayHidden(play: RecentPlay, hidden: DossierHidden): boolean {
+    if (!play.id || !play.kind) return false;
+    const sections =
+        play.kind === 'movie'
+            ? ['movies', 'recently_finished']
+            : ['open_series', 'recently_finished'];
+    return sections.some(
+        (section) =>
+            hidden.sections.includes(section) || hidden.items.includes(`${section}:${play.id}`),
+    );
+}
+
 /** The per-request RECENT line (plays of the last 24 hours), fenced; '' when there are none. */
-export function renderRecentPlays(plays: readonly RecentPlay[]): string {
-    if (plays.length === 0) return '';
-    const items = plays
+export function renderRecentPlays(
+    plays: readonly RecentPlay[],
+    hidden: DossierHidden = NO_HIDDEN,
+): string {
+    const shown = plays.filter((p) => !recentPlayHidden(p, hidden));
+    if (shown.length === 0) return '';
+    const items = shown
         .slice(0, 10)
         .map((p) => `${title(p.title)}${p.episode ? ` ${p.episode}` : ''}`);
     return fenceUntrusted('taste_data', `RECENT (last 24 h, already seen): ${items.join(', ')}`);

@@ -33,6 +33,7 @@ import {
     hideDossierSection,
     hideDossierItem,
     restoreDossierHidden,
+    MAX_HIDDEN_ITEMS,
     deleteDossierSettings,
 } from '$lib/server/database/queries/assistant-dossier.queries.js';
 import { deleteAssistantMessages } from '$lib/server/database/queries/assistant.queries.js';
@@ -144,8 +145,14 @@ export const def = defineEndpoint({
             if (body.enabled !== undefined) await setDossierDisabled(sql, userId, !body.enabled);
             if (body.hideSection !== undefined)
                 await hideDossierSection(sql, userId, body.hideSection);
-            if (body.hideItem !== undefined) await hideDossierItem(sql, userId, body.hideItem);
+            const itemHidden =
+                body.hideItem === undefined || (await hideDossierItem(sql, userId, body.hideItem));
             await invalidateDossierCache(userId);
+            if (!itemHidden) {
+                return ApiProblem.conflict(
+                    `You can delete at most ${MAX_HIDDEN_ITEMS} single lines. Restore some lines or delete whole sections instead.`,
+                );
+            }
             return readView(who.user);
         },
 

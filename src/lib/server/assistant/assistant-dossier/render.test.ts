@@ -294,3 +294,41 @@ describe('sections, line keys and what the user deleted', () => {
         ).toContain(DOSSIER_COLD_START);
     });
 });
+
+describe('watchlist label and RECENT with deletions', () => {
+    it('counts only visible watchlist entries in the label', () => {
+        const facts = heavyFacts('large');
+        const n = facts.watchlist.length;
+        expect(renderDossier(facts, 'large')).toContain(`WATCHLIST (${n + 7}):`);
+        const text = renderDossier(facts, 'large', {
+            sections: [],
+            items: [`watchlist:${id(0)}`, `watchlist:${id(1)}`],
+        });
+        expect(text).toContain(`WATCHLIST (${n + 5}):`);
+        // Nothing left over the list: no count at all.
+        facts.watchlistTotal = n;
+        expect(
+            renderDossier(facts, 'large', { sections: [], items: [`watchlist:${id(0)}`] }),
+        ).toContain('WATCHLIST: ');
+    });
+
+    it('drops plays of a deleted series, movie or section', () => {
+        const plays = [
+            { id: 's1', kind: 'series' as const, title: 'Quiet Tide', episode: 'S1E1' },
+            { id: 'm1', kind: 'movie' as const, title: 'Paper Lantern', episode: null },
+        ];
+        expect(renderRecentPlays(plays, { sections: [], items: ['open_series:s1'] })).not.toContain(
+            'Quiet Tide',
+        );
+        expect(
+            renderRecentPlays(plays, { sections: [], items: ['recently_finished:s1'] }),
+        ).not.toContain('Quiet Tide');
+        expect(renderRecentPlays(plays, { sections: ['movies'], items: [] })).not.toContain(
+            'Paper Lantern',
+        );
+        expect(renderRecentPlays(plays, { sections: ['recently_finished'], items: [] })).toBe('');
+        expect(renderRecentPlays(plays, { sections: ['music'], items: [] })).toContain(
+            'Quiet Tide',
+        );
+    });
+});

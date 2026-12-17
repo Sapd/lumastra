@@ -44,7 +44,10 @@ const computeDossierFacts = vi.fn();
 vi.mock('./facts.js', async (importOriginal) => ({
     ...(await importOriginal<typeof import('./facts.js')>()),
     computeDossierFacts: (...a: unknown[]) => computeDossierFacts(...a),
-    loadRecentPlays: async () => [{ title: 'Today Harbour', episode: null }],
+    loadRecentPlays: async () => [
+        { id: 'series-1', kind: 'series', title: 'Today Harbour', episode: 'S1E2' },
+        { id: 'movie-1', kind: 'movie', title: 'Tonight Film', episode: null },
+    ],
 }));
 
 const { getDossierText, getRecentPlaysBlock, getDossierView, invalidateDossierCache } =
@@ -237,5 +240,58 @@ describe('getDossierView', () => {
                 size: 'compact',
             }),
         ).toBeNull();
+    });
+});
+
+describe('RECENT and the fallback honour the deletions', () => {
+    it('drops a hidden series and a hidden movie from RECENT, and caches per settings version', async () => {
+        const all = await getRecentPlaysBlock(base);
+        expect(all).toContain('"Today Harbour" S1E2');
+        expect(all).toContain('"Tonight Film"');
+
+        settingsState.value = {
+            disabled: false,
+            hiddenSections: [],
+            hiddenItems: ['open_series:series-1'],
+            version: 4,
+        };
+        const filtered = await getRecentPlaysBlock(base);
+        expect(filtered).not.toContain('Today Harbour');
+        expect(filtered).toContain('"Tonight Film"');
+
+        settingsState.value = {
+            ...settingsState.value,
+            hiddenItems: [],
+            hiddenSections: ['movies'],
+            version: 5,
+        };
+        const bySection = await getRecentPlaysBlock(base);
+        expect(bySection).toContain('Today Harbour');
+        expect(bySection).not.toContain('Tonight Film');
+    });
+
+    it('gives no RECENT line while the knowledge is off', async () => {
+        settingsState.value = { ...settingsState.value, disabled: true, version: 6 };
+        expect(await getRecentPlaysBlock(base)).toBe('');
+    });
+
+    it('treats a failed build as unavailable, not as a null fallback, once something is deleted', async () => {
+        computeDossierFacts.mockRejectedValue(new Error('db down'));
+        settingsState.value = {
+            disabled: false,
+            hiddenSections: [],
+            hiddenItems: ['likes:x'],
+            version: 2,
+        };
+        expect((await getDossierText(base))?.disabled).toBe(true);
+        settingsState.value = {
+            disabled: false,
+            hiddenSections: ['music'],
+            hiddenItems: [],
+            version: 3,
+        };
+        expect((await getDossierText(base))?.disabled).toBe(true);
+        settingsState.value = { disabled: false, hiddenSections: [], hiddenItems: [], version: 0 };
+        expect(await getDossierText(base)).toBeNull();
     });
 });

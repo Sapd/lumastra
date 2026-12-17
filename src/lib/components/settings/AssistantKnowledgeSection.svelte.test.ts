@@ -59,6 +59,7 @@ describe('AssistantKnowledgeSection', () => {
         expect(screen.getByText('"Iron Meadow" 8')).toBeTruthy();
         expect(screen.getByText('skips 12% of 300 tracks')).toBeTruthy();
         expect(screen.getByText(/reads with every question/i)).toBeTruthy();
+        expect(screen.getByText(/when you ask it directly.*it still looks that up/i)).toBeTruthy();
         expect(screen.getByText('Your watch history')).toBeTruthy();
         expect(screen.getByText('Your ratings')).toBeTruthy();
         expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');

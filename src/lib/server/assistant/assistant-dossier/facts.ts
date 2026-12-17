@@ -192,6 +192,9 @@ export interface DossierFacts {
 
 /** One title of the RECENT line. */
 export interface RecentPlay {
+    /** Movie id, or the SERIES id for an episode (the key the user deletes it by). */
+    id?: string;
+    kind?: 'movie' | 'series';
     title: string;
     /** `S3E4` for an episode. */
     episode: string | null;
@@ -1067,8 +1070,8 @@ export async function loadRecentPlays(
         age: (alias) => buildAgeRatingFilter(sql, access.age, alias),
     };
     const [movies, episodes] = await Promise.all([
-        sql<{ title: string; played_at: Date }[]>`
-            SELECT mi.title, GREATEST(st.last_watched_at, st.last_event_at) AS played_at
+        sql<{ id: string; title: string; played_at: Date }[]>`
+            SELECT mi.id, mi.title, GREATEST(st.last_watched_at, st.last_event_at) AS played_at
             FROM user_media_state st
             JOIN media_items mi ON mi.id = st.media_id AND mi.media_type = 'movie' AND mi.status = 'active'
             WHERE st.user_id = ${userId}
@@ -1079,8 +1082,16 @@ export async function loadRecentPlays(
             LIMIT ${limit}
         `,
         // Episodes are judged by their series, like everywhere else.
-        sql<{ title: string; season: number | null; episode: number | null; played_at: Date }[]>`
-            SELECT series.title, ep.season_number AS season, ep.episode_number AS episode,
+        sql<
+            {
+                id: string;
+                title: string;
+                season: number | null;
+                episode: number | null;
+                played_at: Date;
+            }[]
+        >`
+            SELECT series.id, series.title, ep.season_number AS season, ep.episode_number AS episode,
                    GREATEST(st.last_watched_at, st.last_event_at) AS played_at
             FROM user_media_state st
             JOIN media_items ep ON ep.id = st.media_id AND ep.media_type = 'episode'
@@ -1095,14 +1106,22 @@ export async function loadRecentPlays(
         `,
     ]);
     return [
-        ...movies.map((m) => ({ at: m.played_at, title: m.title, episode: null as string | null })),
+        ...movies.map((m) => ({
+            at: m.played_at,
+            id: m.id,
+            kind: 'movie' as const,
+            title: m.title,
+            episode: null as string | null,
+        })),
         ...episodes.map((e) => ({
             at: e.played_at,
+            id: e.id,
+            kind: 'series' as const,
             title: e.title,
             episode: episodeCode(e.season, e.episode),
         })),
     ]
         .sort((a, b) => b.at.getTime() - a.at.getTime())
         .slice(0, limit)
-        .map(({ title, episode }) => ({ title, episode }));
+        .map(({ id, kind, title, episode }) => ({ id, kind, title, episode }));
 }

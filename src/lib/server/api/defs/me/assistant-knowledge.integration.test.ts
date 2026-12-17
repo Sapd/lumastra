@@ -297,6 +297,21 @@ describe('/me/assistant-knowledge (integration)', () => {
             expect((await model(alice))?.text).toContain('Salt Harbour Alpha');
         });
 
+        it('answers 409 when the list of deleted lines is full, and 200 for one already in it', async () => {
+            await sql`INSERT INTO user_assistant_dossier (user_id, hidden)
+                      VALUES (${alice.id}::uuid, jsonb_build_object('sections', '[]'::jsonb,
+                        'items', (SELECT jsonb_agg('likes:' || n) FROM generate_series(1, ${MAX_HIDDEN_ITEMS}) n)))`;
+            const full = await call('PATCH', alice, { body: { hideItem: 'likes:overflow' } });
+            expect(full.status).toBe(409);
+            expect(await full.text()).toContain(`${MAX_HIDDEN_ITEMS}`);
+            expect((await getDossierSettings(sql, alice.id)).hiddenItems).toHaveLength(
+                MAX_HIDDEN_ITEMS,
+            );
+            expect((await call('PATCH', alice, { body: { hideItem: 'likes:5' } })).status).toBe(
+                200,
+            );
+        });
+
         it('rejects a PATCH that asks for nothing, an unknown section and a malformed key', async () => {
             const { AssistantKnowledgePatchSchema } =
                 await import('$lib/schemas/assistant-knowledge.js');

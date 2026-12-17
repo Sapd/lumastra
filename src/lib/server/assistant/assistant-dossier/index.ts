@@ -201,7 +201,9 @@ export async function getDossierText(args: GetDossierTextArgs): Promise<DossierT
             logger.warn('Assistant dossier could not be built', {
                 error: err instanceof Error ? err.message : String(err),
             });
-            return null;
+            // With deletions on record the plain ratings/watched blocks would
+            // bypass them, so the caller must treat the knowledge as unavailable.
+            return settings.hiddenItems.length + settings.hiddenSections.length > 0 ? OFF : null;
         } finally {
             inFlight.delete(key);
         }
@@ -220,8 +222,15 @@ export async function getRecentPlaysBlock(args: {
     accessCtx: SearchAccessContext;
 }): Promise<string> {
     const { sql, userId, accessCtx } = args;
+    let settings: DossierSettings;
+    try {
+        settings = await getDossierSettings(sql, userId);
+    } catch {
+        return '';
+    }
+    if (settings.disabled) return '';
     const cache = cacheManager.for(CACHE_NAMESPACES.assistantDossier);
-    const key = scopedCacheKey(`recent-${CACHE_VERSION}`, accessCtx, [userId]);
+    const key = scopedCacheKey(`recent-${CACHE_VERSION}-u${settings.version}`, accessCtx, [userId]);
     try {
         const cached = await cache.get<string>(key, userId);
         if (typeof cached === 'string') return cached;
@@ -229,7 +238,10 @@ export async function getRecentPlaysBlock(args: {
         // Rebuild.
     }
     try {
-        const block = renderRecentPlays(await loadRecentPlays(sql, userId, accessCtx));
+        const block = renderRecentPlays(
+            await loadRecentPlays(sql, userId, accessCtx),
+            hiddenOf(settings),
+        );
         try {
             await cache.set(key, block, RECENT_TTL_MS, userId);
         } catch {

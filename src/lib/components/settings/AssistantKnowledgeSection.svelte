@@ -166,6 +166,7 @@
     <header class="mb-4">
         <h2 class="text-lg font-semibold">{m.settings_assistant_title()}</h2>
         <p class="text-sm text-surface-400 mt-1">{m.settings_assistant_intro()}</p>
+        <p class="text-sm text-surface-400 mt-1">{m.settings_assistant_tools_note()}</p>
     </header>
 
     <!-- Every change is announced here; the text is the server-confirmed result. -->
