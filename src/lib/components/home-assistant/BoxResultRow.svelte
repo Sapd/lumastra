@@ -22,6 +22,7 @@
         canPlayResult,
         categoryKeyOf,
         episodeLabel,
+        rowMatchedTitle,
         rowSubtitle,
         rowTypeLabel,
     } from './box-search';
@@ -38,6 +39,7 @@
 
     const image = $derived(transformSearchItem(item, query).image);
     const subtitle = $derived(rowSubtitle(item));
+    const matchedTitle = $derived(rowMatchedTitle(item));
     const categoryKey = $derived(categoryKeyOf(item));
     const category = $derived(getSearchCategory(categoryKey));
     const typeLabel = $derived(rowTypeLabel(categoryKey) ?? category?.label);
@@ -72,7 +74,9 @@
         <span class="thumb thumb-empty" aria-hidden="true"></span>
     {/if}
     <span class="min-w-0 flex-1">
-        <span class="block truncate font-medium">{item.title}</span>
+        <span class="block truncate font-medium">
+            {item.title}{#if matchedTitle}<span class="matched-title"> ({matchedTitle})</span>{/if}
+        </span>
         <span class="meta" data-testid="home-assistant-result-meta">
             <Icon src={typeIcon} class="h-3.5 w-3.5 shrink-0 {category?.iconColor ?? ''}" />
             {#if typeLabel}<span>{typeLabel}</span>{/if}
@@ -188,5 +192,10 @@
         .result {
             transition: none;
         }
+    }
+
+    .matched-title {
+        font-weight: 400;
+        color: var(--color-surface-300);
     }
 </style>

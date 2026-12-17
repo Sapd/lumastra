@@ -19,6 +19,7 @@ import {
     looksLikeQuestion,
     looksLikeLookup,
     canPlayResult,
+    rowMatchedTitle,
     rowSubtitle,
     shouldAutoAsk,
 } from './box-search';
@@ -306,6 +307,19 @@ describe('canPlayResult', () => {
         expect(canPlayResult(have as SearchResultItem)).toBe(true);
         expect(canPlayResult(lack as SearchResultItem)).toBe(false);
         expect(canPlayResult(item('C', 'series'))).toBe(false);
+    });
+});
+
+describe('rowMatchedTitle', () => {
+    it('names the matched title in brackets and keeps it out of the line below', () => {
+        const film = {
+            ...item('Die Glutbowle', 'movie'),
+            matchedTitle: 'The Ember Bowl',
+        } as SearchResultItem;
+        expect(rowMatchedTitle(film)).toBe('The Ember Bowl');
+        expect(rowSubtitle(film)).toBe('');
+        expect(rowMatchedTitle({ ...film, matchedTitle: 'die glutbowle' })).toBe('');
+        expect(rowMatchedTitle(item('Plain', 'movie'))).toBe('');
     });
 });
 

@@ -76,6 +76,38 @@ describe('Media Translations Queries', () => {
         expect((await getTranslationMapForItems(sql, [id], 'de')).size).toBe(0);
     });
 
+    it('uses the original title where the language is the original one and TMDB left the title empty', async () => {
+        const seed = async (title: string, original: string, originalLanguage: string) => {
+            const item = createTestMediaItem({ media_type: 'movie', title });
+            const id = await insertTestMediaItem(sql, item);
+            await sql`UPDATE media_items SET original_title = ${original} WHERE id = ${id}`;
+            await sql`
+                INSERT INTO provider_metadata (media_id, provider, metadata)
+                VALUES (${id}, 'tmdb', ${sql.json({ original_language: originalLanguage })})
+            `;
+            return id;
+        };
+        const german = await seed('The Ember Bowl', 'Die Glutbowle', 'de');
+        const germanNoRow = await seed('The Quiet Lantern', 'Die stille Laterne', 'de');
+        const korean = await seed('Rain Over Seoul Harbour', 'Seoul Bi', 'ko');
+        await upsertMediaTranslations(sql, german, [
+            { language: 'de', title: null, overview: 'Eine Runde erzählt…', tagline: null },
+        ]);
+        await upsertMediaTranslations(sql, korean, [
+            { language: 'de', title: null, overview: 'Regen…', tagline: null },
+        ]);
+
+        const map = await getTranslationMapForItems(sql, [german, germanNoRow, korean], 'de');
+        expect(map.get(german)?.title).toBe('Die Glutbowle');
+        expect(map.get(german)?.overview).toBe('Eine Runde erzählt…');
+        expect(map.get(germanNoRow)?.title).toBe('Die stille Laterne');
+        // Korean original, no German title: keep the primary (English) title, never the Korean one.
+        expect(map.get(korean)?.title ?? null).toBeNull();
+        expect(map.get(korean)?.overview).toBe('Regen…');
+        // Asked in English, a German original falls back to nothing new.
+        expect((await getTranslationMapForItems(sql, [german], 'en')).get(german)).toBeUndefined();
+    });
+
     it('hasTranslation reports presence/absence per language', async () => {
         const id = await seedMovie(sql, { title: 'Awakening' });
 

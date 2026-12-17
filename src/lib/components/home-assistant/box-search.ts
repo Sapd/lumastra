@@ -17,6 +17,7 @@ import * as m from '$lib/paraglide/messages.js';
 import type { SearchResultItem } from '$lib/api/content';
 import type { RecommendedMovie } from '$lib/types/assistant';
 import { buildSubtitle, v1TypeToUiMediaType } from '$lib/utils/search/transformers';
+import { secondaryTitle } from '$lib/utils/search/matched-title';
 
 /** Results appear this long after the last keystroke. */
 export const SEARCH_DEBOUNCE_MS = 150;
@@ -531,7 +532,18 @@ export function rowTypeLabel(categoryKey: string): string | undefined {
  */
 export function rowSubtitle(item: SearchResultItem): string {
     if (item.type === 'episode') return item.context?.series?.title ?? '';
-    return buildSubtitle(item);
+    // The matched title sits next to the title (see `rowMatchedTitle`), not here.
+    return buildSubtitle({ ...item, matchedTitle: undefined });
+}
+
+/**
+ * The title the text matched when it is not the one shown: "Die
+ * Feuerzangenbowle (The Punch Bowl)" for "punch bowl". Shown in brackets after
+ * the title, so the row says why it is there.
+ */
+export function rowMatchedTitle(item: SearchResultItem): string {
+    if (item.type === 'episode') return '';
+    return secondaryTitle(item.matchedTitle, item.title) ?? '';
 }
 
 /** The category (icon, colour, label) a result belongs to. */

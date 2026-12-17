@@ -101,10 +101,37 @@ export async function getTranslationMapForItems(
             tagline: string | null;
         }[]
     >`
-        SELECT t.media_id, t.title, t.overview, t.tagline
-        FROM media_item_translations t
-        JOIN media_items mi ON mi.id = t.media_id AND mi.metadata_locked IS NOT TRUE
-        WHERE t.media_id = ANY(${ids}::uuid[]) AND t.language = ${language}
+        SELECT mi.id AS media_id,
+               -- TMDB leaves a translation's title EMPTY in the title's own original
+               -- language ("Die Feuerzangenbowle" has no German title row): there the
+               -- original title IS the title in that language, not the English one.
+               COALESCE(
+                   NULLIF(t.title, ''),
+                   CASE
+                       WHEN EXISTS (
+                           SELECT 1 FROM provider_metadata pm
+                           WHERE pm.media_id = mi.id
+                             AND pm.metadata->>'original_language' = ${language}
+                       )
+                       THEN NULLIF(mi.original_title, '')
+                   END
+               ) AS title,
+               t.overview, t.tagline
+        FROM media_items mi
+        LEFT JOIN media_item_translations t ON t.media_id = mi.id AND t.language = ${language}
+        WHERE mi.id = ANY(${ids}::uuid[])
+          AND mi.metadata_locked IS NOT TRUE
+          AND (
+              t.media_id IS NOT NULL
+              OR (
+                  NULLIF(mi.original_title, '') IS NOT NULL
+                  AND EXISTS (
+                      SELECT 1 FROM provider_metadata pm
+                      WHERE pm.media_id = mi.id
+                        AND pm.metadata->>'original_language' = ${language}
+                  )
+              )
+          )
     `;
     for (const r of rows)
         map.set(r.media_id, { title: r.title, overview: r.overview, tagline: r.tagline });
