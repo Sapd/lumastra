@@ -239,3 +239,36 @@ describe('an English fragment the repair could not fix', () => {
         expect(result.stripped).toBe(true);
     });
 });
+
+describe('dropping sentences never cuts inside a sentence', () => {
+    it('keeps a date with an ordinal and a colon title whole', () => {
+        const text =
+            'Du warst bei Quill:ZERO in Staffel 2 (zuletzt am 3. November 2026 geschaut). ' +
+            'Continue with the next one. Insgesamt sind noch 19 Folgen offen.';
+        expect(dropEnglishSentences(text)).toBe(
+            'Du warst bei Quill:ZERO in Staffel 2 (zuletzt am 3. November 2026 geschaut). Insgesamt sind noch 19 Folgen offen.',
+        );
+    });
+
+    it('does not split at a stop inside parentheses or quotes', () => {
+        const text =
+            'Weiter geht es mit Folge 6 („Black Lanterns: Part 2.", 24 Minuten). Watch the show with me.';
+        expect(dropEnglishSentences(text)).toBe(
+            'Weiter geht es mit Folge 6 („Black Lanterns: Part 2.", 24 Minuten).',
+        );
+    });
+
+    it('returns null instead of leaving a fragment', () => {
+        // The English part sits inside the parenthesis: cutting it would leave "geschaut.)".
+        const text =
+            'Du warst bei Quill:ZERO (the last one with the date 3. November 2026 geschaut.). Rest ist offen.';
+        const out = dropEnglishSentences(text);
+        expect(out === null || /^[A-ZÄÖÜ]/.test(out)).toBe(true);
+        expect(out ?? '').not.toMatch(/^November/);
+    });
+
+    it('treats "z. B." and a number before a lower-case word as no sentence end', () => {
+        const text = 'Folge 3. kommt später, z. B. am Freitag. Please continue with the show.';
+        expect(dropEnglishSentences(text)).toBe('Folge 3. kommt später, z. B. am Freitag.');
+    });
+});

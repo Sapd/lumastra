@@ -192,9 +192,9 @@ export function progressForModel(progress: SeriesProgress, hasCard: boolean): st
     const note = [
         'Season 0 (specials) is not counted.',
         hasCard
-            ? 'A card with a Play button is on screen; answer in one or two sentences.'
+            ? 'The app shows the card and Play button itself: answer in one or two plain sentences and never mention a card, button or link, or "here".'
             : 'No card is on screen.',
-        'Say the next step in your own words in the answer language, never as a button label.',
+        'Say the next step in your own words in the answer language, never as a button label, and write each title once in quotes.',
         progress.finished && !nextAiring
             ? 'The user has seen every available episode and none is announced.'
             : '',

@@ -125,13 +125,94 @@ function addedLinkTokens(original: string, candidate: string): string[] {
 /** A repair may reshape wording, not rewrite the answer: stay within this length band. */
 const REPAIR_LENGTH_TOLERANCE = 0.4;
 
+const GERMAN_MONTH =
+    /^(?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)\b/u;
+
+/** Opening quote -> the characters that may close it (the model mixes „ with a plain "). */
+const QUOTE_CLOSERS: Record<string, string> = {
+    '„': '“”"',
+    '“': '”"',
+    '"': '"',
+    '«': '»',
+    '»': '«',
+};
+
+/**
+ * Split into sentences and line breaks. A full stop is NOT an end inside
+ * quotes, parentheses or a markdown link, after a number ("am 3. November"),
+ * after a one-letter abbreviation ("z. B.") or before a lower-case word.
+ */
+function splitSentences(text: string): string[] {
+    const parts: string[] = [];
+    let start = 0;
+    let depth = 0;
+    let closers: string | null = null;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '\n') {
+            if (i > start) parts.push(text.slice(start, i));
+            let j = i;
+            while (text[j + 1] === '\n') j++;
+            parts.push(text.slice(i, j + 1));
+            i = j;
+            start = j + 1;
+            depth = 0;
+            closers = null;
+            continue;
+        }
+        if (closers) {
+            if (closers.includes(ch)) closers = null;
+            continue;
+        }
+        if (ch in QUOTE_CLOSERS) {
+            closers = QUOTE_CLOSERS[ch];
+            continue;
+        }
+        if (ch === '(' || ch === '[') depth++;
+        else if ((ch === ')' || ch === ']') && depth > 0) depth--;
+        else if ((ch === '.' || ch === '!' || ch === '?') && depth === 0) {
+            let j = i;
+            while (/[.!?]/.test(text[j + 1] ?? '')) j++;
+            // A closing bracket or quote right after the stop still belongs to the sentence.
+            while (/[)\]"”“»]/.test(text[j + 1] ?? '')) j++;
+            const next = text[j + 1];
+            if (next !== undefined && !/\s/.test(next)) continue;
+            const rest = text.slice(j + 1).trimStart();
+            if (ch === '.' && j === i) {
+                const word = /(\S+)$/.exec(text.slice(start, i))?.[1] ?? '';
+                if (/^\d+$/.test(word) && (/^\p{Ll}/u.test(rest) || GERMAN_MONTH.test(rest)))
+                    continue;
+                if (/^\p{L}$/u.test(word) && /^\p{L}\./u.test(rest)) continue;
+                if (/^\p{Ll}/u.test(rest)) continue;
+            }
+            parts.push(text.slice(start, j + 1));
+            start = j + 1;
+            i = j;
+        }
+    }
+    if (start < text.length) parts.push(text.slice(start));
+    return parts;
+}
+
+/** Brackets and quotes pair up and the text starts like a sentence: no fragment is left. */
+function isWholeText(text: string): boolean {
+    let depth = 0;
+    for (const ch of text) {
+        if (ch === '(' || ch === '[') depth++;
+        else if (ch === ')' || ch === ']') depth--;
+        if (depth < 0) return false;
+    }
+    if (depth !== 0) return false;
+    return !/^[\p{Ll}),.;:!?\]”“"»«–-]/u.test(text);
+}
+
 /**
  * Drop the sentences `unwanted` flags, as long as the answer keeps at least one
- * sentence and all of its links. Returns null when nothing is flagged or
- * dropping would lose a link or everything.
+ * sentence, all of its links, and no cut-off fragment. Returns null when nothing
+ * is flagged or dropping would lose a link, everything, or leave a fragment.
  */
 function dropSentencesWhere(text: string, unwanted: (visible: string) => boolean): string | null {
-    const sentences = text.match(/[^.!?\n]+(?:[.!?]+|$)|\n+/g) ?? [text];
+    const sentences = splitSentences(text);
     const kept = sentences.filter((part) => !unwanted(maskExempt(part)));
     if (kept.length === sentences.length) return null;
     const out = kept
@@ -140,6 +221,7 @@ function dropSentencesWhere(text: string, unwanted: (visible: string) => boolean
         .replace(/\n{3,}/g, '\n\n')
         .trim();
     if (!out || linkTargets(out).join('|') !== linkTargets(text).join('|')) return null;
+    if (!isWholeText(out)) return null;
     return out;
 }
 
