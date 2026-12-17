@@ -13,6 +13,11 @@ import type { AssistantToolContext } from './types.js';
 vi.mock('../../database/queries/assistant-rag.queries.js', () => ({
     findRelevantMediaByVector: vi.fn(),
     searchMediaByTitle: vi.fn(),
+    getAllProviderKeywords: vi.fn(),
+}));
+vi.mock('../../database/queries/assistant-similar.queries.js', () => ({
+    findNeighboursOfStoredVector: vi.fn(),
+    findMetadataCandidates: vi.fn(),
 }));
 vi.mock('../../database/queries/user-ratings.queries.js', () => ({
     getUserRatingsFullMetadata: { all: vi.fn() },
@@ -21,8 +26,13 @@ vi.mock('./find-media.tool.js', () => ({ findMediaTool: { execute: vi.fn() } }))
 
 import {
     findRelevantMediaByVector,
+    getAllProviderKeywords,
     searchMediaByTitle,
 } from '../../database/queries/assistant-rag.queries.js';
+import {
+    findMetadataCandidates,
+    findNeighboursOfStoredVector,
+} from '../../database/queries/assistant-similar.queries.js';
 import { getUserRatingsFullMetadata } from '../../database/queries/user-ratings.queries.js';
 import { findMediaTool } from './find-media.tool.js';
 import { KEYWORD_FALLBACK_NOTE, tryEmbed } from './embedding-fallback.js';
@@ -40,7 +50,7 @@ const ctx = (): AssistantToolContext =>
         userId: toUserId('a1ce0000-0000-4000-a000-000000000000'),
     });
 
-function row(id: string, title: string, extra: Partial<AssistantMovieRow> = {}): AssistantMovieRow {
+function row(id: string, title: string, extra: Record<string, unknown> = {}): AssistantMovieRow {
     return {
         media_id: `uuid-${id}`,
         primary_ext_id: id,
@@ -50,7 +60,7 @@ function row(id: string, title: string, extra: Partial<AssistantMovieRow> = {}):
         can_request: false,
         genres: ['Drama'],
         ...extra,
-    } as AssistantMovieRow;
+    } as unknown as AssistantMovieRow;
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -95,30 +105,41 @@ describe('search_library without embeddings', () => {
 });
 
 describe('similar_to without embeddings', () => {
-    it('lists well reviewed titles that share the source genres, and says so', async () => {
+    beforeEach(() => {
+        vi.mocked(findNeighboursOfStoredVector).mockResolvedValue({ hasVector: false, rows: [] });
+        vi.mocked(getAllProviderKeywords).mockResolvedValue(['heist', 'dvd']);
+    });
+
+    it('ranks titles by shared genres and tags, and says it is not a similarity ranking', async () => {
         vi.mocked(searchMediaByTitle).mockResolvedValue([row('1', 'Fenwick')]);
-        vi.mocked(findMediaTool.execute).mockResolvedValue({
-            summaryForModel: '{}',
-            media: [row('1', 'Fenwick'), row('2', 'Harrow'), row('3', 'Quill')],
-        });
+        vi.mocked(findMetadataCandidates).mockResolvedValue([
+            row('2', 'Harrow', { genre_names: ['drama'], tag_names: [] }),
+            row('3', 'Quill', { genre_names: ['drama'], tag_names: ['heist'] }),
+        ] as never);
         const result = await similarToTool.execute({ title: 'Fenwick' }, ctx());
-        expect(findRelevantMediaByVector).not.toHaveBeenCalled();
-        expect(vi.mocked(findMediaTool.execute).mock.calls[0][0]).toMatchObject({
-            genres: ['Drama'],
-            sortBy: 'rating',
+        expect(findRelevantMediaByVector).not.toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ queryEmbeddingStr: expect.anything() }),
+        );
+        // Format tags never reach the query; the source's content tags do.
+        expect(vi.mocked(findMetadataCandidates).mock.calls[0][1]).toMatchObject({
+            genres: ['drama'],
+            tags: ['heist'],
         });
         const d = JSON.parse(result.summaryForModel);
         expect(d.similarTo).toBe('Fenwick');
-        expect(d.results.map((r: { title: string }) => r.title)).toEqual(['Harrow', 'Quill']);
+        expect(d.results.map((r: { title: string }) => r.title)).toEqual(['Quill', 'Harrow']);
         expect(d.searchMode).toBe('keyword');
         expect(d.keywordFallbackNote).toContain('not ranked by similarity');
     });
 
-    it('drops the genre filter when it finds nothing and says the picks are NOT similar', async () => {
+    it('lists well reviewed titles only when nothing shares anything, and says they are NOT similar', async () => {
         vi.mocked(searchMediaByTitle).mockResolvedValue([row('1', 'Fenwick')]);
-        vi.mocked(findMediaTool.execute)
-            .mockResolvedValueOnce({ summaryForModel: '{}', media: [] })
-            .mockResolvedValueOnce({ summaryForModel: '{}', media: [row('2', 'Harrow')] });
+        vi.mocked(findMetadataCandidates).mockResolvedValue([]);
+        vi.mocked(findMediaTool.execute).mockResolvedValue({
+            summaryForModel: '{}',
+            media: [row('2', 'Harrow')],
+        });
         const result = await similarToTool.execute({ title: 'Fenwick' }, ctx());
         const d = JSON.parse(result.summaryForModel);
         expect(d.results).toHaveLength(1);

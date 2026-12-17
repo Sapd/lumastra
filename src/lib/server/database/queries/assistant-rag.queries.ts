@@ -303,7 +303,7 @@ function mdblistExpr(sql: postgres.Sql): postgres.PendingQuery<postgres.Row[]> {
  * real Tomatometer — "the best-rated film in your library" came back as an
  * otherwise unrated one, and the model then narrated a justification for it.
  */
-function bestScoreExpr(sql: postgres.Sql): postgres.PendingQuery<postgres.Row[]> {
+export function bestScoreExpr(sql: postgres.Sql): postgres.PendingQuery<postgres.Row[]> {
     return sql`COALESCE(${rtCriticExpr(sql)}, (${imdbExpr(sql)}) * 10, ${mdblistExpr(sql)})`;
 }
 
@@ -312,7 +312,7 @@ function bestScoreExpr(sql: postgres.Sql): postgres.PendingQuery<postgres.Row[]>
  * real numbers. A null here means the library has no score — the tools say so
  * explicitly rather than letting the model supply one from memory.
  */
-function ratingColumnsFragment(sql: postgres.Sql): postgres.PendingQuery<postgres.Row[]> {
+export function ratingColumnsFragment(sql: postgres.Sql): postgres.PendingQuery<postgres.Row[]> {
     return sql`${imdbExpr(sql)} AS imdb_rating,
             ${rtCriticExpr(sql)} AS rt_rating,
             ${rtAudienceExpr(sql)} AS rt_audience_score`;

@@ -13,6 +13,10 @@ vi.mock('../../database/queries/assistant-rag.queries.js', () => ({
     searchMediaByTitle: vi.fn(),
     findRelevantMediaByVector: vi.fn(),
 }));
+vi.mock('../../database/queries/assistant-similar.queries.js', () => ({
+    findNeighboursOfStoredVector: vi.fn(),
+    findMetadataCandidates: vi.fn(),
+}));
 vi.mock('../pending-actions.js', () => ({ proposePendingAction: vi.fn() }));
 vi.mock('../../database/queries/episode-search.queries.js', () => ({
     searchEpisodesForAssistant: vi.fn(),
@@ -28,6 +32,7 @@ import {
     findRelevantMediaByVector,
     searchMediaByTitle,
 } from '../../database/queries/assistant-rag.queries.js';
+import { findNeighboursOfStoredVector } from '../../database/queries/assistant-similar.queries.js';
 import { listControllableDevices } from '$lib/server/database/queries/device-control-grants.queries.js';
 import { getHeartbeats } from '$lib/server/services/device-presence.service.js';
 import { getUserDevices } from '$lib/server/services/user-devices.service.js';
@@ -54,6 +59,8 @@ const play = buildPlayTool({ devices: true });
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(searchMediaByTitle).mockResolvedValue([film]);
+    // The source has no stored vector here: the text-embedding path is what these tests cover.
+    vi.mocked(findNeighboursOfStoredVector).mockResolvedValue({ hasVector: false, rows: [] });
     vi.mocked(getUserDevices).mockResolvedValue([
         {
             deviceSessionId: 'own-tv',
