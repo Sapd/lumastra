@@ -13,6 +13,7 @@
 <script lang="ts">
     import * as m from '$lib/paraglide/messages.js';
     import type { RecommendedMovie } from '$lib/types/assistant';
+    import type { AssistantDialogId } from '$lib/schemas/assistant-ui.js';
     import AssistantUiBlocks from '$lib/components/ai-assistant/AssistantUiBlocks.svelte';
     import BoxAnswer from './BoxAnswer.svelte';
     import { answerMovies, finishedLabel, type AssistantChat } from './assistant-chat.svelte.js';
@@ -30,6 +31,9 @@
         onplay: (detail: { movie: RecommendedMovie }) => void;
         onrequest: (detail: { movie: RecommendedMovie }) => void;
         onmovieclick: (detail: { movie: RecommendedMovie }) => void;
+        /** A page or dialog button of the answer was clicked: the box gets out of the way. */
+        onopendialog?: (dialog: AssistantDialogId) => void;
+        onnavigate?: (href: string) => void;
         onstop: () => void;
         onretry: () => void;
         /** The homepage's suggestion chips, offered again under the latest answer. */
@@ -45,6 +49,8 @@
         onplay,
         onrequest,
         onmovieclick,
+        onopendialog,
+        onnavigate,
         onstop,
         onretry,
         chips = [],
@@ -90,7 +96,9 @@
                     {onfollowup}
                     {onplay}
                     {onrequest}
-                    {onmovieclick} />
+                    {onmovieclick}
+                    {onopendialog}
+                    {onnavigate} />
             </div>
         {/if}
     {/if}
@@ -153,7 +161,9 @@
                 interactive={false}
                 {onplay}
                 {onrequest}
-                {onmovieclick} />
+                {onmovieclick}
+                {onopendialog}
+                {onnavigate} />
         </div>
     {/if}
 {/if}

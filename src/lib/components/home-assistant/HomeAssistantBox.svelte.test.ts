@@ -501,6 +501,30 @@ describe('UI blocks', () => {
         expect(links[0].textContent).toContain('Play Glass Orchard');
     });
 
+    it('opens the Jellyfin dialog from the answer: closes the box and goes to the deep link', async () => {
+        await ask();
+        sent[0].handlers.onUi?.({
+            type: 'client_action',
+            action: 'open_dialog',
+            dialog: 'jellyfin_connect',
+        });
+        await answer(0, 'x');
+        const button = screen.getByTestId('assistant-open-dialog');
+        expect(button.textContent?.trim()).toBe('Set up a Jellyfin app');
+        await fireEvent.click(button);
+        await waitFor(() => expect(goto).toHaveBeenCalledTimes(1));
+        expect(String(goto.mock.calls[0][0])).toContain('/settings/connections?connect=jellyfin');
+        expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('closes the box when a page button is clicked', async () => {
+        await ask();
+        sent[0].handlers.onUi?.({ type: 'client_action', action: 'navigate', href: '/' });
+        await answer(0, 'x');
+        await fireEvent.click(screen.getByTestId('assistant-client-action'));
+        expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
     it('sends a follow-up chip as the next question', async () => {
         await ask();
         sent[0].handlers.onUi?.({ type: 'followups', chips: ['Something shorter?'] });

@@ -21,7 +21,14 @@
     import AssistantGuideCard from './AssistantGuideCard.svelte';
     import AssistantRecommendationCard from './AssistantRecommendationCard.svelte';
     import AssistantReleasesList from './AssistantReleasesList.svelte';
-    import { isSafeAssistantHref } from './assistant-ui-text.js';
+    import type { AssistantDialogId } from '$lib/schemas/assistant-ui.js';
+    import {
+        assistantDialogHref,
+        dialogButtonLabel,
+        isSafeAssistantDialog,
+        isSafeAssistantHref,
+        pageButtonLabel,
+    } from './assistant-ui-text.js';
 
     interface Props {
         blocks: readonly AssistantUiBlock[];
@@ -40,6 +47,13 @@
         onplay?: (detail: { movie: RecommendedMovie }) => void;
         onrequest?: (detail: { movie: RecommendedMovie }) => void;
         onmovieclick?: (detail: { movie: RecommendedMovie }) => void;
+        /**
+         * An "open this dialog" button was clicked. Without a handler the button
+         * is a plain link to the page that opens the dialog.
+         */
+        onopendialog?: (dialog: AssistantDialogId) => void;
+        /** A page button was clicked; the link still navigates. The box closes itself here. */
+        onnavigate?: (href: string) => void;
     }
     let {
         blocks,
@@ -51,6 +65,8 @@
         onplay,
         onrequest,
         onmovieclick,
+        onopendialog,
+        onnavigate,
     }: Props = $props();
 
     type ContinueInfo = NonNullable<
@@ -175,6 +191,26 @@
         {/if}
     {:else if block.type === 'pending_action' || block.type === 'change'}
         <AssistantActionCard {block} />
+    {:else if block.type === 'client_action' && block.action === 'open_dialog'}
+        {#if isSafeAssistantDialog(block.dialog)}
+            {@const dialog = block.dialog}
+            {#if onopendialog}
+                <button
+                    type="button"
+                    class="btn btn-sm variant-filled-primary w-fit"
+                    data-testid="assistant-open-dialog"
+                    onclick={() => onopendialog?.(dialog)}>
+                    {dialogButtonLabel(dialog)}
+                </button>
+            {:else}
+                <a
+                    href={resolve(assistantDialogHref(dialog))}
+                    class="btn btn-sm variant-filled-primary w-fit"
+                    data-testid="assistant-open-dialog">
+                    {dialogButtonLabel(dialog)}
+                </a>
+            {/if}
+        {/if}
     {:else if block.type === 'client_action'}
         {#if isSafeAssistantHref(block.action, block.href) && !(block.action === 'play' && shownEpisodeHrefs.has(block.href))}
             {#if block.action === 'play' && block.continue}
@@ -199,10 +235,11 @@
                 <a
                     href={resolve(block.href)}
                     class="btn btn-sm variant-filled-primary w-fit"
-                    data-testid="assistant-client-action">
+                    data-testid="assistant-client-action"
+                    onclick={() => onnavigate?.(block.href)}>
                     {block.action === 'play'
                         ? m.assistant_play_title({ title: block.title })
-                        : m.assistant_open_page({ page: block.href })}
+                        : pageButtonLabel(block.href)}
                 </a>
             {/if}
         {/if}

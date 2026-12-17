@@ -2,23 +2,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The UI tools: `show_cards`, `suggest_followups`, `navigate`.
+ * The UI tools: `show_cards`, `suggest_followups`.
  *
  * What they must guarantee: the model decides WHICH of the titles it was
  * given are shown and nothing else. It cannot make a card for a title no
  * scoped query returned in this request, cannot put markup or a link into a
- * chip, and cannot point the user anywhere but a fixed list of pages.
+ * chip.
  */
 import { describe, it, expect, vi } from 'vitest';
 import type { AssistantMovieRow } from '../../database/queries/assistant-rag.queries.js';
 import type { RecommendedMovie } from '../../../schemas/assistant-types.js';
-import {
-    showCardsArgsSchema,
-    navigateArgsSchema,
-} from '../../../schemas/assistant-merged-tools.js';
+import { showCardsArgsSchema } from '../../../schemas/assistant-merged-tools.js';
 import { buildShowCardsTool } from './show-cards.tool.js';
 import { suggestFollowupsTool } from './suggest-followups.tool.js';
-import { navigateTool } from './navigate.tool.js';
 import { assistantTestCtx } from './test-context.js';
 
 const row = (ref: string, title: string): AssistantMovieRow =>
@@ -145,39 +141,5 @@ describe('suggest_followups', () => {
         const res = await suggestFollowupsTool.execute({ chips: ['http://x'] }, assistantTestCtx());
         expect(res.ui).toBeUndefined();
         expect(body(res).ok).toBe(false);
-    });
-});
-
-describe('navigate', () => {
-    it('offers a button for an allowlisted page', async () => {
-        const res = await navigateTool.execute({ route: '/browse' }, assistantTestCtx());
-        expect(res.ui).toEqual([{ type: 'client_action', action: 'navigate', href: '/browse' }]);
-    });
-
-    it.each([
-        '/admin',
-        '/admin/settings',
-        '/api/assistant/actions/x/confirm',
-        '//evil.example',
-        'https://evil.example',
-        'javascript:alert(1)',
-        '/browse?next=//evil.example',
-        '/browse#x',
-        '/browse/',
-        '/Browse',
-        '/%62rowse',
-        '/browse/../admin',
-        ' /browse',
-        '/watch/123',
-    ])('refuses %s', async (route) => {
-        const res = await navigateTool.execute({ route }, assistantTestCtx());
-        expect(res.ui).toBeUndefined();
-        expect(body(res)).toMatchObject({ ok: false, reason: 'route_not_allowed' });
-    });
-
-    it('takes nothing but the route', () => {
-        expect(navigateArgsSchema.safeParse({ route: '/browse', target: '_blank' }).success).toBe(
-            false,
-        );
     });
 });

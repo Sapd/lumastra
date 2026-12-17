@@ -47,8 +47,13 @@
     } from '$lib/utils/search/recent-searches';
     import * as m from '$lib/paraglide/messages.js';
     import { getLocale } from '$lib/paraglide/runtime.js';
-    import type { HomeAssistantData, HomeChip } from '$lib/schemas/assistant-ui.js';
+    import type {
+        AssistantDialogId,
+        HomeAssistantData,
+        HomeChip,
+    } from '$lib/schemas/assistant-ui.js';
     import { navigateToWatch } from '$lib/stores/watch-navigation';
+    import { navigateTo } from '$lib/paths';
     import { getPlayableId } from '$lib/utils/media-id-helpers';
     import { trapFocus } from '$lib/utils/focus-trap';
     import { Z } from '$lib/utils/z-index';
@@ -56,7 +61,10 @@
     import type { SearchResultItem } from '$lib/api/content';
     import { transformSearchItem } from '$lib/utils/search/transformers';
     import { getItemOpenHandler } from '$lib/utils/search/item-open-handlers';
-    import { chipLabel } from '$lib/components/ai-assistant/assistant-ui-text.js';
+    import {
+        assistantDialogHref,
+        chipLabel,
+    } from '$lib/components/ai-assistant/assistant-ui-text.js';
     import type { AssistantTurnOrigin } from '$lib/api/ai';
     import type { DrillEpisode, DrillSeason } from './box-drill';
     import BoxComposer from './BoxComposer.svelte';
@@ -555,6 +563,12 @@
         getItemOpenHandler(uiItem.mediaType)(uiItem, { closeSearch: closePanel });
     }
 
+    /** An answer's "open this dialog" button: the dialog lives on its own settings page. */
+    function openDialog(dialog: AssistantDialogId): void {
+        closePanel();
+        void navigateTo(assistantDialogHref(dialog));
+    }
+
     /** The row's Play button: start the title in the player, as the overlay does. */
     function playResult(item: SearchResultItem, query = search.searchText): void {
         const uiItem = transformSearchItem(item, query);
@@ -759,6 +773,8 @@
                     onplay={cards.play}
                     onrequest={cards.request}
                     onmovieclick={cards.open}
+                    onopendialog={openDialog}
+                    onnavigate={() => closePanel()}
                     onstop={() => chat.stopWaiting()}
                     onretry={retryLast}
                     {chips}

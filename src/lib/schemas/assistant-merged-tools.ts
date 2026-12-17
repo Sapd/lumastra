@@ -315,13 +315,27 @@ export const NAVIGATE_ROUTES = [
     '/my',
     '/my-stats',
     '/settings',
+    '/settings/account',
+    '/settings/sessions',
+    '/settings/connections',
+    '/settings/display',
+    '/settings/privacy',
+    '/settings/assistant',
+    '/settings/playback',
+    '/settings/subtitles',
+    '/device',
     '/rate',
 ] as const;
 
-export const navigateArgsSchema = z.strictObject({
-    route: z.string().min(1).max(40),
+/**
+ * `app_help`: how to do something in the app itself. `topic` is one of the ids
+ * the tool's description lists for this caller; anything else answers with the
+ * list of topics the caller has.
+ */
+export const appHelpArgsSchema = z.strictObject({
+    topic: z.string().min(1),
 });
-export type NavigateArgs = z.infer<typeof navigateArgsSchema>;
+export type AppHelpArgs = z.infer<typeof appHelpArgsSchema>;
 
 // ---------------------------------------------------------------------------
 // Actions

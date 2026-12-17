@@ -24,7 +24,7 @@ const WRITE_TOOLS: string[] = [
 const UI_TOOLS: string[] = [
     ASSISTANT_TOOL_NAMES.SHOW_CARDS,
     ASSISTANT_TOOL_NAMES.SUGGEST_FOLLOWUPS,
-    ASSISTANT_TOOL_NAMES.NAVIGATE,
+    ASSISTANT_TOOL_NAMES.APP_HELP,
 ];
 const cardBuilder = () => [];
 

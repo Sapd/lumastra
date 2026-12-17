@@ -451,3 +451,22 @@ describe('the card cap', () => {
         expect(loop.mediaForCards.slice(0, 2).map((r) => r.title)).toEqual(['Title 7', 'Title 3']);
     });
 });
+
+describe('identical client actions', () => {
+    it('shows one button when the model asks for the same help twice in a round', async () => {
+        const tool: AssistantTool = {
+            name: 'app_help',
+            description: 'app_help',
+            argsSchema: z.object({}),
+            execute: async () => ({
+                summaryForModel: '{"ok":true}',
+                ui: [{ type: 'client_action', action: 'open_dialog', dialog: 'jellyfin_connect' }],
+            }),
+        };
+        const loop = await run(tool, [result(calls('app_help', 2))]);
+        expect(loop.toolCallCount).toBe(2);
+        expect(loop.uiBlocks).toEqual([
+            { type: 'client_action', action: 'open_dialog', dialog: 'jellyfin_connect' },
+        ]);
+    });
+});

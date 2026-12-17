@@ -844,6 +844,13 @@ export async function runAssistantToolLoop(
             }
             for (const block of outcome.ui ?? []) {
                 if (uiBlocks.length >= MAX_UI_BLOCKS_PER_INVOCATION) break;
+                // The model may ask the same help twice in one round: one button.
+                if (
+                    block.type === 'client_action' &&
+                    uiBlocks.some((b) => JSON.stringify(b) === JSON.stringify(block))
+                ) {
+                    continue;
+                }
                 uiBlocks.push(block);
                 onEvent?.({ type: 'ui', block });
             }

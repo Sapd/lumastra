@@ -67,6 +67,7 @@ import { cardKey, filterCardsByText, withFilteredCards } from './assistant-card-
 import { assistantContextLimits } from './assistant-context-size.js';
 import { isTrivialAssistantInput } from '$lib/server/assistant/assistant-tools/trivial-input.js';
 import { buildAssistantTools } from '$lib/server/assistant/assistant-tools/registry.js';
+import { resolveAppHelpOptions } from './app-help/app-help-gates.js';
 import { episodeCardTitle } from '$lib/server/assistant/assistant-tools/episode-row.js';
 import { withEpisodeCardExtras } from '$lib/server/assistant/episode-card-extras.js';
 import {
@@ -978,6 +979,16 @@ async function runAdmittedAssistant(
         // so this is belt-and-braces rather than the live gate — but it keeps the
         // decision next to the data instead of relying on a check 150 lines up.
         const calendarViewable = !user.isAgeRestricted;
+        // What `app_help` may point to: the same gates the screens use, so a
+        // topic the user cannot use is never offered.
+        const appHelp = uiToolsEnabled
+            ? await resolveAppHelpOptions({
+                  user,
+                  userIsAdmin,
+                  liveTvAllowed: accessCtx.liveTvAllowed,
+                  calendarViewable,
+              })
+            : undefined;
         const tools = buildAssistantTools({
             liveTvAllowed: accessCtx.liveTvAllowed,
             calendarViewable,
@@ -991,6 +1002,7 @@ async function runAdmittedAssistant(
             requestWritesEnabled,
             devicesEnabled,
             ...(uiToolsEnabled ? { cardBuilder } : {}),
+            ...(appHelp ? { appHelp } : {}),
             sharedSurface,
         });
         const toolCtx: AssistantToolContext = {
@@ -1010,6 +1022,7 @@ async function runAdmittedAssistant(
             writesAllowed: writeActionsEnabled,
             canRequest: requestWritesEnabled,
             maxResults: maxToolResults,
+            locale: answerLanguage ?? (input.locale?.toLowerCase().startsWith('de') ? 'de' : 'en'),
             embedQuery: async (text: string): Promise<string> => {
                 const emb = await getQueryEmbedding(text);
                 return `[${emb.map((v) => v.toFixed(8)).join(',')}]`;

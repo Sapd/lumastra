@@ -89,3 +89,53 @@ describe('card Play button (tile)', () => {
         expect(screen.queryByTestId('assistant-card-play')).toBeNull();
     });
 });
+
+describe('app help buttons', () => {
+    const dialogBlock = (dialog: string): AssistantUiBlock =>
+        ({ type: 'client_action', action: 'open_dialog', dialog }) as AssistantUiBlock;
+
+    it('renders the open-dialog button and calls the handler with the dialog id', async () => {
+        const onopendialog = vi.fn();
+        render(AssistantUiBlocks, { blocks: [dialogBlock('jellyfin_connect')], onopendialog });
+        const button = screen.getByTestId('assistant-open-dialog');
+        expect(button.tagName).toBe('BUTTON');
+        expect(button.textContent?.trim()).toBe('Set up a Jellyfin app');
+        await fireEvent.click(button);
+        expect(onopendialog).toHaveBeenCalledTimes(1);
+        expect(onopendialog).toHaveBeenCalledWith('jellyfin_connect');
+    });
+
+    it('is a plain link to the settings deep link without a handler', () => {
+        render(AssistantUiBlocks, { blocks: [dialogBlock('subsonic_connect')] });
+        const link = screen.getByTestId('assistant-open-dialog');
+        expect(link.tagName).toBe('A');
+        expect(link.getAttribute('href')).toContain('/settings/connections?connect=subsonic');
+    });
+
+    it('renders nothing for a dialog id that is not whitelisted', () => {
+        render(AssistantUiBlocks, {
+            blocks: [dialogBlock('admin_panel')],
+            onopendialog: vi.fn(),
+        });
+        expect(screen.queryByTestId('assistant-open-dialog')).toBeNull();
+    });
+
+    it('names a settings page by its own label and tells the host on click', async () => {
+        const onnavigate = vi.fn();
+        render(AssistantUiBlocks, {
+            blocks: [{ type: 'client_action', action: 'navigate', href: '/settings/playback' }],
+            onnavigate,
+        });
+        const link = screen.getByTestId('assistant-client-action');
+        expect(link.textContent?.trim()).toBe('Open Playback');
+        await fireEvent.click(link);
+        expect(onnavigate).toHaveBeenCalledWith('/settings/playback');
+    });
+
+    it('refuses a page link that is not on the allowlist', () => {
+        render(AssistantUiBlocks, {
+            blocks: [{ type: 'client_action', action: 'navigate', href: '/admin' }],
+        });
+        expect(screen.queryByTestId('assistant-client-action')).toBeNull();
+    });
+});

@@ -118,6 +118,12 @@ export interface AssistantToolContext {
      * "offer to request it". Absent means no.
      */
     readonly canRequest?: boolean;
+    /**
+     * The language of this answer. Tools that quote UI labels (`app_help`)
+     * resolve them in it, so the model repeats the words the user will see.
+     * Absent: English.
+     */
+    readonly locale?: 'en' | 'de';
     /** Upper bound for rows one media tool call may return (`ASSISTANT_MAX_TOOL_RESULTS`). */
     readonly maxResults?: number;
 }

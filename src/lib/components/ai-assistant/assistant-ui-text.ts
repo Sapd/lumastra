@@ -13,10 +13,13 @@
 
 import * as m from '$lib/paraglide/messages.js';
 import { NAVIGATE_ROUTES } from '$lib/schemas/assistant-merged-tools.js';
-import type {
-    AssistantChangeBlock,
-    AssistantPendingActionBlock,
-    HomeChip,
+import {
+    ASSISTANT_DIALOG_HREFS,
+    ASSISTANT_DIALOG_IDS,
+    type AssistantChangeBlock,
+    type AssistantDialogId,
+    type AssistantPendingActionBlock,
+    type HomeChip,
 } from '$lib/schemas/assistant-ui.js';
 
 const TITLES_SHOWN = 5;
@@ -144,6 +147,53 @@ const NAVIGABLE: ReadonlySet<string> = new Set(NAVIGATE_ROUTES);
 export function isSafeAssistantHref(action: 'play' | 'navigate', href: string): boolean {
     if (action === 'navigate') return NAVIGABLE.has(href);
     return /^\/watch\/[A-Za-z0-9%._:-]{1,200}$/.test(href);
+}
+
+const DIALOGS: ReadonlySet<string> = new Set(ASSISTANT_DIALOG_IDS);
+
+/** The client's own check of a dialog id: only the whitelisted ones open anything. */
+export function isSafeAssistantDialog(dialog: string): dialog is AssistantDialogId {
+    return DIALOGS.has(dialog);
+}
+
+/** The page that opens a whitelisted dialog (a fixed deep link, never model text). */
+export function assistantDialogHref(dialog: AssistantDialogId): string {
+    return ASSISTANT_DIALOG_HREFS[dialog];
+}
+
+/** Button text of "open this dialog": the name the dialog's own entry point has. */
+export function dialogButtonLabel(dialog: AssistantDialogId): string {
+    switch (dialog) {
+        case 'jellyfin_connect':
+            return m.settings_connections_connect_client();
+        case 'subsonic_connect':
+            return m.settings_connections_connect_music();
+    }
+}
+
+/** Button text of "open this page", with the page's own name where it has one. */
+export function pageButtonLabel(href: string): string {
+    const names: Record<string, () => string> = {
+        '/': m.nav_home,
+        '/browse': m.nav_browse,
+        '/music': m.nav_music,
+        '/livetv': m.nav_livetv,
+        '/audiobooks': m.nav_audiobooks,
+        '/playlists': m.nav_playlists,
+        '/my-stats': m.footer_my_stats,
+        '/settings': m.footer_settings,
+        '/settings/account': m.settings_section_account,
+        '/settings/sessions': m.settings_section_sessions,
+        '/settings/connections': m.settings_section_connections,
+        '/settings/display': m.settings_section_display,
+        '/settings/privacy': m.settings_section_privacy,
+        '/settings/assistant': m.settings_section_assistant,
+        '/settings/playback': m.settings_section_playback,
+        '/settings/subtitles': m.settings_section_subtitles,
+        '/device': m.device_authorize_title,
+    };
+    const name = names[href];
+    return m.assistant_open_page({ page: name ? name() : href });
 }
 
 /**

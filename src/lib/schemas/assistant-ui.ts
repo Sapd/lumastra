@@ -69,6 +69,20 @@ export const AssistantChangeBlockSchema = z.object({
     undoExpiresAt: z.number().optional(),
 });
 
+/**
+ * Dialogs the assistant may offer to open. A whitelist, not a free string: the
+ * client maps each id to one fixed deep link of its own, so a block can never
+ * name a URL. Both dialogs live on Settings > Connections.
+ */
+export const ASSISTANT_DIALOG_IDS = ['jellyfin_connect', 'subsonic_connect'] as const;
+export type AssistantDialogId = (typeof ASSISTANT_DIALOG_IDS)[number];
+
+/** The page that opens each dialog (the `?connect=` deep link Settings already handles). */
+export const ASSISTANT_DIALOG_HREFS: Readonly<Record<AssistantDialogId, string>> = {
+    jellyfin_connect: '/settings/connections?connect=jellyfin',
+    subsonic_connect: '/settings/connections?connect=subsonic',
+};
+
 export const AssistantClientActionBlockSchema = z.discriminatedUnion('action', [
     z.object({
         type: z.literal('client_action'),
@@ -97,6 +111,11 @@ export const AssistantClientActionBlockSchema = z.discriminatedUnion('action', [
         type: z.literal('client_action'),
         action: z.literal('navigate'),
         href: z.string(),
+    }),
+    z.object({
+        type: z.literal('client_action'),
+        action: z.literal('open_dialog'),
+        dialog: z.enum(ASSISTANT_DIALOG_IDS),
     }),
 ]);
 

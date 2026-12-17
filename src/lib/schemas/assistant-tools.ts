@@ -62,7 +62,7 @@ export const ASSISTANT_TOOL_NAMES = {
     // UI
     SHOW_CARDS: 'show_cards',
     SUGGEST_FOLLOWUPS: 'suggest_followups',
-    NAVIGATE: 'navigate',
+    APP_HELP: 'app_help',
     // Actions (all behind FEATURE_ASSISTANT_WRITES)
     PLAY: 'play',
     EDIT_WATCHLIST: 'edit_watchlist',

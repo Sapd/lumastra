@@ -30,7 +30,7 @@ import { listPeopleAndDevicesTool } from './people-devices.tool.js';
 import { getActiveStreamsTool } from './get-active-streams.tool.js';
 import { buildShowCardsTool, type CardBuilder } from './show-cards.tool.js';
 import { suggestFollowupsTool } from './suggest-followups.tool.js';
-import { navigateTool } from './navigate.tool.js';
+import { buildAppHelpTool, type AppHelpOptions } from './app-help.tool.js';
 import { buildPlayTool } from './play.tool.js';
 import { editWatchlistTool } from './edit-watchlist.tool.js';
 import { markWatchedItemsTool } from './mark-watched-items.tool.js';
@@ -135,10 +135,16 @@ export interface BuildAssistantToolsOptions {
     devicesEnabled?: boolean;
     /**
      * Turns scoped rows into client cards. When given (and the surface is not
-     * shared), the UI tools `show_cards`, `suggest_followups` and `navigate`
+     * shared), the UI tools `show_cards`, `suggest_followups` and `app_help`
      * are offered. The plugin bridge has no client to render them.
      */
     cardBuilder?: CardBuilder;
+    /**
+     * What this caller may use, for `app_help` (offered with the other UI tools,
+     * since its answer carries a button). Absent: only the topics that need no
+     * feature or permission.
+     */
+    appHelp?: AppHelpOptions;
 }
 
 /**
@@ -186,7 +192,11 @@ export function buildAssistantTools(opts: BuildAssistantToolsOptions = {}): Assi
         tools.push(getActiveStreamsTool);
     }
     if (opts.cardBuilder) {
-        tools.push(buildShowCardsTool(opts.cardBuilder), suggestFollowupsTool, navigateTool);
+        tools.push(
+            buildShowCardsTool(opts.cardBuilder),
+            suggestFollowupsTool,
+            buildAppHelpTool(opts.appHelp ?? { gates: {} }),
+        );
     }
     // WRITE-CLASS TOOLS last: they are the least-used tools and the ones the
     // model should reach for only on an explicit instruction.

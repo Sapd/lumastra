@@ -35,7 +35,7 @@ const NOT_SHARED: string[] = [
     N.GET_ACTIVE_STREAMS,
     N.SHOW_CARDS,
     N.SUGGEST_FOLLOWUPS,
-    N.NAVIGATE,
+    N.APP_HELP,
     N.PLAY,
     N.EDIT_WATCHLIST,
     N.SET_RATING,
