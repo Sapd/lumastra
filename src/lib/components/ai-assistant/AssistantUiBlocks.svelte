@@ -17,6 +17,7 @@
     import type { AssistantUiBlock } from '$lib/schemas/assistant-ui.js';
     import type { RecommendedMovie } from '$lib/types/assistant';
     import AssistantActionCard from './AssistantActionCard.svelte';
+    import AssistantEpisodeCard from './AssistantEpisodeCard.svelte';
     import AssistantGuideCard from './AssistantGuideCard.svelte';
     import AssistantRecommendationCard from './AssistantRecommendationCard.svelte';
     import AssistantReleasesList from './AssistantReleasesList.svelte';
@@ -85,6 +86,25 @@
         };
     }
 
+    /** A card that stands for one playable episode (shown as an episode card). */
+    const isEpisodeCard = (movie: RecommendedMovie): boolean =>
+        Boolean(movie.episode) && movie.actionType === 'watch';
+
+    const notEpisodeCard = (movie: RecommendedMovie): boolean => !isEpisodeCard(movie);
+
+    /** Episodes the cards on screen already play: their Continue button would repeat it. */
+    const shownEpisodeHrefs = $derived(
+        new Set(
+            showCards
+                ? blocks.flatMap((block) =>
+                      block.type === 'cards'
+                          ? block.items.filter(isEpisodeCard).map((m) => `/watch/${m.episode!.id}`)
+                          : [],
+                  )
+                : [],
+        ),
+    );
+
     const cardKey = (movie: RecommendedMovie, index: number): string =>
         `${movie.externalIds?.internal ?? movie.title}-${movie.mediaType}-${index}`;
 </script>
@@ -96,9 +116,23 @@
                 {#if block.title}
                     <h3 class="text-sm font-semibold text-surface-200 mb-2">{block.title}</h3>
                 {/if}
-                {#if cardVariant === 'tile'}
+                {#if block.items.some(isEpisodeCard)}
+                    {@const episodes = block.items.filter(isEpisodeCard)}
+                    <div
+                        class={episodes.length === 1 ? 'episode-single' : 'episode-list'}
+                        data-testid="assistant-episode-group">
+                        {#each episodes as movie, movieIndex (cardKey(movie, movieIndex))}
+                            <AssistantEpisodeCard
+                                {movie}
+                                compact={episodes.length > 1}
+                                {onplay}
+                                onopen={onmovieclick} />
+                        {/each}
+                    </div>
+                {/if}
+                {#if block.items.some(notEpisodeCard) && cardVariant === 'tile'}
                     <div class="tile-rail" data-testid="assistant-tile-rail">
-                        {#each block.items as movie, movieIndex (cardKey(movie, movieIndex))}
+                        {#each block.items.filter(notEpisodeCard) as movie, movieIndex (cardKey(movie, movieIndex))}
                             <div class="tile-slot">
                                 <AssistantRecommendationCard
                                     {movie}
@@ -110,12 +144,12 @@
                             </div>
                         {/each}
                     </div>
-                {:else}
+                {:else if block.items.some(notEpisodeCard)}
                     <div
                         class={block.layout === 'list'
                             ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2'
                             : 'flex gap-2 overflow-x-auto pb-2'}>
-                        {#each block.items as movie, movieIndex (cardKey(movie, movieIndex))}
+                        {#each block.items.filter(notEpisodeCard) as movie, movieIndex (cardKey(movie, movieIndex))}
                             <AssistantRecommendationCard
                                 {movie}
                                 {hasRequestPermission}
@@ -142,7 +176,7 @@
     {:else if block.type === 'pending_action' || block.type === 'change'}
         <AssistantActionCard {block} />
     {:else if block.type === 'client_action'}
-        {#if isSafeAssistantHref(block.action, block.href)}
+        {#if isSafeAssistantHref(block.action, block.href) && !(block.action === 'play' && shownEpisodeHrefs.has(block.href))}
             {#if block.action === 'play' && block.continue}
                 {@const resume = block.continue}
                 {#if onplay}
@@ -202,6 +236,17 @@
         padding-bottom: 0.375rem;
         scroll-snap-type: x proximity;
         scrollbar-width: thin;
+    }
+
+    .episode-single {
+        margin-bottom: 0.625rem;
+    }
+
+    .episode-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        margin-bottom: 0.625rem;
     }
 
     .tile-slot {

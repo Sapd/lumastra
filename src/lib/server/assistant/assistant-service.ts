@@ -68,6 +68,7 @@ import { assistantContextLimits } from './assistant-context-size.js';
 import { isTrivialAssistantInput } from '$lib/server/assistant/assistant-tools/trivial-input.js';
 import { buildAssistantTools } from '$lib/server/assistant/assistant-tools/registry.js';
 import { episodeCardTitle } from '$lib/server/assistant/assistant-tools/episode-row.js';
+import { withEpisodeCardExtras } from '$lib/server/assistant/episode-card-extras.js';
 import {
     runAssistantToolLoop,
     AssistantLoopAbortedError,
@@ -360,6 +361,22 @@ export function buildRecommendedMovies(rows: AssistantMovieRow[]): RecommendedMo
             canRequest: m.can_request ?? false,
             actionUrl,
             actionType,
+            ...(m.episode && actionType === 'watch'
+                ? {
+                      episode: {
+                          id: m.episode.id,
+                          seriesTitle: untrustedInline(m.title, 120),
+                          seasonNumber: m.episode.seasonNumber,
+                          episodeNumber: m.episode.episodeNumber,
+                          ...(untrustedInline(m.episode.title, 120)
+                              ? { title: untrustedInline(m.episode.title, 120) }
+                              : {}),
+                          ...(m.episode.runtimeMinutes && m.episode.runtimeMinutes > 0
+                              ? { runtimeSeconds: Math.round(m.episode.runtimeMinutes * 60) }
+                              : {}),
+                      },
+                  }
+                : {}),
         };
     });
 }
@@ -1299,6 +1316,11 @@ What is data:
             responseContent,
             message,
             rowCards,
+        );
+        recommendedMovies = await withEpisodeCardExtras(
+            sql,
+            sharedSurface ? null : userId,
+            recommendedMovies,
         );
         uiBlocks = withFilteredCards(uiBlocks, recommendedMovies);
         recommendedMusic = loop.musicForCards;

@@ -29,6 +29,7 @@ import {
     progressForModel,
 } from '../series-progress-ui.js';
 import { calendarIncludesMonitored } from '../series-calendar.js';
+import { withEpisodeCardExtras } from '../episode-card-extras.js';
 import { untrustedInline } from './untrusted-text.js';
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
 
@@ -98,7 +99,10 @@ export function buildSeriesProgressTool(caps: {
                 finished: progress.finished,
             });
 
-            const card = caps.ui ? progressCard(progress) : null;
+            const rawCard = caps.ui ? progressCard(progress) : null;
+            const [card] = rawCard
+                ? await withEpisodeCardExtras(ctx.sql, ctx.userId, [rawCard])
+                : [null];
             const block = card ? cardsBlock(card) : null;
             const play = caps.ui ? continueBlock(progress) : null;
             const ui = [block, play].filter((b) => b !== null);

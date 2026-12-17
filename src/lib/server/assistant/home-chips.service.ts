@@ -51,6 +51,7 @@ import {
     releaseLocale,
     type ReleaseLocale,
 } from './release-week.js';
+import { withEpisodeCardExtras } from './episode-card-extras.js';
 import {
     buildAiringCard,
     cardsBlock,
@@ -144,10 +145,14 @@ async function continueChip(args: HistoryChipArgs, locale: ChipLocale): Promise<
         const answer = episodeTitle
             ? m.home_assistant_answer_continue({ episode, title: episodeTitle }, { locale })
             : m.home_assistant_answer_continue_untitled({ episode }, { locale });
+        const rawCard = progressCard(progress);
+        const [card] = rawCard
+            ? await withEpisodeCardExtras(args.sql, args.userId, [rawCard])
+            : [null];
         const chip = resolvedChip(
             m.home_assistant_chip_continue_episode({ title, episode }, { locale }),
             answer,
-            progressCard(progress),
+            card,
         );
         if (chip) return chip;
     }

@@ -38,6 +38,8 @@ interface CardEpisode {
     episodeNumber: number | null;
     title: string | null;
     runtimeSeconds?: number | null;
+    /** Where the user stopped, when part-way through. */
+    resumeSeconds?: number | null;
     /** `YYYY-MM-DD` */
     releaseDate?: string | null;
     /** The file is in the library, so the card can play it. */
@@ -71,6 +73,25 @@ export function buildEpisodeCard(
         canRequest: false,
         actionUrl: playable ? `/watch/${episode.id}` : '',
         actionType: playable ? 'watch' : 'unavailable',
+        ...(playable && episode.id !== null && episode.seasonNumber !== null
+            ? {
+                  episode: {
+                      id: episode.id,
+                      seriesTitle: series,
+                      seasonNumber: episode.seasonNumber,
+                      episodeNumber: episode.episodeNumber ?? 0,
+                      ...(episode.title
+                          ? { title: untrustedInline(episode.title, EPISODE_TITLE_MAX) }
+                          : {}),
+                      ...(episode.runtimeSeconds && episode.runtimeSeconds > 0
+                          ? { runtimeSeconds: Math.round(episode.runtimeSeconds) }
+                          : {}),
+                      ...(episode.resumeSeconds && episode.resumeSeconds > 0
+                          ? { resumeSeconds: Math.round(episode.resumeSeconds) }
+                          : {}),
+                  },
+              }
+            : {}),
     };
 }
 
@@ -142,6 +163,7 @@ export function progressCard(progress: SeriesProgress): RecommendedMovie | null 
             episodeNumber: next.episodeNumber,
             title: next.title,
             runtimeSeconds: next.runtimeSeconds,
+            resumeSeconds: next.resumePositionSeconds,
             releaseDate: next.premiereDate,
             available: true,
         });

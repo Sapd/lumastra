@@ -23,6 +23,37 @@ import { ExternalIdsResponseSchema } from './api-responses';
 /**
  * Recommended movie from AI assistant
  */
+/**
+ * Set on a card that stands for ONE episode: the card then shows the episode
+ * (its still, or the trickplay frame at the resume position) instead of the
+ * series poster. Built by the server from access-checked rows only.
+ */
+export const RecommendedEpisodeSchema = z
+    .object({
+        /** Internal episode UUID (`/watch/<id>`, image and trickplay routes). */
+        id: z.string().max(100).describe('Episode id'),
+        seriesTitle: z.string().max(120).describe('Series title'),
+        seasonNumber: z.number().int().min(0).max(9999).describe('Season number'),
+        episodeNumber: z.number().int().min(0).max(99999).describe('Episode number'),
+        title: z.string().max(120).optional().describe('Episode title'),
+        runtimeSeconds: z.number().int().positive().optional().describe('Duration in seconds'),
+        resumeSeconds: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe('Where this user stopped, in seconds'),
+        trickplayWidth: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe('Width of the seek-preview frames, when the episode has them'),
+    })
+    .meta({ id: 'RecommendedEpisode', description: 'The episode a card stands for' });
+
+export type RecommendedEpisode = z.infer<typeof RecommendedEpisodeSchema>;
+
 export const RecommendedMovieSchema = z
     .object({
         /** External IDs from various providers */
@@ -62,6 +93,8 @@ export const RecommendedMovieSchema = z
         actionUrl: z.string().describe('Action URL'),
         /** Action type */
         actionType: z.enum(['watch', 'request', 'unavailable']).describe('Action type'),
+        /** Present when the card stands for one episode. */
+        episode: RecommendedEpisodeSchema.optional(),
     })
     .meta({
         id: 'RecommendedMovie',
