@@ -9,7 +9,10 @@
 import { z } from 'zod';
 import { apiGet } from './client.js';
 
-const EpisodeNumbersResponseSchema = z.object({
+// Every top-level field must be declared: the client reports (and in strict
+// builds throws on) an undeclared one.
+export const EpisodeNumbersResponseSchema = z.object({
+    page: z.unknown().optional(),
     items: z.array(
         z.object({
             id: z.string(),
