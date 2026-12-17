@@ -45,7 +45,7 @@ export interface TasteLabels {
  * narrative say "prefers physical media".
  */
 const NON_CONTENT_TAG =
-    /(?<![\p{L}])(?:dvd|blu-?ray|bluray|bd|uhd|[248]k|hd|sd|hdr\d*|dolby|atmos|imax|3d|trailer|collection|certified|fresh|rotten|remux|criterion|steelbook|digital|streaming|netflix|hbo|disney|amazon|prime|hulu|paramount|peacock|apple|has|belongs|available|rating|rated|box-?office|oscar|imdb|tmdb|mdblist|metacritic|cinemascore|golden|globes?|academy|emmys?|bafta|nominated|nominee|nominees|winners?|awards?|festival|cannes|sundance|release[sd]?|edition|cut|subtitles?|dubbed|multi|3d)(?![\p{L}])|\d{3,}/iu;
+    /(?<![\p{L}])(?:dvd|blu[- ]?ray|bluray|bd|uhd|[248]k|hd|sd|hdr\d*|dolby|atmos|imax|3d|trailer|collection|certified|fresh|rotten|remux|criterion|steelbook|digital|streaming|netflix|hbo|disney|amazon|prime|hulu|paramount|peacock|apple|has|belongs|available|rating|rated|box-?office|oscar|imdb|tmdb|mdblist|metacritic|cinemascore|golden|globes?|academy|emmys?|bafta|nominated|nominee|nominees|winners?|awards?|festival|cannes|sundance|release[sd]?|edition|cut|subtitles?|dubbed|multi|3d)(?![\p{L}])|\d{3,}/iu;
 
 /** A keyword about the content of a title (not its format, release or metadata). */
 /** Tags a user must have on at least this many titles, and at this lift over the library. */
@@ -77,6 +77,13 @@ export function rankTagsByLift(
         .slice(0, MAX_RANKED_TAGS)
         .map(({ label, count }) => ({ label, count }));
 }
+
+/** One spelling per tag: lower case, hyphens and underscores as spaces, single spaces. */
+export const normalizeTag = (label: string): string =>
+    label
+        .toLowerCase()
+        .replace(/[-_\s]+/g, ' ')
+        .trim();
 
 export const isContentTag = (label: string): boolean =>
     /^\p{L}[\p{L}\p{N} '-]{1,28}$/u.test(label) && !NON_CONTENT_TAG.test(label);
@@ -276,7 +283,7 @@ const INSTRUCTION = word(
 const SECOND_PERSON = word('you|your|yours|yourself|du|dein\\p{L}*|dich|dir|euch');
 /** Common English words: in a German narrative they mean the model mixed languages. */
 const ENGLISH_IN_GERMAN = word(
-    'seems?|seemt|seemed|appears?|tends?|noticeable|the|and|with|while|often|their|they',
+    'seems?|seemt|seemed|appears?|tends?|noticeable|the|and|with|without|while|often|their|they|subtitles|is|are|be|being|highly|to',
 );
 const DIRECTIVE = word(
     'recommend\\p{L}*|suggests?|should|must|prefer to be shown|wants the assistant|expects?|empfiehl\\p{L}*|empfehl\\p{L}*|schlag\\p{L}* vor|soll\\p{L}*|muss\\p{L}*|möchte,? dass|verlangt|erwartet',

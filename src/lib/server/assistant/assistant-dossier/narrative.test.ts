@@ -12,6 +12,7 @@ import {
     hasNarrativeHistory,
     isContentTag,
     rankTagsByLift,
+    normalizeTag,
     NARRATIVE_SYSTEM_PROMPTS,
     validateNarrative,
     type TasteLabels,
@@ -59,6 +60,10 @@ describe('validateNarrative', () => {
         'Diese Person: noticeable ist eine hohe Zahl an Wiederholungen. Serien laufen meist abends.',
         'Diese Person seemt sie eher treu zu sein. Geschaut wird meist abends.',
         'Diese Person schaut Filme and Serien am Abend.',
+        'Diese Person hat im Originalton without subtitles geschaut. Das passiert meist abends.',
+        'Diese Person is meist abends aktiv. Serien laufen oft lang.',
+        'Diese Person ist highly aktiv am Wochenende. Geschaut wird abends.',
+        'Diese Person scheint to mögen. Geschaut wird abends.',
     ])('rejects English words in a German text: %s', (text) => {
         expect(validateNarrative(text, 'de')).toEqual({ ok: false, reason: 'wrong_language' });
     });
@@ -157,6 +162,21 @@ describe('rankTagsByLift', () => {
         const lib = new Map(user.map((t) => [t.label, 5]));
         expect(rankTagsByLift(user, 10, lib, 1000)).toHaveLength(8);
         expect(rankTagsByLift(user, 10, lib, 0)).toEqual([]);
+    });
+});
+
+describe('normalizeTag', () => {
+    it('merges spellings of one tag', () => {
+        expect(normalizeTag('Fantasy-World')).toBe('fantasy world');
+        expect(normalizeTag('fantasy_world')).toBe('fantasy world');
+        expect(normalizeTag('  based   on-comic ')).toBe('based on comic');
+        expect(normalizeTag('based-on-comic')).toBe(normalizeTag('based on comic'));
+    });
+    it('still filters spaced forms of format labels', () => {
+        expect(isContentTag('2k blu ray')).toBe(false);
+        expect(isContentTag('certified fresh')).toBe(false);
+        expect(isContentTag('golden globe')).toBe(false);
+        expect(isContentTag('based on comic')).toBe(true);
     });
 });
 

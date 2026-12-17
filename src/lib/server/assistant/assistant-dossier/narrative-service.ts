@@ -128,14 +128,14 @@ export async function loadTasteLabels(
                        THEN pm.metadata->'genres' ELSE '[]'::jsonb END) AS g
              WHERE g->>'id' ~ '^[0-9]+$'
             UNION ALL
-            SELECT pm.media_id, 'tag', lower(kw)
+            SELECT pm.media_id, 'tag', btrim(regexp_replace(lower(kw), '[-_[:space:]]+', ' ', 'g'))
               FROM provider_metadata pm
               JOIN titles t ON t.id = pm.media_id
               CROSS JOIN LATERAL jsonb_array_elements_text(
                   CASE WHEN jsonb_typeof(pm.metadata->'keywords') = 'array'
                        THEN pm.metadata->'keywords' ELSE '[]'::jsonb END) AS kw
             UNION ALL
-            SELECT pm.media_id, 'tag', lower(kw)
+            SELECT pm.media_id, 'tag', btrim(regexp_replace(lower(kw), '[-_[:space:]]+', ' ', 'g'))
               FROM provider_metadata pm
               JOIN titles t ON t.id = pm.media_id
               CROSS JOIN LATERAL jsonb_array_elements_text(
@@ -211,7 +211,7 @@ async function libraryTagCounts(
     if (missing.length > 0) {
         const rows = await sql<{ label: string; n: number }[]>`
             SELECT label, count(DISTINCT media_id)::int AS n FROM (
-                SELECT pm.media_id, lower(kw) AS label
+                SELECT pm.media_id, btrim(regexp_replace(lower(kw), '[-_[:space:]]+', ' ', 'g')) AS label
                   FROM provider_metadata pm
                   JOIN media_items mi ON mi.id = pm.media_id
                        AND mi.status = 'active' AND mi.media_type IN ('movie', 'tv')
@@ -219,9 +219,9 @@ async function libraryTagCounts(
                   CROSS JOIN LATERAL jsonb_array_elements_text(
                       CASE WHEN jsonb_typeof(pm.metadata->'keywords') = 'array'
                            THEN pm.metadata->'keywords' ELSE '[]'::jsonb END) AS kw
-                 WHERE lower(kw) IN ${sql([...missing])}
+                 WHERE btrim(regexp_replace(lower(kw), '[-_[:space:]]+', ' ', 'g')) IN ${sql([...missing])}
                 UNION
-                SELECT pm.media_id, lower(kw)
+                SELECT pm.media_id, btrim(regexp_replace(lower(kw), '[-_[:space:]]+', ' ', 'g'))
                   FROM provider_metadata pm
                   JOIN media_items mi ON mi.id = pm.media_id
                        AND mi.status = 'active' AND mi.media_type IN ('movie', 'tv')
@@ -229,7 +229,7 @@ async function libraryTagCounts(
                   CROSS JOIN LATERAL jsonb_array_elements_text(
                       CASE WHEN jsonb_typeof(pm.metadata->'mdblist_keywords') = 'array'
                            THEN pm.metadata->'mdblist_keywords' ELSE '[]'::jsonb END) AS kw
-                 WHERE lower(kw) IN ${sql([...missing])}
+                 WHERE btrim(regexp_replace(lower(kw), '[-_[:space:]]+', ' ', 'g')) IN ${sql([...missing])}
             ) t
             GROUP BY label
         `;

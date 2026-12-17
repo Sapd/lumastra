@@ -56,7 +56,12 @@ describe('taste narrative (integration)', () => {
         showUnavailableMedia: true,
     };
 
-    async function rated(title: string, rating: number, genres: number[]): Promise<void> {
+    async function rated(
+        title: string,
+        rating: number,
+        genres: number[],
+        keywords: string[] = ['heist'],
+    ): Promise<void> {
         const id = crypto.randomUUID();
         await sql`INSERT INTO media_items (id, title, media_type, status, has_files)
                   VALUES (${id}::uuid, ${title}, 'movie', 'active', true)`;
@@ -65,7 +70,7 @@ describe('taste narrative (integration)', () => {
         await sql`INSERT INTO provider_metadata (media_id, provider, metadata, fetched_at)
                   VALUES (${id}::uuid, 'tmdb', ${sql.json({
                       genres: genres.map((g) => ({ id: g })),
-                      keywords: ['heist'],
+                      keywords,
                   })}, NOW())`;
     }
 
@@ -133,9 +138,9 @@ describe('taste narrative (integration)', () => {
         resetNarrativeForTests();
         userId = toUserId(generateTestUserId());
         await ensureTestUser(sql, userId);
-        await rated('Salt Harbour Alpha', 9, [35, 80]);
-        await rated('Iron Meadow Beta', 10, [35]);
-        await rated('Copper Lantern Gamma', 9, [35]);
+        await rated('Salt Harbour Alpha', 9, [35, 80], ['heist', 'Based-On-Comic']);
+        await rated('Iron Meadow Beta', 10, [35], ['heist', 'based_on_comic']);
+        await rated('Copper Lantern Gamma', 9, [35], ['heist', 'based on comic']);
         // Library titles the user has not touched: the tag is distinctive for them.
         for (const title of ['Plain One', 'Plain Two', 'Plain Three']) {
             await sql`INSERT INTO media_items (id, title, media_type, status, has_files)
@@ -150,6 +155,8 @@ describe('taste narrative (integration)', () => {
         const sent = prompts(p);
         expect(sent).toContain('Comedy 3');
         expect(sent).toContain('heist 3');
+        // Three spellings of one tag count once, together.
+        expect(sent).toContain('based on comic 3');
         expect(sent).not.toMatch(/Salt Harbour|Iron Meadow/);
         expect(sent).toContain('Language: English');
 
