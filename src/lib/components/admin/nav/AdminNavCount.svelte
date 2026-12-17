@@ -21,9 +21,10 @@
 
     let { path }: Props = $props();
 
-    // The layout streams the count: it is a promise while Seerr is being asked,
-    // a plain value once resolved (or in a client-side navigation), null when
-    // not applicable. Pending and failed states render nothing.
+    // The layout supplies the count as a plain value (null when not applicable or
+    // not answered in time); it is not streamed, because a streamed layout promise
+    // turns every admin leaf 404 into HTTP 200. A promise still renders below.
+    // Pending and failed states render nothing.
     let pending = $derived(
         ($page.data?.arrPendingRequests ?? null) as Pending | Promise<Pending> | null,
     );

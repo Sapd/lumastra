@@ -25,6 +25,9 @@ import { getAdminNavRequestCount } from '$lib/server/services/arr-admin-request-
 
 const logger = Logger.for('AdminLegacyNav');
 
+/** Longest the admin shell waits for the pending-request count. */
+const ARR_COUNT_WAIT_MS = 750;
+
 export const load: LayoutServerLoad = async ({ locals, parent, depends }) => {
     if (!localsIsAdmin(locals)) {
         redirect(303, appPath('/'));
@@ -172,11 +175,20 @@ export const load: LayoutServerLoad = async ({ locals, parent, depends }) => {
     const showcaseEnabled = config.FEATURE_PUBLIC_SHOWCASE && privateModuleSwitchedOn('showcase');
     // Training assignments are part of the private 'assessment' module.
     const assessmentModuleOn = privateModuleSwitchedOn('assessment');
-    // Pending-request count for the "Requests" nav entry, STREAMED: the promise is
-    // not awaited, so a slow Seerr never holds up the admin shell. It never rejects
-    // and resolves to null for a moderator, with the flag off, or when Seerr is
+    // Pending-request count for the "Requests" nav entry. NOT streamed: a promise in
+    // a layout's returned data makes SvelteKit commit the response status before
+    // the leaf load has settled, so every admin page whose own load throws a 404/403/
+    // 500 answered HTTP 200 (soft 404). Instead the read is bounded: the count is
+    // cached and the read keeps running past the timeout to fill that cache, so a
+    // slow Seerr costs at most ARR_COUNT_WAIT_MS on one load. It never rejects and
+    // is null for a moderator, with the flag off, on timeout or when Seerr is
     // unavailable (the badge then stays hidden).
-    const arrPendingRequests = getAdminNavRequestCount(localsIsAdmin(locals)).catch(() => null);
+    const arrPendingRequests = await Promise.race([
+        getAdminNavRequestCount(localsIsAdmin(locals)).catch(() => null),
+        new Promise<null>((resolve) => {
+            setTimeout(() => resolve(null), ARR_COUNT_WAIT_MS).unref?.();
+        }),
+    ]);
 
     return {
         arrPendingRequests,

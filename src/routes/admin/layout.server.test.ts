@@ -126,22 +126,24 @@ describe('/admin layout load: admin *arr tools flag', () => {
 });
 
 describe('/admin layout load: pending request count for the nav', () => {
-    type Streamed = { arrPendingRequests: Promise<unknown> };
+    type Counted = { arrPendingRequests: unknown };
 
-    it('streams the count, asking as a full admin', async () => {
+    it('returns the count as a plain value (never a promise), asking as a full admin', async () => {
         mockNavRequestCount.mockResolvedValue({ count: 3, truncated: false });
-        const data = (await runLoad(true)) as unknown as Streamed;
-        await expect(data.arrPendingRequests).resolves.toEqual({ count: 3, truncated: false });
+        const data = (await runLoad(true)) as unknown as Counted;
+        // A promise in layout data would make SvelteKit commit status 200 before a
+        // leaf 404 is known (soft 404 on every admin page).
+        expect(data.arrPendingRequests).toEqual({ count: 3, truncated: false });
         expect(mockNavRequestCount).toHaveBeenCalledWith(true);
     });
 
-    it('does not wait for a count that never settles', async () => {
+    it('does not wait long for a count that never settles', async () => {
         mockNavRequestCount.mockReturnValue(new Promise(() => undefined));
-        const outcome = await Promise.race([
-            runLoad(true).then(() => 'loaded'),
-            new Promise((r) => setTimeout(() => r('blocked'), 500)),
-        ]);
-        expect(outcome).toBe('loaded');
+        const data = (await Promise.race([
+            runLoad(true),
+            new Promise((r) => setTimeout(() => r('blocked'), 3000)),
+        ])) as unknown as Counted;
+        expect(data.arrPendingRequests).toBeNull();
     });
 
     it('a non-admin is redirected before any count is asked', async () => {
@@ -151,8 +153,8 @@ describe('/admin layout load: pending request count for the nav', () => {
 
     it('a failing count read resolves to null instead of failing the shell', async () => {
         mockNavRequestCount.mockRejectedValue(new Error('seerr down'));
-        const data = (await runLoad(true)) as unknown as Streamed;
-        await expect(data.arrPendingRequests).resolves.toBeNull();
+        const data = (await runLoad(true)) as unknown as Counted;
+        expect(data.arrPendingRequests).toBeNull();
     });
 });
 
