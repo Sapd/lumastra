@@ -391,14 +391,16 @@ describe('token budget of one question', () => {
 
     // "find Interstellar" cost 27,541 input tokens before (two rounds); 11,206 now.
     it.runIf(MERGED)(
-        'a two-round question on a fresh conversation costs under 12.2k input tokens',
+        'a two-round question on a fresh conversation costs under 12.3k input tokens',
         async () => {
             const m = await measure('find Interstellar', FIND_TITLE);
             // 12.1k since 2026-12-16: the no-invented-endings rule (a real
             // answer said "enjoy the finale" of season 5 of 7) is worth its 25 tokens.
             // 12.2k since 2026-12-17: the language and wording rules (mixed-script
             // answers, "the similarity search fell back") are worth their ~80 tokens.
-            expect(m.totalInput).toBeLessThanOrEqual(12_200);
+            // 12.3k since 2026-12-17: one line telling the model to answer once
+            // tools returned (fewer rounds) is worth its ~15 tokens per round.
+            expect(m.totalInput).toBeLessThanOrEqual(12_300);
         },
     );
 

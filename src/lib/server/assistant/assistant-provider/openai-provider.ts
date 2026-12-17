@@ -93,7 +93,16 @@ export function buildOpenAIParams(
     const params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
         model,
         messages: toOpenAIMessages(req.system, req.messages),
-        ...(tools && tools.length > 0 ? { tools, tool_choice: req.toolChoice ?? 'auto' } : {}),
+        ...(tools && tools.length > 0
+            ? {
+                  tools,
+                  tool_choice: req.toolChoice ?? 'auto',
+                  // Several independent calls in one round (search + search +
+                  // similar_to) instead of one call per round. The loop runs
+                  // them concurrently. Backends that do not know it ignore it.
+                  parallel_tool_calls: true,
+              }
+            : {}),
         max_completion_tokens: req.maxOutputTokens,
         // Stable key → better prompt-cache routing across the multi-round loop
         // and repeat requests. Harmlessly ignored by non-caching backends.

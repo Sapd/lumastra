@@ -146,6 +146,26 @@ export interface AssistantToolLoopOptions {
     /** Skip thinking for this turn (e.g. trivial inputs) to save output tokens. */
     readonly suppressThinking?: boolean;
     /**
+     * The last allowed round runs with `tool_choice: 'none'` and thinking off,
+     * so after tools returned it must write the answer instead of asking for
+     * more tools and leaving the answer to an extra forced round. Only has an
+     * effect when `maxRounds > 1`. Off by default (plugin bridge, tests).
+     */
+    readonly answerOnLastRound?: boolean;
+    /**
+     * Every round runs with `tool_choice: 'none'` (greetings, thanks, "what can
+     * you do"). The tool schemas stay in the request so the cached prefix is
+     * the same as for any other question.
+     */
+    readonly answerWithoutTools?: boolean;
+    /**
+     * Tool calls to run BEFORE round 1, through the same validation, caps and
+     * execution path as a model-issued call. Their (fenced) results go in front
+     * of the question, so one model round can answer. Used for questions whose
+     * tool is certain ("where was I in X"). Result order is call order.
+     */
+    readonly prefetch?: ReadonlyArray<{ readonly name: string; readonly args: unknown }>;
+    /**
      * A line after each round's tool results, outside their fence: the last
      * thing the model reads before it writes. The answer-language reminder
      * ("Answer in German."), because English tool results made Qwen switch
@@ -232,6 +252,36 @@ export interface AssistantToolLoopResult {
     readonly toolCallCount: number;
     /** Names of every tool actually executed, in execution order (for logging). */
     readonly toolNames: string[];
+    /** Where the wall-clock time went (model rounds, tools). */
+    readonly timing: AssistantLoopTiming;
+}
+
+/** One tool call's wall-clock time. */
+export interface AssistantToolTiming {
+    readonly name: string;
+    readonly ms: number;
+    readonly ok: boolean;
+}
+
+/** One model round-trip and the tools that ran after it. */
+export interface AssistantRoundTiming {
+    readonly round: number;
+    /** Request start to resolved result. */
+    readonly modelMs: number;
+    /** Request start to the first streamed text/thinking token (streaming only). */
+    readonly firstTokenMs?: number;
+    /** The tool calls that ran after this round, in the order they finished. */
+    readonly tools: readonly AssistantToolTiming[];
+    /** Wall-clock of those calls together (they run concurrently). */
+    readonly toolsMs: number;
+}
+
+export interface AssistantLoopTiming {
+    readonly totalMs: number;
+    readonly rounds: readonly AssistantRoundTiming[];
+    /** Tool calls run before round 1 (see `prefetch`). */
+    readonly prefetch: readonly AssistantToolTiming[];
+    readonly prefetchMs: number;
 }
 
 /**
@@ -316,11 +366,22 @@ export async function runAssistantToolLoop(
         maxCompletionTokens = DEFAULT_MAX_COMPLETION_TOKENS,
         maxRounds = DEFAULT_MAX_ROUNDS,
         suppressThinking,
+        answerOnLastRound = false,
+        answerWithoutTools = false,
+        prefetch,
         afterToolResults,
         logger,
         signal,
         onEvent,
     } = options;
+    const loopStartedAt = Date.now();
+    const roundTimings: AssistantRoundTiming[] = [];
+    const prefetchTimings: AssistantToolTiming[] = [];
+    let prefetchMs = 0;
+    /** Time to first streamed token of the model call in flight. */
+    let firstTokenMs: number | undefined;
+    /** Tool timings of the call batch in flight. */
+    let batchTimings: AssistantToolTiming[] = [];
     const chatOpts = signal ? { signal } : undefined;
 
     // One id per call to runAssistantToolLoop (one HTTP request / user turn),
@@ -336,14 +397,37 @@ export async function runAssistantToolLoop(
     // and thinking deltas surface live) — the resolved ChatResult is identical
     // in shape to the non-streaming path. Otherwise we run the plain call.
     const runModel = async (req: ChatRequest): Promise<ChatResult> => {
+        const startedAt = Date.now();
+        firstTokenMs = undefined;
         try {
+            let res: ChatResult;
             if (onEvent) {
-                return await provider.createChatStream(req, {
+                res = await provider.createChatStream(req, {
                     ...(signal ? { signal } : {}),
-                    onDelta: (delta) => onEvent(delta),
+                    onDelta: (delta) => {
+                        firstTokenMs ??= Date.now() - startedAt;
+                        onEvent(delta);
+                    },
                 });
+            } else {
+                res = await provider.createChat(req, chatOpts);
             }
-            return await provider.createChat(req, chatOpts);
+            const modelMs = Date.now() - startedAt;
+            roundTimings.push({
+                round: rounds,
+                modelMs,
+                ...(firstTokenMs !== undefined ? { firstTokenMs } : {}),
+                tools: [],
+                toolsMs: 0,
+            });
+            logger?.debug('Assistant model round', {
+                round: rounds,
+                modelMs,
+                firstTokenMs,
+                toolCalls: res.toolCalls.length,
+                outputTokens: res.usage.outputTokens,
+            });
+            return res;
         } catch (err) {
             // Abort mid-round: hand the caller the usage of the rounds that DID
             // complete (billed by the provider) so it can record them against
@@ -503,6 +587,12 @@ export async function runAssistantToolLoop(
             rounds,
             toolCallCount,
             toolNames: executedToolNames,
+            timing: {
+                totalMs: Date.now() - loopStartedAt,
+                rounds: roundTimings,
+                prefetch: prefetchTimings,
+                prefetchMs,
+            },
         };
     };
 
@@ -588,6 +678,7 @@ export async function runAssistantToolLoop(
         try {
             const toolResult = await tool.execute(validation.data, callCtx);
             const ms = Date.now() - startedAt;
+            batchTimings.push({ name, ms, ok: true });
             onEvent?.({ type: 'tool_end', name, ok: true, ms });
             logger?.info('Assistant tool call', {
                 tool: name,
@@ -612,6 +703,7 @@ export async function runAssistantToolLoop(
             // Full detail to the log; a GENERIC message to the model — err.message
             // can carry SQL / internal details that must not reach the LLM.
             logger?.warn('Assistant tool execution failed', { tool: name, error: msg, ms });
+            batchTimings.push({ name, ms, ok: false });
             onEvent?.({ type: 'tool_end', name, ok: false, ms });
             return {
                 toolCallId: toolCall.id,
@@ -623,47 +715,18 @@ export async function runAssistantToolLoop(
         }
     };
 
-    for (let round = 0; round < maxRounds; round++) {
-        rounds = round + 1;
-        onEvent?.({ type: 'round', round: rounds });
-        inputCharsAllRounds += systemChars + toolSchemaChars + JSON.stringify(messages).length;
-        const result = await runModel({
-            system: systemPrompt,
-            messages,
-            tools: toolDefs,
-            toolChoice: 'auto',
-            maxOutputTokens: maxCompletionTokens,
-            suppressThinking,
-        });
-
-        noteModelCall(result);
-        warnIfNoUsage(result.usageMissing);
-        inputTokens += result.usage.inputTokens;
-        outputTokens += result.usage.outputTokens;
-        if (result.thinking) thinkingParts.push(result.thinking);
-
-        if (result.toolCalls.length === 0) {
-            if (result.text.trim() !== '') return finalize(result.text);
-            // No tool call and no text: the model spent its output budget on
-            // reasoning (Qwen does). Leave the loop for one more answer with
-            // reasoning off instead of showing a "could not generate" fallback.
-            logger?.info('Assistant tool loop round ended without text; forcing final answer');
-            break;
-        }
-
-        // Model wants to call tools — append its turn (replayed verbatim so a
-        // thinking backend keeps its blocks), then resolve each call.
-        messages.push({
-            role: 'assistant_tools',
-            toolCalls: result.toolCalls,
-            providerRaw: result.providerRaw,
-        });
-
-        // Execute this round's calls in PARALLEL, but append tool-result
-        // messages and merge media/music in the ORIGINAL call order so the
-        // conversation the model sees next is deterministic.
+    /**
+     * Run a batch of model-issued (or prefetched) calls concurrently, in the
+     * ORIGINAL order of the result array. The per-round, per-invocation and
+     * write caps are applied here, in call order, before anything starts.
+     */
+    const runToolBatch = async (
+        calls: ReadonlyArray<{ id: string; name: string; argumentsJson: string }>,
+    ): Promise<{ outcomes: ToolOutcome[]; timings: AssistantToolTiming[]; ms: number }> => {
+        batchTimings = [];
+        const startedAt = Date.now();
         const outcomes = await Promise.all(
-            result.toolCalls.map((tc, index) => {
+            calls.map((tc, index) => {
                 const overRound = index >= MAX_TOOL_CALLS_PER_ROUND;
                 const overInvocation = admittedCalls >= MAX_TOOL_CALLS_PER_INVOCATION;
                 const isWrite = toolsByName.get(tc.name)?.writeClass !== undefined;
@@ -683,6 +746,17 @@ export async function runAssistantToolLoop(
                 return resolveToolCall(tc);
             }),
         );
+        return { outcomes, timings: batchTimings, ms: Date.now() - startedAt };
+    };
+
+    /**
+     * Fold one batch of outcomes into the loop state (counters, cards, UI
+     * blocks) in call order, and hand each fenced result to `emit`.
+     */
+    const mergeOutcomes = (
+        outcomes: readonly ToolOutcome[],
+        emit: (outcome: ToolOutcome, fenced: string) => void,
+    ): boolean => {
         // Failures count in a row: a round with a successful call starts over.
         const roundSucceeded = outcomes.some((o) => o.executed && !o.failed);
         if (roundSucceeded) failedCalls = 0;
@@ -711,16 +785,106 @@ export async function runAssistantToolLoop(
             for (const row of outcome.music ?? []) {
                 musicByKey.set(musicKey(row), row);
             }
-            messages.push({
-                role: 'tool',
-                toolCallId: outcome.toolCallId,
-                // Fenced (P5) so the model treats it as data, mirroring
-                // <user_message> — a tool result can carry attacker-influenced
-                // text (an EPG/book/guide entry, a hostile overview).
-                content: fenceToolResult(outcome.name, content),
-            });
+            // Fenced (P5) so the model treats it as data, mirroring
+            // <user_message> — a tool result can carry attacker-influenced
+            // text (an EPG/book/guide entry, a hostile overview).
+            emit(outcome, fenceToolResult(outcome.name, content));
             toolResultChars += content.length;
         }
+        return roundSucceeded;
+    };
+
+    // Tool calls whose need is certain run before round 1; their results sit in
+    // front of the question so one model round can answer.
+    if (prefetch && prefetch.length > 0) {
+        rounds = 1; // read tools only: confirmRequired stays false, events say round 1
+        const { outcomes, timings, ms } = await runToolBatch(
+            prefetch.map((p, i) => ({
+                id: `prefetch-${i}`,
+                name: p.name,
+                argumentsJson: JSON.stringify(p.args ?? {}),
+            })),
+        );
+        rounds = 0;
+        prefetchTimings.push(...timings);
+        prefetchMs = ms;
+        const fencedResults: string[] = [];
+        mergeOutcomes(outcomes, (_o, fenced) => fencedResults.push(fenced));
+        const last = messages.at(-1);
+        if (last?.role === 'user' && fencedResults.length > 0) {
+            const at = last.content.indexOf('<user_message>');
+            if (at >= 0) {
+                messages[messages.length - 1] = {
+                    role: 'user',
+                    content: `${last.content.slice(0, at)}Already looked up for this question:\n${fencedResults.join('\n')}\n${last.content.slice(at)}`,
+                };
+            }
+        }
+    }
+
+    for (let round = 0; round < maxRounds; round++) {
+        rounds = round + 1;
+        onEvent?.({ type: 'round', round: rounds });
+        inputCharsAllRounds += systemChars + toolSchemaChars + JSON.stringify(messages).length;
+        // Last allowed round after tools ran: write the answer now. Saves the
+        // extra forced round a capped loop would otherwise need.
+        const answerNow =
+            answerWithoutTools || (answerOnLastRound && round > 0 && round === maxRounds - 1);
+        const result = await runModel({
+            system: systemPrompt,
+            messages,
+            tools: toolDefs,
+            toolChoice: answerNow ? 'none' : 'auto',
+            maxOutputTokens: maxCompletionTokens,
+            suppressThinking: answerNow ? true : suppressThinking,
+        });
+
+        noteModelCall(result);
+        warnIfNoUsage(result.usageMissing);
+        inputTokens += result.usage.inputTokens;
+        outputTokens += result.usage.outputTokens;
+        if (result.thinking) thinkingParts.push(result.thinking);
+
+        if (answerNow) {
+            // tool_choice 'none': tool calls from a model that ignored it are
+            // not run. Text is the answer; none goes to the forced round below.
+            if (result.text.trim() !== '') return finalize(result.text);
+            break;
+        }
+
+        if (result.toolCalls.length === 0) {
+            if (result.text.trim() !== '') return finalize(result.text);
+            // No tool call and no text: the model spent its output budget on
+            // reasoning (Qwen does). Leave the loop for one more answer with
+            // reasoning off instead of showing a "could not generate" fallback.
+            logger?.info('Assistant tool loop round ended without text; forcing final answer');
+            break;
+        }
+
+        // Model wants to call tools — append its turn (replayed verbatim so a
+        // thinking backend keeps its blocks), then resolve each call.
+        messages.push({
+            role: 'assistant_tools',
+            toolCalls: result.toolCalls,
+            providerRaw: result.providerRaw,
+        });
+
+        // Execute this round's calls in PARALLEL, but append tool-result
+        // messages and merge media/music in the ORIGINAL call order so the
+        // conversation the model sees next is deterministic.
+        const batch = await runToolBatch(result.toolCalls);
+        const outcomes = batch.outcomes;
+        const timing = roundTimings.at(-1);
+        if (timing) {
+            roundTimings[roundTimings.length - 1] = {
+                ...timing,
+                tools: batch.timings,
+                toolsMs: batch.ms,
+            };
+        }
+        mergeOutcomes(outcomes, (outcome, fenced) => {
+            messages.push({ role: 'tool', toolCallId: outcome.toolCallId, content: fenced });
+        });
         const lastResult = messages.at(-1);
         if (afterToolResults && lastResult?.role === 'tool') {
             messages[messages.length - 1] = {

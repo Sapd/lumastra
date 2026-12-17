@@ -127,6 +127,7 @@ describe('buildOpenAIParams (prompt caching)', () => {
         });
         expect(params.tools).toHaveLength(1);
         expect(params.tool_choice).toBe('none');
+        expect(params.parallel_tool_calls).toBe(true);
         expect(params.prompt_cache_key).toBe(OPENAI_PROMPT_CACHE_KEY);
     });
 });
