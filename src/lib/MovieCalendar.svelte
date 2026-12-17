@@ -317,8 +317,16 @@
     // open a detail/playback modal for. Leave them as informational cards.
     // A Sonarr/Radarr-only row opens only when its series is in the catalog
     // (the server matched it by TMDB/TVDB id and sent the series UUID).
+    // `id` is never the test: a not-in-library row still carries a resolvable
+    // `tmdb:<id>:series` handle string there. Passing it on made the modal
+    // opener fall back to a fuzzy name search that showed an unrelated series.
+    // Only a catalog UUID (the series' for an episode, the item's own for a
+    // movie) means there is something to open.
     function isOpenable(extendedProps: Record<string, unknown>): boolean {
-        return typeof extendedProps.id === 'string';
+        const context = extendedProps.context as { series?: { catalogId?: unknown } } | undefined;
+        const catalogId =
+            extendedProps.type === 'episode' ? context?.series?.catalogId : extendedProps.catalogId;
+        return typeof catalogId === 'string' && catalogId.length > 0;
     }
 
     // Handle calendar event click

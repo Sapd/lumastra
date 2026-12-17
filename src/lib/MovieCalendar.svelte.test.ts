@@ -4,7 +4,10 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getCalendar } = vi.hoisted(() => ({ getCalendar: vi.fn() }));
+const { getCalendar, openMediaModal } = vi.hoisted(() => ({
+    getCalendar: vi.fn(),
+    openMediaModal: vi.fn(),
+}));
 
 vi.mock('$app/environment', () => ({ browser: true }));
 vi.mock('$env/dynamic/public', () => ({ env: {} }));
@@ -13,6 +16,10 @@ vi.mock('$lib/api/content', () => ({
     getExcludedSeries: vi.fn().mockResolvedValue({ data: { items: [] }, error: null }),
     excludeSeries: vi.fn().mockResolvedValue({ error: null }),
     unexcludeSeries: vi.fn().mockResolvedValue({ error: null }),
+}));
+vi.mock('$lib/utils/modal-utils', () => ({
+    openMediaModal,
+    confirmDialog: vi.fn(),
 }));
 vi.mock('$lib/api/notifications', () => ({ followSeries: vi.fn() }));
 
@@ -50,7 +57,10 @@ async function openMenuOn(item: ReturnType<typeof episode>) {
     return { container, prevented: !notPrevented };
 }
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+    localStorage.clear();
+    openMediaModal.mockClear();
+});
 afterEach(cleanup);
 
 describe('calendar context menu', () => {
@@ -126,5 +136,29 @@ describe('calendar context menu', () => {
         const { prevented } = await openMenuOn(episode({ id: 'unresolvable', catalogId: null }));
         expect(prevented).toBe(false);
         expect(document.querySelector('[role="menu"]')).toBeNull();
+    });
+});
+
+describe('calendar click', () => {
+    async function clickThumb(item: ReturnType<typeof episode>) {
+        getCalendar.mockResolvedValue({ data: { items: [item], page: {} }, error: null });
+        window.innerWidth = 1400;
+        const { container } = render(MovieCalendar, { variant: 'agenda' });
+        await waitFor(() => expect(container.querySelector('.calendar-day-thumb')).not.toBeNull());
+        await fireEvent.click(container.querySelector('.calendar-day-thumb')!);
+    }
+
+    it('opens nothing for a not-in-library series: its handle id must not reach the modal', async () => {
+        // Regression: the row's id is the resolvable handle `tmdb:<id>:series`, a string, so
+        // the modal opener fell back to a fuzzy name search and showed an unrelated series.
+        await clickThumb(episode({ id: 'tmdb:284751:series', catalogId: null }, 'Some Show'));
+        expect(openMediaModal).not.toHaveBeenCalled();
+    });
+
+    it('opens the details of a series that is in the catalog', async () => {
+        const uuid = 'b'.repeat(8) + '-0000-4000-8000-000000000000';
+        await clickThumb(episode({ id: uuid, catalogId: uuid }, 'Library Show'));
+        expect(openMediaModal).toHaveBeenCalledTimes(1);
+        expect(openMediaModal.mock.calls[0][0]).toMatchObject({ seriesInternalId: uuid });
     });
 });
