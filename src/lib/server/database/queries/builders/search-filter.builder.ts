@@ -44,6 +44,27 @@ export function buildTsQueryFromText(
 }
 
 /**
+ * A tsquery that matches a TITLE carrying any ONE of the typed words as a whole
+ * word (`word1:A | word2:A`), for a query of two or more words; null otherwise.
+ * Used only to rank, never to match: a row that already matched through
+ * something looser (an alias title, a credited person) and has a typed word as
+ * a whole title word is a better hit than one that matched by a similar actor
+ * name alone ("theo stromberg": the series "Stromberg" over "Humans", which has
+ * an actor "Theo Stevenson"). Words under three letters are left out, they are
+ * noise ("of", "de").
+ */
+export function buildPartialTitleTsQuery(query: string): string | null {
+    const words = query
+        .trim()
+        .split(/\s+/)
+        .map(sanitizeForTsquery)
+        .filter((w) => w.length >= 3);
+    const all = query.trim().split(/\s+/).filter(Boolean);
+    if (all.length < 2 || words.length === 0) return null;
+    return [...new Set(words)].map((w) => `${w}:A`).join(' | ');
+}
+
+/**
  * Backslash-escape PostgreSQL LIKE/ILIKE metacharacters so user input can't act as a
  * wildcard. PostgreSQL's default ESCAPE for LIKE is backslash, so no ESCAPE clause needed.
  */

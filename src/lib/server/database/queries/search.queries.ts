@@ -52,6 +52,7 @@ import {
     buildSearchFilter,
     searchNeedsTrigramThreshold,
     searchSupportsSubstringMatch,
+    buildPartialTitleTsQuery,
 } from './builders/search-filter.builder.js';
 import { runWithTrigramThreshold } from './builders/trigram-threshold.builder.js';
 import { buildFileBackedVideoItemFilter } from './builders/file-backed-media.builder.js';
@@ -92,6 +93,15 @@ const RANK_ACTOR_DIRECTOR_BASE = 0.5;
 const RANK_FT_TITLE_FTS_BOOST = 3;
 /** Overview FTS boost (weight B) */
 const RANK_FT_OVERVIEW_FTS_BOOST = 1.5;
+/**
+ * A title with only SOME of a multi-word query's words, as whole words (see
+ * buildPartialTitleTsQuery). Below every all-words match (title, alias,
+ * overview), above keyword and credit-only matches, so a loose person match
+ * ("Theo Stevenson" for "theo stromberg") cannot tie with a title word.
+ */
+const RANK_FT_PARTIAL_TITLE = 1.2;
+/** The same tier on searchMedia's scale (its non-title fallback is 0.5, its title match 2+). */
+const RANK_PARTIAL_TITLE = 1.0;
 /**
  * Localized / original / alias title match (media_titles side table). A title the
  * user actually searched for (e.g. German "Große Pause" for English-primary
@@ -1032,6 +1042,11 @@ export async function searchMedia(
     if (!tsQuery && !filterOnly) return [];
     if (deniesEverything(access)) return [];
 
+    const partialTitleTs = buildPartialTitleTsQuery(query);
+    const partialTitleMatch = partialTitleTs
+        ? sql`mi.search_vector @@ to_tsquery('simple', immutable_unaccent(${partialTitleTs}))`
+        : sql`false`;
+
     try {
         const results = await sql<Array<MediaEmbedding & { rank: number }>>`
             SELECT
@@ -1081,6 +1096,9 @@ export async function searchMedia(
                 CASE
                     WHEN mi.search_vector @@ to_tsquery('simple', immutable_unaccent(${tsQuery}))
                     THEN ts_rank('{0,0,0,1}', mi.search_vector, to_tsquery('simple', immutable_unaccent(${tsQuery}))) + ${RANK_TITLE_FTS_BOOST}
+                    -- Some typed words are whole title words: above a credit-only match
+                    WHEN ${partialTitleMatch}
+                    THEN ${RANK_PARTIAL_TITLE}
                     ELSE ${RANK_ACTOR_DIRECTOR_BASE}
                 END
                 + ${buildExactPrefixTitleBoost(sql, query, { includeLocalized: true })} as rank
@@ -1191,6 +1209,11 @@ export async function searchMediaFulltext(
         mediaTypes.includes('audiobook') && (queryLength >= 2 || shortAudiobookQuery);
     if (!tsQuery && !filterOnly && !searchesAudiobooks) return [];
     if (deniesEverything(access)) return [];
+
+    const partialTitleTs = buildPartialTitleTsQuery(query);
+    const partialTitleMatch = partialTitleTs
+        ? sql`mi.search_vector @@ to_tsquery('simple', immutable_unaccent(${partialTitleTs}))`
+        : sql`false`;
 
     // First word for snippet extraction
     const firstWord =
@@ -1303,6 +1326,9 @@ export async function searchMediaFulltext(
                     -- Overview FTS match (medium)
                     WHEN mi.search_vector @@ to_tsquery('simple', immutable_unaccent(${tsQuery}))
                     THEN ts_rank('{0,0,1,0}', mi.search_vector, to_tsquery('simple', immutable_unaccent(${tsQuery}))) + ${RANK_FT_OVERVIEW_FTS_BOOST}
+                    -- Some typed words are whole title words (below all-words matches)
+                    WHEN ${partialTitleMatch}
+                    THEN ${RANK_FT_PARTIAL_TITLE}
                     -- Keyword matches (media_keywords side table; mdblist
                     -- keywords rank slightly above plain provider keywords)
                     WHEN ${kwMdblistArm}

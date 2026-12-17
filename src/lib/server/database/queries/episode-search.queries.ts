@@ -30,6 +30,7 @@ import type {
     LibraryScope,
     MediaAccessBoundary,
 } from './builders/media-access-boundary.js';
+import { splitSeriesEpisodeQuery } from '../../utils/series-episode-query.js';
 
 // =============================================================================
 // SQL Builder Helpers
@@ -613,6 +614,96 @@ async function runAssistantEpisodeQuery(
                  COALESCE(eo.order_episode_number, ep.sort_order, ep.episode_number) ASC
         LIMIT ${params.limit}
     `) as unknown as AssistantEpisodeRow[];
+}
+
+// =============================================================================
+// Series name + episode title ("theo stromberg")
+// =============================================================================
+
+/** An episode found by a series name plus an episode title, with its series' year. */
+export interface SeriesEpisodeTitleHit extends AssistantEpisodeRow {
+    seriesYear: number | null;
+}
+
+/** Trigram similarity from which the series words count as THE series ("stromberg" vs "Stromberg"). */
+export const SERIES_PART_MIN_SIMILARITY = 0.45;
+const SERIES_EPISODE_HIT_LIMIT = 5;
+
+/**
+ * Episodes whose title carries some words of the query while the other words
+ * name the episode's SERIES: "theo stromberg" and "stromberg theo" both find
+ * the episode "Theo" of "Stromberg". Words as whole words or prefixes,
+ * accent and case folded; the series words must be close to the series title
+ * ({@link SERIES_PART_MIN_SIMILARITY}), so "the office" does not read as
+ * "The Mentalist" plus an episode called "Office".
+ *
+ * One indexed query: every cut of the text (`splitSeriesEpisodeQuery`, at most
+ * ten) is one row of an unnested list that drives the series full-text index,
+ * then the episodes below it. Empty without a cut, so a single word or a
+ * "Name S2E2" text costs nothing. Library and age scoping as every episode search.
+ */
+export async function searchEpisodesBySeriesAndTitle(
+    sql: postgres.Sql,
+    query: string,
+    access: MediaAccessBoundary,
+    opts: { userId: string | null; limit?: number },
+): Promise<SeriesEpisodeTitleHit[]> {
+    const splits = splitSeriesEpisodeQuery(query);
+    if (splits.length === 0 || deniesEverything(access)) return [];
+    const tsOf = (text: string): string =>
+        text
+            .split(' ')
+            .map((word) => `${word}:*A`)
+            .join(' & ');
+    const limit = opts.limit ?? SERIES_EPISODE_HIT_LIMIT;
+
+    return (await sql`
+        SELECT * FROM (
+            SELECT DISTINCT ON (ep.id)
+                ep.id,
+                season.parent_id AS "seriesId",
+                series.title AS "seriesTitle",
+                series.year AS "seriesYear",
+                series_meta.external_id AS "seriesMetaId",
+                series_meta.provider AS "seriesMetaProvider",
+                COALESCE(eo.order_season_number, ep.season_number) AS "seasonNumber",
+                COALESCE(eo.order_episode_number, ep.episode_number) AS "episodeNumber",
+                ep.title,
+                ep.overview,
+                ep.runtime_seconds AS "runtimeSeconds",
+                ep.premiere_date AS "premiereDate",
+                COALESCE(ws.is_watched, false) AS watched,
+                sim.series_sim::float8 AS "seriesSimilarity",
+                sim.episode_sim::float8 AS "relevanceScore"
+            FROM unnest(
+                ${splits.map((s) => tsOf(s.series))}::text[],
+                ${splits.map((s) => tsOf(s.episode))}::text[],
+                ${splits.map((s) => s.series)}::text[],
+                ${splits.map((s) => s.episode)}::text[]
+            ) AS sp(series_ts, episode_ts, series_text, episode_text)
+            JOIN media_items series
+                ON series.media_type = 'tv' AND series.status = 'active'
+               AND series.search_vector @@ to_tsquery('simple', immutable_unaccent(sp.series_ts))
+            JOIN media_items season ON season.parent_id = series.id AND season.media_type = 'season'
+            JOIN media_items ep ON ep.parent_id = season.id AND ep.media_type = 'episode'
+               AND ep.search_vector @@ to_tsquery('simple', immutable_unaccent(sp.episode_ts))
+            CROSS JOIN LATERAL (
+                SELECT
+                    similarity(immutable_unaccent(series.title), sp.series_text) AS series_sim,
+                    similarity(immutable_unaccent(ep.title), sp.episode_text) AS episode_sim
+            ) sim
+            ${buildSeriesExternalIdLateralJoinFragment(sql)}
+            ${buildAutoEpisodeOrderingJoinFragment(sql)}
+            LEFT JOIN user_media_state ws ON ws.media_id = ep.id AND ws.user_id = ${opts.userId}::uuid
+            WHERE sim.series_sim >= ${SERIES_PART_MIN_SIMILARITY}
+              ${buildSearchableEpisodeFilter(sql, access.library)}
+              ${buildEpisodeAgeFilter(sql, access.age)}
+            ORDER BY ep.id, sim.series_sim DESC, sim.episode_sim DESC
+        ) hits
+        ORDER BY hits."seriesSimilarity" DESC, hits."relevanceScore" DESC,
+                 hits."seriesTitle" ASC, hits."seasonNumber" ASC, hits."episodeNumber" ASC
+        LIMIT ${limit}
+    `) as unknown as SeriesEpisodeTitleHit[];
 }
 
 // =============================================================================

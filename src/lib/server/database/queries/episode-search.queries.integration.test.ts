@@ -44,6 +44,7 @@ import {
     getSeasonEpisodesList,
     findSeriesIdByExternalId,
     searchEpisodesForAssistant,
+    searchEpisodesBySeriesAndTitle,
 } from './episode-search.queries.js';
 import {
     denyAllAccess,
@@ -1766,6 +1767,125 @@ describe('Episode Search Queries', () => {
             expect(
                 await searchEpisodesForAssistant(sql, params({ text: 'away' }), TEST_ACCESS_OPTS),
             ).toEqual([]);
+        });
+    });
+    // =========================================================================
+    // searchEpisodesBySeriesAndTitle: "series name + episode title"
+    // =========================================================================
+
+    describe('searchEpisodesBySeriesAndTitle', () => {
+        const OPEN: MediaAccessBoundary = UNRESTRICTED;
+
+        async function seedSeries(
+            title: string,
+            episodes: string[],
+        ): Promise<{ seriesId: string; episodeIds: string[] }> {
+            const series = await createAndInsertTestSeries(sql, {
+                title,
+                seasonCount: 1,
+                episodesPerSeason: 0,
+            });
+            const [season] = await sql<{ id: string }[]>`
+                SELECT id FROM media_items
+                WHERE parent_id = ${series.seriesId}::uuid AND media_type = 'season'
+                  AND season_number = 1
+            `;
+            const episodeIds: string[] = [];
+            for (const [index, epTitle] of episodes.entries()) {
+                const fixture = createTestEpisode('ignored', 1, index + 1, { title: epTitle });
+                const id = await insertTestEpisode(sql, fixture, season.id);
+                await sql`UPDATE media_items SET has_files = true WHERE id = ${id}::uuid`;
+                episodeIds.push(id);
+            }
+            return { seriesId: series.seriesId, episodeIds };
+        }
+
+        const find = (query: string, access: MediaAccessBoundary = OPEN) =>
+            searchEpisodesBySeriesAndTitle(sql, query, access, { userId: null });
+
+        it('finds the episode with the series name before or after the episode title', async () => {
+            const { seriesId, episodeIds } = await seedSeries('Quiet Orbit', [
+                'Pilot',
+                'Lantern Night',
+            ]);
+            await seedSeries('Other Show', ['Lantern']);
+
+            for (const query of [
+                'lantern quiet orbit',
+                'quiet orbit lantern',
+                'QUIET Orbit Lantern',
+            ]) {
+                const hits = await find(query);
+                expect(
+                    hits.map((h) => h.id),
+                    query,
+                ).toEqual([episodeIds[1]]);
+                expect(hits[0]).toMatchObject({
+                    seriesId,
+                    seriesTitle: 'Quiet Orbit',
+                    seasonNumber: 1,
+                    episodeNumber: 2,
+                    title: 'Lantern Night',
+                });
+            }
+        });
+
+        it('takes the episode title as a prefix, accent and case folded', async () => {
+            const { episodeIds } = await seedSeries('Quiet Orbit', ['Éclat du Matin']);
+            expect((await find('quiet orbit ECLAT')).map((h) => h.id)).toEqual([episodeIds[0]]);
+        });
+
+        it('needs the series words to be the series, not a word of another title', async () => {
+            await seedSeries('The Mentalist', ['Office']);
+            expect(await find('the office')).toEqual([]);
+        });
+
+        it('returns nothing for one word, an S2E2 text or a sentence', async () => {
+            await seedSeries('Quiet Orbit', ['Lantern']);
+            expect(await find('lantern')).toEqual([]);
+            expect(await find('quiet orbit S1E1')).toEqual([]);
+            expect(await find('quiet orbit lantern night harbor watch light')).toEqual([]);
+        });
+
+        it('leaves out an episode without a file', async () => {
+            const { episodeIds } = await seedSeries('Quiet Orbit', ['Lantern']);
+            await sql`UPDATE media_items SET has_files = false WHERE id = ${episodeIds[0]}::uuid`;
+            expect(await find('quiet orbit lantern')).toEqual([]);
+        });
+
+        it('obeys the library and age boundary of the caller', async () => {
+            const groupId = crypto.randomUUID();
+            await sql`INSERT INTO library_groups (id, name) VALUES (${groupId}::uuid, 'Series Episode Denied')`;
+            const { seriesId, episodeIds } = await seedSeries('Quiet Orbit', ['Lantern']);
+            await placeInLibraryGroup(sql, {
+                mediaItemId: episodeIds[0],
+                mediaType: 'episode',
+                libraryGroupId: groupId,
+            });
+            const denied = restrictedAccess({
+                deniedGroupIds: [groupId],
+                maxAgeRating: null,
+                allowUnrated: false,
+            });
+            expect(await find('quiet orbit lantern', denied)).toEqual([]);
+            expect(await find('quiet orbit lantern', denyAllAccess())).toEqual([]);
+            expect(await find('quiet orbit lantern')).toHaveLength(1);
+
+            await sql`UPDATE media_items SET age_rating = 16 WHERE id = ${seriesId}::uuid`;
+            const child = restrictedAccess({
+                deniedGroupIds: [],
+                maxAgeRating: 12,
+                allowUnrated: false,
+            });
+            expect(await find('quiet orbit lantern', child)).toEqual([]);
+            const teen = restrictedAccess({
+                deniedGroupIds: [],
+                maxAgeRating: 18,
+                allowUnrated: false,
+            });
+            expect(await find('quiet orbit lantern', teen)).toHaveLength(1);
+
+            await sql`DELETE FROM library_groups WHERE id = ${groupId}::uuid`;
         });
     });
 });

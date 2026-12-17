@@ -32,7 +32,10 @@ import { findByPersonTool } from './find-by-person.tool.js';
 import { findMediaTool } from './find-media.tool.js';
 import { searchLibraryTool } from './search-library.tool.js';
 import { searchAccessBoundary } from '../../utils/search-access-context.js';
+import { splitSeriesEpisodeQuery } from '../../utils/series-episode-query.js';
+import { searchEpisodesBySeriesAndTitle } from '../../database/queries/episode-search.queries.js';
 import { compactMediaSummary, toMediaSummary } from './media-summary.js';
+import { episodeForModel, toEpisodeRow } from './episode-row.js';
 import { nameMatchFields, titleMatchesName } from './name-match.js';
 import { clampLimit, maxResults, parseSummary } from './merged-helpers.js';
 import { resultCounts } from './result-counts.js';
@@ -294,6 +297,59 @@ async function withTypoCorrection(
     };
 }
 
+/**
+ * A name made of a series plus an episode title ("theo stromberg", "stromberg
+ * theo"): no title carries it, but the episode "Theo" of "Stromberg" does. The
+ * similarity search answers such a text with whatever series it is closest to
+ * and the name note then says the title is missing, so look for the episode
+ * first. Only on a name miss, only for two or more words: one indexed query.
+ */
+async function withSeriesEpisodeTitle(
+    input: SearchMediaArgs,
+    query: string,
+    titles: AssistantToolExecuteResult,
+    ctx: AssistantToolContext,
+): Promise<AssistantToolExecuteResult | null> {
+    if (input.kinds !== undefined || input.mediaType !== undefined) return null;
+    if (splitSeriesEpisodeQuery(query).length === 0) return null;
+    const summary = parseSummary(titles);
+    if (!summary || typeof summary !== 'object') return null;
+    const body = summary as Record<string, unknown>;
+    if (body.exactNameMatch !== false) return null;
+    const limit = Math.min(clampLimit(ctx, input.limit, DEFAULT_LIMIT), 5);
+    let rows: AssistantMovieRow[];
+    try {
+        const hits = await searchEpisodesBySeriesAndTitle(
+            ctx.sql,
+            query,
+            searchAccessBoundary(ctx.accessCtx),
+            { userId: ctx.userId, limit },
+        );
+        rows = hits.map(toEpisodeRow);
+    } catch (error) {
+        // The title answer stands on its own: a failed extra look never costs it.
+        ctx.logger?.warn('search_media: series + episode lookup failed', {
+            error: error instanceof Error ? error.name : 'unknown',
+        });
+        return null;
+    }
+    if (rows.length === 0) return null;
+    const { exactNameMatch: _match, nameNote: _note, ...rest } = body;
+    return {
+        ...titles,
+        summaryForModel: JSON.stringify({
+            ...rest,
+            episodes: {
+                ...resultCounts(rows.length, limit),
+                results: rows.map((row) => episodeForModel(row, [])),
+            },
+            episodeNote: `"${untrustedInline(query, 80)}" is a series name plus an episode title: the episode(s) in "episodes" match it and ARE in the library. Answer with that episode (series, SxEy, title), not with the series alone, and do not say the title is missing.`,
+        }),
+        // The episode first: it is the answer; the series results follow.
+        media: [...rows, ...(titles.media ?? [])],
+    };
+}
+
 async function withEpisodesOnNameMiss(
     input: SearchMediaArgs,
     query: string,
@@ -380,6 +436,7 @@ async function route(
         if (args.query && !queryDropped) {
             const titles = await candidateSearch('query', args, ctx);
             return (
+                (await withSeriesEpisodeTitle(input, args.query, titles, ctx)) ??
                 (await withTypoCorrection(input, args, titles, ctx)) ??
                 (await withEpisodesOnNameMiss(input, args.query, titles, ctx)) ??
                 titles

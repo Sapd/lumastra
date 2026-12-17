@@ -16,7 +16,7 @@
  * the real pure code under test.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { SearchSourceToggles } from './search.service.js';
 
 const searchAcrossServices = vi.fn();
@@ -25,13 +25,19 @@ vi.mock('$lib/server/services/media-aggregation.service.js', () => ({
 }));
 
 const searchMediaFulltext = vi.fn();
+const searchMedia = vi.fn();
 const searchEpisode = vi.fn();
 vi.mock('$lib/server/database/queries/search.queries.js', () => ({
-    searchMedia: vi.fn(),
+    searchMedia,
     searchMediaFulltext,
-    searchMediaTrigram: vi.fn(),
+    searchMediaTrigram: vi.fn().mockResolvedValue([]),
     searchEpisode,
     searchMusic: vi.fn(),
+}));
+
+const searchEpisodesBySeriesAndTitle = vi.fn();
+vi.mock('$lib/server/database/queries/episode-search.queries.js', () => ({
+    searchEpisodesBySeriesAndTitle,
 }));
 
 const getAbsItemIdsByMediaIds = vi.fn();
@@ -715,6 +721,103 @@ describe('SearchService — episodes always require a file', () => {
         } as never);
         expect(searchEpisode).toHaveBeenCalledTimes(1);
         expect(searchEpisode.mock.calls[0][5]).toEqual({ availableOnly: true });
+    });
+});
+
+describe('SearchService: series name plus episode title', () => {
+    const hit = {
+        id: 'ep-1',
+        seriesId: 'series-1',
+        seriesTitle: 'Quiet Orbit',
+        seriesYear: 2004,
+        seriesMetaId: '9',
+        seriesMetaProvider: 'tmdb',
+        seasonNumber: 2,
+        episodeNumber: 4,
+        title: 'Lantern',
+        overview: null,
+        relevanceScore: 1,
+    };
+    const opts = (q: string, episodes = true) =>
+        ({
+            sql: {} as never,
+            q,
+            window: 20,
+            offset: 0,
+            limit: 20,
+            useFulltext: false,
+            deniedGroupIds: null,
+            ageRating: null,
+            showUnavailableMedia: false,
+            liveTvAllowed: true,
+            surface: SURFACE,
+            sources: {
+                movies: true,
+                series: true,
+                episodes,
+                music: false,
+                books: false,
+                audiobooks: false,
+                requests: false,
+                channels: false,
+                nonEntTypes: [],
+            },
+        }) as never;
+
+    beforeEach(() => {
+        searchMediaFulltext.mockReset().mockResolvedValue([]);
+        searchMedia.mockResolvedValue([]);
+        searchEpisodesBySeriesAndTitle.mockReset().mockResolvedValue([hit]);
+    });
+
+    it('puts the episode above every catalog title', async () => {
+        const series = {
+            internal_id: 'series-1',
+            media_type: 'tv',
+            title: 'Quiet Orbit',
+            rank: 4,
+            is_available: true,
+        };
+        searchMedia.mockResolvedValue([series] as never);
+        const { items } = await SearchService.fanOut(opts('lantern quiet orbit'));
+        const page = SearchService.mergeAndPaginate(items, opts('lantern quiet orbit') as never);
+        expect(page.items.map((i) => `${i.type}:${i.title}`)).toEqual([
+            'episode:Lantern',
+            'series:Quiet Orbit',
+        ]);
+        expect(page.items[0]).toMatchObject({
+            seriesName: 'Quiet Orbit',
+            seasonNumber: 2,
+            episodeNumber: 4,
+            isAvailable: true,
+            matchSource: 'series_episode',
+        });
+    });
+
+    it('stands down when a title is the whole text', async () => {
+        searchMedia.mockResolvedValue([
+            {
+                internal_id: 's2',
+                media_type: 'tv',
+                title: 'The Office',
+                rank: 5,
+                is_available: true,
+            },
+        ] as never);
+        const { items } = await SearchService.fanOut(opts('the office'));
+        expect(items.map((i) => i.type)).toEqual(['series']);
+    });
+
+    it('is not asked without the episode source, for one word or an S2E2 text', async () => {
+        await SearchService.fanOut(opts('lantern quiet orbit', false));
+        await SearchService.fanOut(opts('lantern'));
+        expect(searchEpisodesBySeriesAndTitle).not.toHaveBeenCalled();
+    });
+
+    it('never fails the search when the lookup fails', async () => {
+        searchEpisodesBySeriesAndTitle.mockRejectedValue(new Error('db'));
+        const { items } = await SearchService.fanOut(opts('lantern quiet orbit'));
+        expect(items).toEqual([]);
     });
 });
 

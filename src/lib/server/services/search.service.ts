@@ -45,11 +45,16 @@ import {
     searchMusic,
 } from '$lib/server/database/queries/search.queries.js';
 import {
+    searchEpisodesBySeriesAndTitle,
+    type SeriesEpisodeTitleHit,
+} from '$lib/server/database/queries/episode-search.queries.js';
+import {
     AUDIOBOOKSHELF_PROVIDER,
     AUDIOBOOK_MEDIA_TYPE,
     getAbsItemIdsByMediaIds,
 } from '$lib/server/database/queries/audiobooks.queries.js';
 import { parseEpisodeQuery } from '$lib/server/utils/suggestion-utils.js';
+import { foldedWords, splitSeriesEpisodeQuery } from '$lib/server/utils/series-episode-query.js';
 import { toPublicMediaType } from '$lib/shared/media-type-domain';
 import {
     OPEN_REQUEST_STATUSES,
@@ -312,6 +317,8 @@ export interface SuggestItem {
  */
 export const SOURCE_BAND: Record<string, number> = {
     episode_pattern: 5,
+    // "theo stromberg": an episode named by its series plus its title.
+    series_episode: 5,
     fts: 4,
     audiobook: 4,
     episode: 3,
@@ -733,8 +740,27 @@ export const SearchService = {
             );
         }
 
+        // 8. A series name plus an episode title ("theo stromberg"): that episode first.
+        const seriesEpisodeTask =
+            opts.sources.episodes && q !== '*' && splitSeriesEpisodeQuery(q).length > 0
+                ? SearchService.searchSeriesEpisodeRows(opts, access).catch((error) => {
+                      logger.warn('Series + episode title search failed', error as Error);
+                      return [] as SearchResultItem[];
+                  })
+                : null;
+
         const settled = await Promise.all(tasks);
         for (const group of settled) items.push(...group);
+        const seriesEpisodes = seriesEpisodeTask ? await seriesEpisodeTask : [];
+        // A title that IS the whole text wins ("The Office" is a series, not
+        // "The Mentalist" plus an episode "Office"): the episode lane stands down.
+        const wanted = foldedWords(q);
+        const namesATitle = items.some(
+            (item) =>
+                (item.type === 'movie' || item.type === 'series') &&
+                foldedWords(item.title) === wanted,
+        );
+        if (!namesATitle) items.push(...seriesEpisodes);
         return { items, degraded };
     },
 
@@ -944,6 +970,21 @@ export const SearchService = {
         return out;
     },
 
+    /**
+     * 2b. Episodes named by their series plus their title ("theo stromberg" or
+     * "stromberg theo"): one indexed query, only for two or more words.
+     */
+    async searchSeriesEpisodeRows(
+        opts: SearchServiceOptions,
+        access: MediaAccessBoundary,
+    ): Promise<SearchResultItem[]> {
+        const rows = await searchEpisodesBySeriesAndTitle(opts.sql, opts.q, access, {
+            userId: null,
+            limit: opts.window,
+        });
+        return rows.map((row) => SearchService.mapSeriesEpisodeRow(row, opts.surface));
+    },
+
     /** 3. Music tracks / albums / artists. */
     async searchMusicRows(
         opts: SearchServiceOptions,
@@ -1142,6 +1183,33 @@ export const SearchService = {
             images: buildImageRefs(ep.series_internal_id, surface),
             rank: normalizeRank('episode_pattern', 1),
             matchSource: 'episode_pattern',
+        };
+    },
+
+    /** Series + episode title row → item (the same shape as the episode-pattern row). */
+    mapSeriesEpisodeRow(row: SeriesEpisodeTitleHit, surface: ApiSurface): SearchResultItem {
+        const seriesExt: Parameters<typeof createExternalIds>[0] = { internal: row.seriesId };
+        if (row.seriesMetaProvider === 'tmdb') seriesExt.tmdb = row.seriesMetaId ?? undefined;
+        else if (row.seriesMetaProvider === 'tvdb') seriesExt.tvdb = row.seriesMetaId ?? undefined;
+        else if (row.seriesMetaProvider === 'imdb') seriesExt.imdb = row.seriesMetaId ?? undefined;
+        else if (row.seriesMetaProvider === 'trakt')
+            seriesExt.trakt = row.seriesMetaId ?? undefined;
+        return {
+            id: row.id,
+            type: 'episode',
+            ids: createExternalIds(seriesExt),
+            title: row.title,
+            overview: row.overview ?? undefined,
+            year: row.seriesYear ?? undefined,
+            seriesId: row.seriesId,
+            seriesName: row.seriesTitle,
+            seasonNumber: Number(row.seasonNumber),
+            episodeNumber: Number(row.episodeNumber),
+            isAvailable: true,
+            images: buildImageRefs(row.seriesId, surface),
+            // Below an S2E2 lookup's 1.0, in the same band; best match first.
+            rank: normalizeRank('series_episode', 0.9 + Math.min(row.relevanceScore, 1) / 10),
+            matchSource: 'series_episode',
         };
     },
 

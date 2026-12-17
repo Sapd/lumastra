@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect } from 'vitest';
 import {
+    buildPartialTitleTsQuery,
     buildTsQueryFromText,
     escapeLikePattern,
     buildLikePattern,
@@ -60,5 +61,21 @@ describe('searchSupportsSubstringMatch', () => {
         expect(searchSupportsSubstringMatch(' aa ')).toBe(false);
         expect(searchSupportsSubstringMatch('')).toBe(false);
         expect(searchSupportsSubstringMatch(null)).toBe(false);
+    });
+});
+
+describe('buildPartialTitleTsQuery', () => {
+    it('ORs the typed words as whole title words', () => {
+        expect(buildPartialTitleTsQuery('theo stromberg')).toBe('theo:A | stromberg:A');
+    });
+
+    it('leaves out short words and repeats, and has none for one word', () => {
+        expect(buildPartialTitleTsQuery('lord of lantern lantern')).toBe('lord:A | lantern:A');
+        expect(buildPartialTitleTsQuery('lantern')).toBeNull();
+        expect(buildPartialTitleTsQuery('of de')).toBeNull();
+    });
+
+    it('strips tsquery syntax', () => {
+        expect(buildPartialTitleTsQuery('a&b: (lantern)')).toBe('lantern:A');
     });
 });

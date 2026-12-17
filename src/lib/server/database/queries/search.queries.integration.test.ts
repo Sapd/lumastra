@@ -585,6 +585,57 @@ describe('Search Queries', () => {
     // searchMediaFulltext
     // =========================================================================
 
+    describe('partial title words outrank a credit-only match', () => {
+        // Prod 2026-12-17: "theo stromberg" listed a series whose ACTOR "Theo
+        // Stevenson" is similar to the text above the series "Stromberg": both
+        // matched by something looser than the title and tied, and popularity decided.
+        async function seed(): Promise<{ titleId: string; creditId: string }> {
+            const titleId = await insertMediaWithMetadata(sql, {
+                title: 'Lantern',
+                mediaType: 'tv',
+                year: 2004,
+                tmdbId: 12000301,
+                jellyfinId: 'jf-partial-title-001',
+                popularity: 10,
+            });
+            // Found through its alias title, like a series whose German name is typed.
+            await sql`
+                INSERT INTO media_titles (media_id, title, language, kind, source)
+                VALUES (${titleId}::uuid, 'Lantern', 'de', 'localized', 'test')
+            `;
+            const creditId = await insertMediaWithMetadata(sql, {
+                title: 'Aardvark Harbor',
+                mediaType: 'tv',
+                year: 2015,
+                tmdbId: 12000302,
+                jellyfinId: 'jf-partial-title-002',
+                actors: ['Mira Landers'],
+                popularity: 500,
+            });
+            return { titleId, creditId };
+        }
+
+        for (const [name, run] of [
+            [
+                'searchMedia',
+                (q: string) => searchMedia(sql, q, unrestrictedAccess(), { mediaTypes: ['tv'] }),
+            ],
+            [
+                'searchMediaFulltext',
+                (q: string) =>
+                    searchMediaFulltext(sql, q, unrestrictedAccess(), { mediaTypes: ['tv'] }),
+            ],
+        ] as const) {
+            it(`${name}: a series with a typed word as a title word comes before a credit-only match`, async () => {
+                const { titleId, creditId } = await seed();
+                const ids = (await run('mira lantern')).map((r) => r.internal_id);
+                // Both must really be in the result, or the order proves nothing.
+                expect(ids).toContain(creditId);
+                expect(ids[0]).toBe(titleId);
+            });
+        }
+    });
+
     describe('searchMediaFulltext', () => {
         it('returns results with match_source set to title for a title match', async () => {
             await insertMediaWithMetadata(sql, {
