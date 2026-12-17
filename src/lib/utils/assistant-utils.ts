@@ -2,36 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Chat utilities for the Lt. Commander Data chat interface
+ * Utilities for rendering assistant chat messages: markdown and internal links,
+ * movie references and title linkification.
  */
 
-import * as m from '$lib/paraglide/messages';
 import { escapeHtml } from './escape-html';
-
-/**
- * Get a random Star Trek themed loading message
- */
-export function getRandomLoadingMessage(): string {
-    const loadingMessages = [
-        m.assistant_loading_1(),
-        m.assistant_loading_2(),
-        m.assistant_loading_3(),
-        m.assistant_loading_4(),
-        m.assistant_loading_5(),
-        m.assistant_loading_6(),
-        m.assistant_loading_7(),
-        m.assistant_loading_8(),
-        m.assistant_loading_9(),
-        m.assistant_loading_10(),
-        m.assistant_loading_11(),
-        m.assistant_loading_12(),
-        m.assistant_loading_13(),
-        m.assistant_loading_14(),
-    ];
-    return loadingMessages[Math.floor(Math.random() * loadingMessages.length)];
-}
-
-export { escapeHtml };
 
 /**
  * Unescape HTML entities back to characters (for URLs)

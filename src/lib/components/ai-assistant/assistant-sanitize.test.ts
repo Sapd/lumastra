@@ -11,7 +11,7 @@
  * would hand it.
  */
 import { describe, it, expect } from 'vitest';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseMarkdownLinks } from '$lib/utils/assistant-utils';
 import {
@@ -39,12 +39,18 @@ describe('ASSISTANT_PURIFY_CONFIG', () => {
         const dataAttrs = ASSISTANT_PURIFY_CONFIG.ALLOWED_ATTR.filter((a) => a.startsWith('data-'));
         expect(dataAttrs.sort()).toEqual([...ASSISTANT_DATA_ATTRS].sort());
         // The click handlers of the assistant: the answer text and the search list.
-        const handler = ['BoxAnswer.svelte', 'BoxSearch.svelte']
+        const handlerFiles = ['BoxAnswer.svelte', 'BoxSearch.svelte'];
+        for (const file of handlerFiles) {
+            expect(existsSync(join(__dirname, '../home-assistant', file)), file).toBe(true);
+        }
+        const handler = handlerFiles
             .map((file) => readFileSync(join(__dirname, '../home-assistant', file), 'utf8'))
             .join('\n');
         const read = [...handler.matchAll(/dataset\.(\w+)/g)].map(
             (m) => 'data-' + m[1].replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()),
         );
+        // Guard against a vacuous pass: the handlers must read at least one attribute.
+        expect(read.length).toBeGreaterThan(0);
         for (const attr of read) expect(ASSISTANT_DATA_ATTRS).toContain(attr);
     });
 

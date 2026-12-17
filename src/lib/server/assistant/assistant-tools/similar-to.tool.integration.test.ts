@@ -293,7 +293,7 @@ describe('similar_to (integration)', () => {
         expect(d.keywordFallbackNote).toContain('themes');
     });
 
-    it('stored-vector path is one cheap call (timing logged)', async () => {
+    it('uses the stored-vector path', async () => {
         await seed({ title: 'Timing Source', tmdbId: 950001, group: 'allowed', embedding: vec(0) });
         for (let i = 0; i < 30; i++) {
             await seed({
@@ -309,6 +309,5 @@ describe('similar_to (integration)', () => {
         expect(titles(result)).toHaveLength(5);
         const call = info.mock.calls.find((x) => x[0] === 'similar_to executed');
         expect(call?.[1]).toMatchObject({ path: 'stored_vector', returned: 5 });
-        console.log(`similar_to stored_vector ms=${(call?.[1] as { ms: number }).ms}`);
     });
 });

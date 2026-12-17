@@ -11,7 +11,8 @@
  * age ceiling) in the query that reads it, never afterwards: a title the user
  * watched or rated that now sits in a denied library group, or above their age
  * ceiling, is not in the result at all. Episodes are judged by their series.
- * `getUserRecentRatings`, which the old taste block uses, does NOT do this.
+ * `getUserRecentRatings`, which the chat prompt's ratings context and the AI chips
+ * read, does NOT do this.
  *
  * A section whose query fails is left out (and logged without content): a
  * dossier with a hole is better than no answer.
@@ -30,7 +31,7 @@ import { buildLibraryAccessFilter } from '$lib/server/database/queries/builders/
 import { buildAgeRatingFilter } from '$lib/server/database/queries/builders/age-rating.builder.js';
 import { deniesEverything } from '$lib/server/database/queries/builders/media-access-boundary.js';
 import { listNextAiringForSeries } from '$lib/server/database/queries/series-progress.queries.js';
-import { calendarIncludesMonitored } from '../assistant-tools/series-progress.tool.js';
+import { calendarIncludesMonitored } from '../series-calendar.js';
 import type { AssistantContextSize } from '../assistant-context-size.js';
 import { deviceLabel } from './device-kind.js';
 

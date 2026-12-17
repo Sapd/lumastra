@@ -1292,20 +1292,6 @@ export const CACHE_NAMESPACES = {
     },
 
     /**
-     * The proactive chat opener's single suggestion, per user and access scope.
-     *
-     * Short TTL on purpose: the whole point is that it feels current, and it is
-     * cheap to rebuild. It exists only so that opening the chat five times in a
-     * session does not re-run four queries five times.
-     */
-    assistantOpener: {
-        name: 'assistant-opener',
-        l1TTL: 15 * 60 * 1000, // 15 minutes
-        l2TTL: 15 * 60 * 1000,
-        description: 'Proactive assistant chat opener suggestion per user',
-    },
-
-    /**
      * Suggestion chips of the homepage assistant box, per user and access
      * scope: the history chips (rebuilt every 15 minutes by their own TTL) and
      * the AI-written ones, which are generated at most a few times a day and
@@ -1656,12 +1642,12 @@ export const CACHE_KEY_VERSIONS = {
     // v6: keyword stat no longer fails on a JSON-null keyword list; older web
     // client names merged into "Lumastra Web" (2026-12-04).
     personalStats: 'v6',
-    assistantOpener: 'v1',
     assistantHomeChips: 'v1',
     /**
-     * a1: Admin stats keyed in a DISTINCT version namespace from personalStats so
-     * the byte-identical `<version>:completion:all` key can never collide between
-     * the personal and admin surfaces (B3). (Previously both were 'v2'.)
+     * Admin stats use the 'a' prefix, not 'v', so the byte-identical
+     * `<version>:completion:all` key can never collide with personalStats between
+     * the personal and admin surfaces (B3). The a-number is bumped whenever the
+     * admin payload changes.
      */
     // a3: same payload changes as personalStats v5.
     // a4: same payload changes as personalStats v6.

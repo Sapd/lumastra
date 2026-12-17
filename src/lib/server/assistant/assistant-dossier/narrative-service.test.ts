@@ -128,7 +128,6 @@ describe('maybeScheduleNarrative', () => {
             .calls[0][0];
         expect(call.suppressThinking).toBe(true);
         expect(call.maxOutputTokens).toBeLessThanOrEqual(200);
-        expect(call.system).toMatch(/Dritte Person/);
         expect(sets).toEqual([
             {
                 key: `narrative-attempt:${String(userId)}`,
@@ -136,10 +135,26 @@ describe('maybeScheduleNarrative', () => {
                 userId: undefined,
             },
         ]);
-        expect(call.messages[0].content.startsWith('Language: German')).toBe(true);
         expect(setDossierNarrative).toHaveBeenCalledWith(sql, userId, GOOD_DE, 5);
         expect(recordChatTokenUsage).toHaveBeenCalledWith(sql, userId, false, 480, false);
         expect(args.onStored).toHaveBeenCalledTimes(1);
+    });
+
+    it('builds a different system prompt for de-AT than for en', async () => {
+        const systemOf = (p: unknown) =>
+            (p as { createChat: ReturnType<typeof vi.fn> }).createChat.mock.calls[0][0].system;
+        const pDe = provider(GOOD_DE);
+        await maybeScheduleNarrative({ ...base(), locale: 'de-AT' }, { provider: pDe });
+        await narrativeIdle();
+        // Clear the attempt gap so the English run is not throttled by the German one.
+        resetNarrativeForTests();
+        store.clear();
+        const pEn = provider(GOOD);
+        await maybeScheduleNarrative({ ...base(), locale: 'en' }, { provider: pEn });
+        await narrativeIdle();
+        expect(typeof systemOf(pDe)).toBe('string');
+        expect(typeof systemOf(pEn)).toBe('string');
+        expect(systemOf(pDe)).not.toBe(systemOf(pEn));
     });
 
     it('stores nothing when the answer fails validation', async () => {

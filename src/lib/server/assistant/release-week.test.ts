@@ -9,7 +9,7 @@ import { AssistantUiBlockSchema } from '$lib/schemas/assistant-ui.js';
 vi.mock('$lib/server/database/queries/series-progress.queries.js', () => ({
     listWatchedSeriesReleases: vi.fn(),
 }));
-vi.mock('./assistant-tools/series-progress.tool.js', () => ({
+vi.mock('./series-calendar.js', () => ({
     calendarIncludesMonitored: () => false,
 }));
 vi.mock('$lib/server/utils/excluded-series.js', () => ({

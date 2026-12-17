@@ -24,7 +24,7 @@ import {
 } from '$lib/server/utils/search-access-context.js';
 import { localDayAsUtcMidnight } from '$lib/server/utils/local-day.js';
 import { getExcludedSeriesKeys } from '$lib/server/utils/excluded-series.js';
-import { calendarIncludesMonitored } from './assistant-tools/series-progress.tool.js';
+import { calendarIncludesMonitored } from './series-calendar.js';
 import { untrustedInline } from './assistant-tools/untrusted-text.js';
 import { shortEpisodeCode } from './series-progress-ui.js';
 

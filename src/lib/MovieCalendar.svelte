@@ -28,7 +28,7 @@
         calendarMuteIdentity,
         type MuteIdentity,
     } from '$lib/utils/calendar-mute';
-    import { escapeHtml } from '$lib/utils/assistant-utils';
+    import { escapeHtml } from '$lib/utils/escape-html';
     import {
         calendarEventImageUrl,
         calendarModalImageUrl,

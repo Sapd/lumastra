@@ -20,10 +20,7 @@ import {
 } from '../../../schemas/assistant-merged-tools.js';
 import { searchMediaByTitle } from '../../database/queries/assistant-rag.queries.js';
 import type { AssistantMovieRow } from '../../database/queries/assistant-rag.queries.js';
-import { isUnrestricted } from '../../database/queries/builders/media-access-boundary.js';
-import type { MediaAccessBoundary } from '../../database/queries/builders/media-access-boundary.js';
 import { resolveSeriesProgress } from '../../database/queries/series-progress.queries.js';
-import { config } from '../../config.js';
 import { searchAccessBoundary } from '../../utils/search-access-context.js';
 import {
     cardsBlock,
@@ -31,17 +28,9 @@ import {
     progressCard,
     progressForModel,
 } from '../series-progress-ui.js';
+import { calendarIncludesMonitored } from '../series-calendar.js';
 import { untrustedInline } from './untrusted-text.js';
 import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } from './types.js';
-
-/**
- * Mirrors `/api/calendar` and `check_availability`: the arr gap-fill rows are
- * read only when the operator shows unavailable media AND the caller is
- * unrestricted (the calendar query re-checks the second half itself).
- */
-export function calendarIncludesMonitored(access: MediaAccessBoundary): boolean {
-    return config.SHOW_UNAVAILABLE_MEDIA && isUnrestricted(access);
-}
 
 function notFound(note: string): AssistantToolExecuteResult {
     return { summaryForModel: JSON.stringify({ found: false, note }) };

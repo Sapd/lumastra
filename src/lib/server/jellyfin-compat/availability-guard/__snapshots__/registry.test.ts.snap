@@ -1079,7 +1079,6 @@ exports[`cross-surface availability inventory > accounts for every route, endpoi
     "api/(modules)/assistant/actions/[id]/cancel: POST",
     "api/(modules)/assistant/actions/[id]/confirm: POST",
     "api/(modules)/assistant/history: GET",
-    "api/(modules)/assistant/opener: GET",
     "api/(modules)/assistant: GET,POST",
     "api/(modules)/jellyfin-connect/admin/[username]/password: DELETE,GET,POST",
     "api/(modules)/jellyfin-connect/password/reveal: GET",

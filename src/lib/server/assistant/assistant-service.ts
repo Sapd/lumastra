@@ -1524,9 +1524,8 @@ Guidance:
     // run into a free one that can be repeated at the rate limit.
     await recordChatTokenUsage(sql, userId, userIsAdmin, tokensUsed);
 
-    // Persist user + assistant messages. Not for the quick pass: it runs on a
-    // pause while typing and is usually replaced a moment later, so storing it
-    // would fill "Open full chat" with half-typed questions.
+    // Persist user + assistant messages. The quick pass is not stored because it
+    // is replaced while typing.
     if (!input.quick) {
         await insertUserMessage(sql, {
             userId,

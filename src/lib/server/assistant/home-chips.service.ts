@@ -41,7 +41,7 @@ import {
 } from '$lib/server/database/queries/series-progress.queries.js';
 import { getExcludedSeriesKeys } from '$lib/server/utils/excluded-series.js';
 import { hasExclusions, isCatalogItemExcluded } from '$lib/server/utils/excluded-series-match.js';
-import { calendarIncludesMonitored } from './assistant-tools/series-progress.tool.js';
+import { calendarIncludesMonitored } from './series-calendar.js';
 import { untrustedInline } from './assistant-tools/untrusted-text.js';
 import { validateChipText } from './chip-validation.js';
 import {

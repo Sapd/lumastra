@@ -6,7 +6,7 @@
  * stop the rest), the last allowed round answers, trivial inputs use no tools,
  * prefetched tools run before round 1, and the loop reports its timing.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { z } from 'zod';
 import { runAssistantToolLoop } from './dispatch.js';
 import type { AssistantTool, AssistantToolContext } from './types.js';
@@ -54,14 +54,19 @@ const ctx = {} as AssistantToolContext;
 const base = { systemPrompt: 's', userMessage: 'q', ctx };
 
 describe('parallel tool execution', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
     it('runs a round concurrently, keeps result order, and survives one failure', async () => {
         const started: string[] = [];
         const finished: string[] = [];
+        let startedAtFirstFinish: string[] | null = null;
         const delays: Record<string, number> = { slow: 40, fast: 1, boom: 5 };
         const mk = (name: string) =>
             tool(name, async () => {
                 started.push(name);
                 await new Promise((r) => setTimeout(r, delays[name]));
+                if (startedAtFirstFinish === null) startedAtFirstFinish = [...started];
                 if (name === 'boom') throw new Error('db exploded');
                 finished.push(name);
                 return `{"tool":"${name}"}`;
@@ -69,13 +74,16 @@ describe('parallel tool execution', () => {
         const { provider, createChat } = providerOf([
             result([call('1', 'slow'), call('2', 'boom'), call('3', 'fast')]),
         ]);
-        const loop = await runAssistantToolLoop({
+        const pending = runAssistantToolLoop({
             ...base,
             provider,
             tools: [mk('slow'), mk('boom'), mk('fast')],
         });
-        // All three started before the slowest finished: concurrent, not serial.
-        expect(started).toEqual(['slow', 'boom', 'fast']);
+        await vi.runAllTimersAsync();
+        const loop = await pending;
+        // All three had started before the first one finished: the round runs
+        // concurrently, not one tool after another.
+        expect(startedAtFirstFinish).toEqual(['slow', 'boom', 'fast']);
         expect(finished).toEqual(['fast', 'slow']);
         const second = createChat.mock.calls[1][0] as {
             messages: Array<{ role: string; toolCallId?: string; content?: string }>;
@@ -87,11 +95,9 @@ describe('parallel tool execution', () => {
         expect(toolMsgs[1].content).not.toContain('db exploded');
         expect(toolMsgs[2].content).toContain('"tool":"fast"');
         expect(loop.finalText).toBe('done');
-        // Wall-clock of the batch is about the slowest call, not the sum.
         const timing = loop.timing.rounds[0];
         expect(timing.tools.map((t) => t.name).sort()).toEqual(['boom', 'fast', 'slow']);
         expect(timing.tools.find((t) => t.name === 'boom')?.ok).toBe(false);
-        expect(timing.toolsMs).toBeLessThan(40 + 5 + 1 + 30);
     });
 });
 
