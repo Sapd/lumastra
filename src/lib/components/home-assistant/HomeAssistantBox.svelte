@@ -2021,15 +2021,15 @@
     }
 
     /* More chips past an edge: fade that edge (set by the dragScroll action). */
-    .slot-chips[data-overflow-end] {
+    .slot-chips:global([data-overflow-end]) {
         mask-image: linear-gradient(to right, #000 calc(100% - 3rem), transparent);
     }
 
-    .slot-chips[data-overflow-start] {
+    .slot-chips:global([data-overflow-start]) {
         mask-image: linear-gradient(to right, transparent, #000 3rem);
     }
 
-    .slot-chips[data-overflow-start][data-overflow-end] {
+    .slot-chips:global([data-overflow-start][data-overflow-end]) {
         mask-image: linear-gradient(
             to right,
             transparent,
@@ -2039,7 +2039,7 @@
         );
     }
 
-    .slot-chips[data-dragging] {
+    .slot-chips:global([data-dragging]) {
         cursor: grabbing;
         user-select: none;
     }
