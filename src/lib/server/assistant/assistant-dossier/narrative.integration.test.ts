@@ -87,7 +87,7 @@ describe('taste narrative (integration)', () => {
         const facts = await computeDossierFacts(sql, userId, ctx, 'large');
         const settings = await getDossierSettings(sql, userId);
         const p = provider(text);
-        const started = maybeScheduleNarrative(
+        const started = await maybeScheduleNarrative(
             { sql, userId, accessCtx: ctx, facts, size: 'large', settings, locale },
             { provider: p },
         );

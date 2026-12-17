@@ -153,7 +153,7 @@ export const def = defineEndpoint({
             }
             if (body.regenerateNarrative) {
                 await clearDossierNarrative(sql, userId);
-                resetNarrativeAttempt(userId);
+                await resetNarrativeAttempt(userId);
             }
             const itemHidden =
                 body.hideItem === undefined || (await hideDossierItem(sql, userId, body.hideItem));
@@ -176,7 +176,7 @@ export const def = defineEndpoint({
             const withHistory = query?.chatHistory === true;
 
             await deleteDossierSettings(sql, userId);
-            resetNarrativeAttempt(userId);
+            await resetNarrativeAttempt(userId);
             if (withHistory) await deleteAssistantMessages(sql, userId);
             await invalidateDossierCache(userId);
             return typedJson(AssistantKnowledgeForgetResponseSchema, {

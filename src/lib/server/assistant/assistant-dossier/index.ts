@@ -189,7 +189,7 @@ export async function getDossierText(args: GetDossierTextArgs): Promise<DossierT
                 ratings: facts.likes.length + facts.dislikes.length,
             };
             // The narrative is written for the NEXT question, in the background.
-            maybeScheduleNarrative({
+            void maybeScheduleNarrative({
                 sql,
                 userId,
                 accessCtx,
@@ -199,7 +199,7 @@ export async function getDossierText(args: GetDossierTextArgs): Promise<DossierT
                 locale: args.locale,
                 isAdmin: args.isAdmin,
                 onStored: () => invalidateDossierCache(userId),
-            });
+            }).catch(() => undefined);
             logger.debug('Assistant dossier built', {
                 size,
                 chars: value.text.length,

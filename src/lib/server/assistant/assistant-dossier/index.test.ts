@@ -44,7 +44,7 @@ vi.mock('$lib/server/database/queries/assistant-dossier.queries.js', () => ({
 }));
 const maybeScheduleNarrative = vi.fn();
 vi.mock('./narrative-service.js', () => ({
-    maybeScheduleNarrative: (...a: unknown[]) => maybeScheduleNarrative(...a),
+    maybeScheduleNarrative: async (...a: unknown[]) => maybeScheduleNarrative(...a),
 }));
 const computeDossierFacts = vi.fn();
 vi.mock('./facts.js', async (importOriginal) => ({

@@ -23,6 +23,8 @@
 
 import type postgres from 'postgres';
 import type { UserId } from '$lib/shared/user-id';
+import { cacheManager, CACHE_NAMESPACES } from '$lib/server/cache/index.js';
+import { getAiConfig } from '$lib/server/config/domains/ai.js';
 import { Logger } from '$lib/server/utils/logger.js';
 import { GenreService } from '$lib/server/services/genre.service.js';
 import {
@@ -33,7 +35,10 @@ import { buildLibraryAccessFilter } from '$lib/server/database/queries/builders/
 import { buildAgeRatingFilter } from '$lib/server/database/queries/builders/age-rating.builder.js';
 import { deniesEverything } from '$lib/server/database/queries/builders/media-access-boundary.js';
 import { setDossierNarrative } from '$lib/server/database/queries/assistant-dossier.queries.js';
-import { recordChatTokenUsage } from '$lib/server/database/queries/assistant-rag.queries.js';
+import {
+    getDailyTokenUsage,
+    recordChatTokenUsage,
+} from '$lib/server/database/queries/assistant-rag.queries.js';
 import { getChatProvider } from '../assistant-provider/index.js';
 import type { ChatProvider } from '../assistant-provider/types.js';
 import type { DossierFacts } from './facts.js';
@@ -41,6 +46,7 @@ import {
     buildNarrativeInput,
     EMPTY_TASTE_LABELS,
     hasNarrativeHistory,
+    isContentTag,
     tasteTitleIds,
     validateNarrative,
     type NarrativeLanguage,
@@ -51,19 +57,28 @@ const logger = Logger.for('AssistantDossierNarrative');
 
 export const NARRATIVE_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
 export const NARRATIVE_ATTEMPT_GAP_MS = 6 * 60 * 60 * 1000;
-const MAX_TOKENS = 300;
-/** Tags: a short plain word or two; anything else is not a label. */
-const TAG_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} '-]{1,28}$/u;
-const MAX_TRACKED_USERS = 10_000;
+const MAX_TOKENS = 200;
+const CALL_TIMEOUT_MS = 30_000;
 
-/** Last attempt per user, in this process. The throttle is best effort across restarts. */
-const lastAttempt = new Map<string, number>();
+/**
+ * The attempt time lives in Valkey (key per user, 6 h TTL) so the throttle holds
+ * across pods and restarts. It is stored WITHOUT the user scope on purpose: a
+ * settings change drops the user's dossier cache and must not reopen the gate.
+ */
+const attemptKey = (userId: string): string => `narrative-attempt:${userId}`;
+const attempts = () => cacheManager.for(CACHE_NAMESPACES.assistantDossier);
+
+/** In process: one generation per user at a time. */
 const running = new Set<string>();
 const pending = new Set<Promise<void>>();
 
 /** Forget the throttle of one user ("write it again" on the knowledge page). */
-export function resetNarrativeAttempt(userId: string): void {
-    lastAttempt.delete(userId);
+export async function resetNarrativeAttempt(userId: string): Promise<void> {
+    try {
+        await attempts().delete(attemptKey(userId));
+    } catch {
+        // The key expires after 6 h anyway.
+    }
 }
 
 /** Wait for every running generation (tests). */
@@ -72,7 +87,6 @@ export async function narrativeIdle(): Promise<void> {
 }
 
 export function resetNarrativeForTests(): void {
-    lastAttempt.clear();
     running.clear();
     pending.clear();
 }
@@ -141,7 +155,7 @@ export async function loadTasteLabels(
         if (row.kind === 'genre') {
             const name = GenreService.getGenreName(Number(row.label));
             if (name && name !== 'Unknown') genres.set(name, (genres.get(name) ?? 0) + row.n);
-        } else if (TAG_PATTERN.test(row.label) && row.n >= 2) {
+        } else if (isContentTag(row.label) && row.n >= 2) {
             tags.push({ label: row.label, count: row.n });
         }
     }
@@ -208,12 +222,15 @@ export async function generateNarrative(
             : 'en';
         const input = buildNarrativeInput(args.facts, labels, language);
         const provider = deps.provider ?? getChatProvider();
-        const result = await provider.createChat({
-            system: input.system,
-            messages: [{ role: 'user', content: input.user }],
-            maxOutputTokens: MAX_TOKENS,
-            suppressThinking: true,
-        });
+        const result = await provider.createChat(
+            {
+                system: input.system,
+                messages: [{ role: 'user', content: input.user }],
+                maxOutputTokens: MAX_TOKENS,
+                suppressThinking: true,
+            },
+            { signal: AbortSignal.timeout(CALL_TIMEOUT_MS) },
+        );
         try {
             await recordChatTokenUsage(
                 sql,
@@ -246,25 +263,37 @@ export async function generateNarrative(
     }
 }
 
+/** The user already spent today's token budget: no background call on top of it. */
+async function overBudget(args: ScheduleNarrativeArgs): Promise<boolean> {
+    const ai = getAiConfig();
+    const budget = args.isAdmin
+        ? ai.assistantDailyTokenLimitAdmin
+        : ai.assistantDailyTokenLimitUser;
+    return (await getDailyTokenUsage(args.sql, args.userId)) >= budget;
+}
+
 /**
- * Start a background generation when one is due. Returns at once, never
- * throws, never awaits the model.
+ * Start a background generation when one is due. Resolves with whether one
+ * started, once that is decided; the model call itself runs on in the
+ * background. Never throws, never awaits the model.
  */
-export function maybeScheduleNarrative(
+export async function maybeScheduleNarrative(
     args: ScheduleNarrativeArgs,
     deps: { provider?: ChatProvider } = {},
-): boolean {
+): Promise<boolean> {
     if (!narrativeDue(args)) return false;
     const id = String(args.userId);
     if (running.has(id)) return false;
-    const last = lastAttempt.get(id);
-    if (last !== undefined && Date.now() - last < NARRATIVE_ATTEMPT_GAP_MS) return false;
-    if (lastAttempt.size >= MAX_TRACKED_USERS) {
-        const cutoff = Date.now() - NARRATIVE_ATTEMPT_GAP_MS;
-        for (const [key, at] of lastAttempt) if (at < cutoff) lastAttempt.delete(key);
-    }
     running.add(id);
-    lastAttempt.set(id, Date.now());
+    try {
+        // Fail closed: when the throttle cannot be read, do not spend tokens.
+        if ((await attempts().get(attemptKey(id))) !== null) throw new Error('throttled');
+        if (await overBudget(args)) throw new Error('over budget');
+        await attempts().set(attemptKey(id), Date.now(), NARRATIVE_ATTEMPT_GAP_MS);
+    } catch {
+        running.delete(id);
+        return false;
+    }
     const job = generateNarrative(args, deps)
         .then(() => undefined)
         .finally(() => {

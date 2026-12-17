@@ -32,6 +32,7 @@ import { deniesEverything } from '$lib/server/database/queries/builders/media-ac
 import { listNextAiringForSeries } from '$lib/server/database/queries/series-progress.queries.js';
 import { calendarIncludesMonitored } from '../assistant-tools/series-progress.tool.js';
 import type { AssistantContextSize } from '../assistant-context-size.js';
+import { deviceLabel } from './device-kind.js';
 
 const logger = Logger.for('AssistantDossier');
 
@@ -393,7 +394,8 @@ async function loadHabits(
         weekdaySeconds[r.dow] += r.seconds;
         const part = daypartOf(r.hour);
         dayparts[part] += r.sessions;
-        let d = perDevice.get(r.device);
+        const label = deviceLabel(r.device);
+        let d = perDevice.get(label);
         if (!d) {
             d = {
                 sessions: 0,
@@ -401,7 +403,7 @@ async function loadHabits(
                 dayparts: { night: 0, morning: 0, afternoon: 0, evening: 0 },
                 weekday: [0, 0, 0, 0, 0, 0, 0],
             };
-            perDevice.set(r.device, d);
+            perDevice.set(label, d);
         }
         d.sessions += r.sessions;
         d.seconds += r.seconds;
