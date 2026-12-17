@@ -93,7 +93,7 @@
     import type { ExternalIds } from '$lib/types/api-common';
 
     import { env } from '$env/dynamic/public';
-    import { onMount } from 'svelte';
+    import { onMount, tick } from 'svelte';
     import { afterNavigate } from '$app/navigation';
     import { invalidateWhenIdle } from '$lib/utils/invalidate-when-idle';
     import { createMinInterval } from '$lib/utils/min-interval';
@@ -1249,6 +1249,8 @@
                     onopensearch={(query) => {
                         searchSeed = query;
                         openSearch();
+                        // Read once on opening; a later ⌘F must not bring it back.
+                        void tick().then(() => (searchSeed = ''));
                     }} />
             </div>
         {/if}

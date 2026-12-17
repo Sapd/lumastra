@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 import type { SearchResultItem } from '$lib/api/content';
 import {
     QUICK_CACHE_TTL_MS,
+    QUICK_PASSES_PER_MINUTE,
     QuickAnswerCache,
+    QuickPassBudget,
     hasTitleMatch,
     instantQuestions,
     looksLikeQuestion,
@@ -122,5 +124,16 @@ describe('QuickAnswerCache', () => {
         for (let i = 0; i < 31; i++) cache.set(`q${i}`, { text: `${i}`, recommendedMovies: [] });
         expect(cache.get('q0')).toBeUndefined();
         expect(cache.get('q30')?.text).toBe('30');
+    });
+});
+
+describe('QuickPassBudget', () => {
+    it('allows a few passes a minute, then again once the minute has passed', () => {
+        let now = 0;
+        const budget = new QuickPassBudget(() => now);
+        for (let i = 0; i < QUICK_PASSES_PER_MINUTE; i++) expect(budget.take()).toBe(true);
+        expect(budget.take()).toBe(false);
+        now = 60_000;
+        expect(budget.take()).toBe(true);
     });
 });

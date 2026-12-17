@@ -66,8 +66,10 @@
     import {
         MIN_SEARCH_LENGTH,
         PROGRAM_RESULT_LIMIT,
+        QUICK_PAUSE_AFTER_ABORT_MS,
         QUICK_PAUSE_MS,
         QuickAnswerCache,
+        QuickPassBudget,
         SEARCH_DEBOUNCE_MS,
         SEARCH_RESULT_LIMIT,
         instantQuestions,
@@ -144,9 +146,13 @@
     /** Off for this page after the assistant said it cannot answer (limit, unavailable). */
     let quickOff = $state(false);
     const quickCache = new QuickAnswerCache();
+    const quickBudget = new QuickPassBudget();
     // Plain variables, not state: the quick-pass effect must not rerun on them.
     let quickFor = '';
     let quickTypedAt = 0;
+    /** The text a pass already ran for: one try per text, even if it failed. */
+    let quickTriedFor = '';
+    let quickPauseMs = QUICK_PAUSE_MS;
     let quickController: AbortController | null = null;
 
     const chatbotName = $derived(data.chatbotName);
@@ -420,7 +426,8 @@
 
     function onInputKeydown(event: KeyboardEvent): void {
         const results = shownResults ?? [];
-        if (searching && results.length > 0 && !event.isComposing) {
+        // A multi-line draft keeps the arrow keys for moving the caret.
+        if (searching && results.length > 0 && !event.isComposing && !draft.includes('\n')) {
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault();
                 const step = event.key === 'ArrowDown' ? 1 : -1;
@@ -432,7 +439,14 @@
                 });
                 return;
             }
-            if (event.key === 'Enter' && !event.shiftKey && activeResult >= 0) {
+            // Only while the list on screen is the list for this text: a pick
+            // must not open a row that was swapped underneath it.
+            if (
+                event.key === 'Enter' &&
+                !event.shiftKey &&
+                activeResult >= 0 &&
+                resultsFor === searchText
+            ) {
                 event.preventDefault();
                 const item = results[activeResult];
                 if (item) openResult(item);
@@ -467,6 +481,7 @@
         quickController?.abort();
         const controller = new AbortController();
         quickController = controller;
+        quickTriedFor = text;
         quick = { status: 'loading', partial: '' };
         let partial = '';
         try {
@@ -492,6 +507,7 @@
                             return;
                         }
                         quickCache.set(text, answer);
+                        quickPauseMs = QUICK_PAUSE_MS;
                         if (quickFor === text) quick = { status: 'done', answer };
                     },
                     onError: (err) => {
@@ -613,8 +629,12 @@
                 withGuide ? searchPrograms(text, 12).catch(() => null) : Promise.resolve(null),
             ]);
             if (controller.signal.aborted) return;
-            searchResults = library?.data?.items ?? [];
-            resultsFor = text;
+            activeResult = -1;
+            const items = library?.data?.items;
+            searchResults = items ?? [];
+            // A failed search is not "nothing matches": leave it undecided, so
+            // the quick pass does not take it for a title missing from the library.
+            resultsFor = items ? text : '';
             programResults = guide?.data
                 ? groupProgramAirings(guide.data.items).slice(0, PROGRAM_RESULT_LIMIT)
                 : [];
@@ -634,17 +654,24 @@
         const results = exactResults;
         const off = quickOff;
         if (text !== quickFor) {
-            quickController?.abort();
+            if (quickController) {
+                // Thrown away mid-answer: wait longer before the next one.
+                quickController.abort();
+                quickPauseMs = QUICK_PAUSE_AFTER_ABORT_MS;
+            }
             quickController = null;
             quickFor = text;
             quickTypedAt = Date.now();
             const cached = text ? quickCache.get(text) : undefined;
             quick = cached ? { status: 'done', answer: cached } : { status: 'idle' };
         }
-        if (!text || off || untrack(() => quick.status) !== 'idle') return;
-        const wait = Math.max(0, quickTypedAt + QUICK_PAUSE_MS - Date.now());
+        if (!text || off || quickTriedFor === text || untrack(() => quick.status) !== 'idle') {
+            return;
+        }
+        const wait = Math.max(0, quickTypedAt + quickPauseMs - Date.now());
         const timer = setTimeout(() => {
-            if (quickFor === text && shouldAutoAsk(text, results)) void runQuickPass(text);
+            if (quickFor !== text || quickController || !shouldAutoAsk(text, results)) return;
+            if (quickBudget.take()) void runQuickPass(text);
         }, wait);
         return () => clearTimeout(timer);
     });
@@ -800,6 +827,7 @@
                         results={shownResults}
                         programs={programResults}
                         loading={searchLoading}
+                        settled={resultsFor === searchText}
                         {quick}
                         {questions}
                         activeIndex={activeResult}
@@ -920,6 +948,9 @@
                     maxlength={MAX_MESSAGE_LENGTH}
                     placeholder={m.home_assistant_placeholder()}
                     aria-label={m.home_assistant_label({ name: chatbotName })}
+                    role={searching ? 'combobox' : undefined}
+                    aria-expanded={searching ? (shownResults?.length ?? 0) > 0 : undefined}
+                    aria-autocomplete={searching ? 'list' : undefined}
                     aria-controls={searching ? RESULTS_ID : undefined}
                     aria-activedescendant={searching && activeResult >= 0
                         ? resultOptionId(activeResult)

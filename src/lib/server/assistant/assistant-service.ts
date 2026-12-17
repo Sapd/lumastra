@@ -632,7 +632,7 @@ export async function compactConversationHistory(
 
 /** The quick pass's answer rule (see {@link RunAssistantInput.quick}). */
 const QUICK_ANSWER_HINT =
-    'This is a quick answer shown above live search results while the user types: 1 to 3 short sentences, no list. The results under it already show matching titles, so name at most 2.';
+    'This is a quick answer shown above live search results while the user types: 1 to 3 short sentences in the answer language named above, no list, no question back, and nothing about what you cannot do. The results under it already show matching titles, so name at most 2.';
 /** Output ceiling of the quick pass; it writes no more than three sentences. */
 const QUICK_MAX_COMPLETION_TOKENS = 600;
 

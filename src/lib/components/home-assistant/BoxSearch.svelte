@@ -31,6 +31,8 @@
         results: readonly SearchResultItem[] | null;
         programs: readonly GroupedProgramSearchResult[];
         loading: boolean;
+        /** The results on screen are those of `query` (not the previous text's). */
+        settled: boolean;
         quick: QuickState;
         questions: readonly string[];
         activeIndex: number;
@@ -50,6 +52,7 @@
         results,
         programs,
         loading,
+        settled,
         quick,
         questions,
         activeIndex,
@@ -102,7 +105,6 @@
         <section
             class="quick"
             aria-label={m.home_search_quick_label()}
-            aria-live="polite"
             aria-busy={quick.status === 'loading'}
             data-testid="home-assistant-quick">
             <Icon
@@ -112,7 +114,10 @@
             <div class="min-w-0 flex-1">
                 {#if quick.status === 'loading'}
                     {#if quick.partial}
-                        <p class="whitespace-pre-wrap break-words">{quick.partial}</p>
+                        <!-- Not announced token by token; the finished answer is. -->
+                        <p class="whitespace-pre-wrap break-words" aria-hidden="true">
+                            {quick.partial}
+                        </p>
                     {:else}
                         <p class="text-surface-400 flex items-center gap-2">
                             <span class="thinking-dot" aria-hidden="true"></span>
@@ -121,7 +126,10 @@
                     {/if}
                 {:else}
                     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-                    <div class="prose prose-invert prose-sm max-w-none" onclick={onAnswerClick}>
+                    <div
+                        class="prose prose-invert prose-sm max-w-none"
+                        aria-live="polite"
+                        onclick={onAnswerClick}>
                         <!-- Sanitised by sanitizeAssistantHtml, like every assistant answer. -->
                         <!-- eslint-disable-next-line svelte/no-at-html-tags -->
                         <p>{@html answerHtml}</p>
@@ -161,6 +169,8 @@
             aria-label={m.home_search_results()}
             data-testid="home-assistant-results">
             {#each rows as row, index (row.item.type + row.item.id)}
+                <!-- Keyboard users pick options from the input (combobox, aria-activedescendant). -->
+                <!-- svelte-ignore a11y_click_events_have_key_events -->
                 <li
                     id={optionId(index)}
                     role="option"
@@ -168,10 +178,7 @@
                     class="result"
                     class:active={index === activeIndex}
                     onmouseenter={() => onhover(index)}
-                    onclick={() => onopen(row.item)}
-                    onkeydown={(event) => {
-                        if (event.key === 'Enter') onopen(row.item);
-                    }}>
+                    onclick={() => onopen(row.item)}>
                     {#if row.image}
                         <img class="thumb" src={row.image} alt="" loading="lazy" />
                     {:else}
@@ -188,7 +195,7 @@
                 </li>
             {/each}
         </ul>
-    {:else if results !== null && !loading && programs.length === 0}
+    {:else if settled && !loading && programs.length === 0}
         <p class="text-surface-400 text-sm" data-testid="home-assistant-no-results">
             {m.home_search_none({ name: chatbotName })}
         </p>

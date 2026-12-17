@@ -212,8 +212,13 @@
 
     let searchQuery = $state('');
 
+    // Seed the text only when the overlay goes from closed to open: a reopen
+    // (back from a modal, ?q= in the URL) keeps what the user typed since.
+    let seededOpen = false;
     $effect(() => {
-        if (!isOpen || !openWithQuery) return;
+        const opening = isOpen && !seededOpen;
+        seededOpen = isOpen;
+        if (!opening || !openWithQuery) return;
         untrack(() => {
             searchQuery = openWithQuery;
         });

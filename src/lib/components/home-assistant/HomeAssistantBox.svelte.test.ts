@@ -943,4 +943,21 @@ describe('search while typing', () => {
         expect(searchLibrary).not.toHaveBeenCalled();
         expect(screen.queryByTestId('home-assistant-search')).toBeNull();
     });
+
+    it('does not take a failed search for a missing title', async () => {
+        searchLibrary.mockRejectedValue(new Error('down'));
+        await typeInPanel('Quillon');
+        await new Promise((resolve) => setTimeout(resolve, 1300));
+        expect(sent).toHaveLength(0);
+        expect(screen.queryByTestId('home-assistant-no-results')).toBeNull();
+    });
+
+    it('tries the quick answer once per text, even when it failed', async () => {
+        await typeInPanel('wann läuft Quillon');
+        await waitFor(() => expect(sent).toHaveLength(1), { timeout: 2500 });
+        sent[0].handlers.onError?.({ message: 'boom', status: 500 });
+        sent[0].finish();
+        await new Promise((resolve) => setTimeout(resolve, 1300));
+        expect(sent).toHaveLength(1);
+    });
 });

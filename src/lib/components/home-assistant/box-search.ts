@@ -21,6 +21,17 @@ import type { RecommendedMovie } from '$lib/types/assistant';
 export const SEARCH_DEBOUNCE_MS = 150;
 /** The quick AI answer starts after this pause. */
 export const QUICK_PAUSE_MS = 1000;
+/**
+ * The pause after a quick pass was thrown away mid-answer (the user went on
+ * typing): someone who hesitates while typing a sentence should not pay for
+ * an answer at every hesitation.
+ */
+export const QUICK_PAUSE_AFTER_ABORT_MS = 2000;
+/**
+ * Quick passes per minute. They count against the same per-user request limit
+ * as real questions (10 a minute by default), so most of it stays for Enter.
+ */
+export const QUICK_PASSES_PER_MINUTE = 3;
 /** Results shown in the box; the ⌘F overlay has the rest. */
 export const SEARCH_RESULT_LIMIT = 8;
 /** Guide entries shown in the box. */
@@ -197,5 +208,24 @@ export class QuickAnswerCache {
             if (oldest === undefined) break;
             this.#entries.delete(oldest);
         }
+    }
+}
+
+/** At most {@link QUICK_PASSES_PER_MINUTE} quick passes in any minute. */
+export class QuickPassBudget {
+    #starts: number[] = [];
+    readonly #now: () => number;
+
+    constructor(now: () => number = Date.now) {
+        this.#now = now;
+    }
+
+    /** Take one pass from the budget; false when the minute's passes are used up. */
+    take(): boolean {
+        const now = this.#now();
+        this.#starts = this.#starts.filter((at) => now - at < 60_000);
+        if (this.#starts.length >= QUICK_PASSES_PER_MINUTE) return false;
+        this.#starts.push(now);
+        return true;
     }
 }
