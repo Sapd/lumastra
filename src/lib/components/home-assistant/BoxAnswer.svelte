@@ -57,7 +57,11 @@ paragraph that is still growing is re-rendered, so links above stay clickable.
     }
 </script>
 
-<div class="box-answer" bind:this={root} data-testid="box-answer">
+<div
+    class="box-answer"
+    bind:this={root}
+    aria-busy={streaming ? true : undefined}
+    data-testid="box-answer">
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="answer-text" onclick={handleClick}>
         {#each paragraphs as html, index (index)}
@@ -182,7 +186,15 @@ paragraph that is still growing is re-rendered, so links above stay clickable.
         width: 1.75rem;
         height: 1.75rem;
         border-radius: 0.5rem;
-        color: var(--color-surface-400);
+        color: var(--color-surface-300);
+    }
+
+    /* A fingertip needs 44px; the icon stays small. */
+    @media (pointer: coarse) {
+        .answer-tool {
+            width: 2.75rem;
+            height: 2.75rem;
+        }
     }
 
     .answer-tool:hover {

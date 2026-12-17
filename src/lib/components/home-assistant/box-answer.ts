@@ -62,10 +62,28 @@ export function splitParagraphs(text: string): string[] {
         .filter((part) => part.length > 0);
 }
 
+/** Finished paragraphs keep their sanitized HTML here (see {@link renderAnswerParagraphs}). */
+const RENDER_CACHE_MAX = 200;
+const renderCache = new Map<string, { html: string; linked: number[] }>();
+
+function cacheSet(key: string, entry: { html: string; linked: number[] }): void {
+    renderCache.set(key, entry);
+    while (renderCache.size > RENDER_CACHE_MAX) {
+        const oldest = renderCache.keys().next().value;
+        if (oldest === undefined) break;
+        renderCache.delete(oldest);
+    }
+}
+
 /**
  * The answer as sanitized HTML, one string per paragraph. Titles of the shown
  * cards that the model named without a reference are linked at their first
- * mention across the whole answer, as in the full chat.
+ * mention across the whole answer.
+ *
+ * While streaming only the last paragraph grows: the finished ones come from a
+ * small bounded cache, keyed by the paragraph and everything its HTML depends
+ * on (the card titles and which of them an earlier paragraph already linked),
+ * so a delta re-sanitizes one paragraph, not the whole answer.
  */
 export function renderAnswerParagraphs(
     text: string,
@@ -74,9 +92,20 @@ export function renderAnswerParagraphs(
 ): string[] {
     const source = streaming ? settleStreamingMarkdown(text) : text;
     const linked = new Set<number>();
-    return splitParagraphs(source).map((paragraph) => {
+    const titles = movies.map((movie) => movie.title ?? '').join('\u0001');
+    const paragraphs = splitParagraphs(source);
+    return paragraphs.map((paragraph, index) => {
+        const growing = streaming && index === paragraphs.length - 1;
+        const key = `${[...linked].sort((a, b) => a - b).join(',')}\u0000${titles}\u0000${paragraph}`;
+        const hit = growing ? undefined : renderCache.get(key);
+        if (hit) {
+            for (const at of hit.linked) linked.add(at);
+            return hit.html;
+        }
         const once = linkifyTitlesOnce(parseMarkdownLinks(paragraph), movies, linked);
-        for (const index of once.linked) linked.add(index);
-        return sanitizeAssistantHtml(once.html);
+        const html = sanitizeAssistantHtml(once.html);
+        if (!growing) cacheSet(key, { html, linked: once.linked });
+        for (const at of once.linked) linked.add(at);
+        return html;
     });
 }

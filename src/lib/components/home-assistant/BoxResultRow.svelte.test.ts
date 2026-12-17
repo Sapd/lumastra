@@ -38,6 +38,18 @@ function show(item: SearchResultItem) {
 }
 
 describe('BoxResultRow', () => {
+    it('names Ctrl/⌘+Enter as the playing shortcut on a playable option', () => {
+        show(row());
+        expect(screen.getByRole('option').getAttribute('aria-keyshortcuts')).toBe(
+            'Control+Enter Meta+Enter',
+        );
+    });
+
+    it('names no shortcut on an option that cannot be played', () => {
+        show(row({}, 'artist'));
+        expect(screen.getByRole('option').getAttribute('aria-keyshortcuts')).toBeNull();
+    });
+
     it('shows the type, the year and the availability next to the title', () => {
         show(row());
         const li = screen.getByRole('option');

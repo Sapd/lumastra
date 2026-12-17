@@ -136,6 +136,11 @@
 </script>
 
 <div class="box-search" data-testid="home-assistant-search">
+    <!-- Always mounted, empty until the answer is complete: a region that is
+         inserted already filled is not reliably announced. -->
+    <div class="sr-only" role="status" aria-live="polite" data-testid="home-assistant-quick-live">
+        {quick.status === 'done' ? quick.answer.text : ''}
+    </div>
     {#if quick.status !== 'idle'}
         <section
             class="quick"
@@ -161,10 +166,7 @@
                     {/if}
                 {:else}
                     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-                    <div
-                        class="prose prose-invert prose-sm max-w-none"
-                        aria-live="polite"
-                        onclick={onAnswerClick}>
+                    <div class="prose prose-invert prose-sm max-w-none" onclick={onAnswerClick}>
                         <!-- Sanitised by sanitizeAssistantHtml, like every assistant answer. -->
                         <!-- eslint-disable-next-line svelte/no-at-html-tags -->
                         <p>{@html answerHtml}</p>
@@ -289,7 +291,7 @@
     }
 
     .question {
-        height: 2rem;
+        min-height: 2rem;
         padding: 0 0.75rem;
         border-radius: 9999px;
         border: 1px solid var(--color-surface-600);
@@ -300,6 +302,18 @@
 
     .question:hover {
         border-color: var(--color-primary-500);
+    }
+
+    /* 44px hit area for a fingertip. */
+    @media (pointer: coarse) {
+        .question,
+        .think,
+        .more-episodes,
+        .all {
+            min-height: 2.75rem;
+            display: inline-flex;
+            align-items: center;
+        }
     }
 
     .filters {
@@ -338,7 +352,7 @@
         justify-content: space-between;
         gap: 0.75rem;
         font-size: 0.75rem;
-        color: var(--color-surface-400);
+        color: var(--color-surface-300);
     }
 
     .all {

@@ -250,25 +250,103 @@ export const FILTER_TYPES: Readonly<Record<'series' | 'episode' | 'movie' | 'mus
     music: 'track,album,artist',
 };
 
-const FILTER_HINTS: ReadonlyArray<readonly [Exclude<SearchFilter, 'all'>, RegExp]> = [
+interface FilterHint {
+    readonly filter: Exclude<SearchFilter, 'all'>;
+    readonly pattern: RegExp;
+    /** A word that is also a common title start ("Live Free or Die Hard"): only counts at the end. */
+    readonly endOnly?: boolean;
+    /** At the start the hint must be followed by a connector ("Film mit …"): "Movie Night" is a title. */
+    readonly startConnector?: boolean;
+}
+
+const HINT_CONNECTORS = new Set([
+    'mit',
+    'with',
+    'von',
+    'by',
+    'über',
+    'ueber',
+    'about',
+    'from',
+    'aus',
+]);
+
+const FILTER_HINTS: readonly FilterHint[] = [
     // "S2E4", "s02e04", "Folge 3", "Staffel 2", "episode 5": an episode.
-    [
-        'episode',
-        /\b(s\d{1,2}\s*e\d{1,3}|folgen?|episoden?|episodes?|staffel\s*\d+|season\s*\d+)\b/iu,
-    ],
-    ['movie', /\b(film|filme|movie|movies)\b/iu],
-    ['music', /\b(song|songs|lied|lieder|album|alben|albums|musik|music|playlist)\b/iu],
-    ['tv', /\b(im tv|on tv|live|sender|channel|programm|tv guide|fernsehen)\b/iu],
+    {
+        filter: 'episode',
+        pattern:
+            /\b(s\d{1,2}\s*e\d{1,3}|(?:folgen?|episoden?|episodes?)(?:\s*\d+)?|staffel\s*\d+|season\s*\d+)\b/giu,
+    },
+    { filter: 'movie', pattern: /\b(film|filme|movie|movies)\b/giu, startConnector: true },
+    {
+        filter: 'music',
+        pattern: /\b(song|songs|lied|lieder|album|alben|albums|musik|music|playlist)\b/giu,
+        startConnector: true,
+    },
+    { filter: 'tv', pattern: /\b(im tv|on tv|sender|channel|programm|tv guide|fernsehen)\b/giu },
+    { filter: 'tv', pattern: /\blive\b/giu, endOnly: true },
 ];
+
+/** Words that may stand in front of a hint ("ein Film mit …", "das neue Album von …"). */
+const HINT_LEADING_FILLER = new Set([
+    'ein',
+    'eine',
+    'einen',
+    'einem',
+    'der',
+    'die',
+    'das',
+    'den',
+    'dem',
+    'neue',
+    'neuer',
+    'neues',
+    'neuen',
+    'welche',
+    'welcher',
+    'a',
+    'an',
+    'the',
+    'new',
+    'some',
+]);
+
+const wordCount = (text: string): number => text.split(/\s+/u).filter(Boolean).length;
+
+/**
+ * A hint counts only when it frames the text instead of sitting inside a
+ * title: more words than the hint phrase itself, and the phrase at the end, or
+ * at the start (behind at most two filler words like "ein" / "das neue").
+ */
+function hintFits(text: string, match: RegExpMatchArray, hint: FilterHint): boolean {
+    const start = match.index ?? 0;
+    const phrase = match[0];
+    if (wordCount(text) <= wordCount(phrase)) return false;
+    const before = text.slice(0, start).trim();
+    const after = text.slice(start + phrase.length).replace(/[\s.,;:!?]+$/u, '');
+    if (after === '') return true;
+    if (hint.endOnly) return false;
+    const leading = before.toLowerCase().split(/\s+/u).filter(Boolean);
+    if (leading.length > 2 || !leading.every((word) => HINT_LEADING_FILLER.has(word))) return false;
+    if (!hint.startConnector) return true;
+    const next = after.trim().split(/\s+/u)[0]?.toLowerCase() ?? '';
+    return HINT_CONNECTORS.has(next);
+}
 
 /**
  * The filter the text itself asks for ("Folge 3 von X" → episodes, "Film mit
- * Y" → movies), or null. Only a suggestion: a filter the user picked wins.
+ * Y" → movies), or null. Only a suggestion: a filter the user picked wins (the
+ * box reads this only while none is picked). A hint word inside a title
+ * ("Live Free or Die Hard", "The Movie Night") asks for nothing.
  */
 export function filterFromText(text: string, liveTv: boolean): SearchFilter | null {
-    for (const [filter, pattern] of FILTER_HINTS) {
-        if (filter === 'tv' && !liveTv) continue;
-        if (pattern.test(text)) return filter;
+    const trimmed = text.trim();
+    for (const hint of FILTER_HINTS) {
+        if (hint.filter === 'tv' && !liveTv) continue;
+        for (const match of trimmed.matchAll(hint.pattern)) {
+            if (hintFits(trimmed, match, hint)) return hint.filter;
+        }
     }
     return null;
 }

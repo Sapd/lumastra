@@ -71,7 +71,14 @@
     import BoxAnswer from './BoxAnswer.svelte';
     import { gapDecision, lastMessageAt } from './conversation-gap';
     import AssistantUiBlocks from '$lib/components/ai-assistant/AssistantUiBlocks.svelte';
-    import { BACKDROP_IN_MS, BACKDROP_OUT_MS, REDUCED_MS, panelIn, panelOut } from './box-motion';
+    import {
+        BACKDROP_IN_MS,
+        BACKDROP_OUT_MS,
+        PHONE_MAX_WIDTH,
+        REDUCED_MS,
+        panelIn,
+        panelOut,
+    } from './box-motion';
     import * as contentApi from '$lib/api/content';
     import { searchEpisodeNumbers } from '$lib/api/episode-numbers';
     import type { SearchResultItem } from '$lib/api/content';
@@ -123,7 +130,13 @@
 
     /** Follow-ups send at most this many earlier turns (three exchanges) unless the server says more. */
     const DEFAULT_HISTORY_TURNS = 6;
+    /** Mirrors the server schema's cap on one message (`message` in schemas/ai.ts); longer text would be refused. */
     const MAX_MESSAGE_LENGTH = 5000;
+    /** The assistant's "slow down" status, and the ones that switch the quick answer off for the page. */
+    const HTTP_TOO_MANY_REQUESTS = 429;
+    const QUICK_REFUSAL_STATUSES: ReadonlySet<number> = new Set([HTTP_TOO_MANY_REQUESTS, 403, 503]);
+    /** No frame (status, text, card) for this long: offer "Stop". */
+    const STALL_MS = 8000;
     const PANEL_ID = 'home-assistant-panel';
     const SLOT_INPUT_ID = 'home-assistant-input';
     const RESULTS_ID = 'home-assistant-results';
@@ -137,7 +150,11 @@
     /** Chips that stagger in; later ones share the last delay. */
     const MAX_STAGGERED_CHIPS = 6;
 
-    /** localStorage key: ISO cutoff, so a conversation cleared with "New conversation" stays cleared across reloads. */
+    /**
+     * localStorage key prefix: ISO cutoff, so a conversation cleared with "New
+     * conversation" stays cleared across reloads. Per user (see `cutoffKey`):
+     * on a shared browser one person's cutoff must not hide another's talk.
+     */
     const HISTORY_CUTOFF_KEY = 'assistant:historyCutoff';
     /** The empty state waits this long for the history call before it shows. */
     const HISTORY_WAIT_MS = 600;
@@ -194,8 +211,18 @@
     let openerEl: HTMLElement | null = null;
     /** It opened from the slot (even when the slot was off screen and nothing grew from it). */
     let openedFromSlot = false;
-    /** The history is asked for once per page session (or skipped by a first send). */
+    /** The history is asked for once per page session, on the first open. */
     let historyRequested = false;
+    /** The history call in flight (or done): a first question waits for it, bounded. */
+    let historyLoad: Promise<void> | null = null;
+    /** No frame for STALL_MS: the answer is slow, and the user may stop waiting. */
+    let stalled = $state(false);
+    /** Read out by a screen reader through one persistent live region. */
+    let announcement = $state('');
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Text deltas wait here for the next animation frame (see queueText). */
+    let pendingText = '';
+    let flushFrame = 0;
 
     let slotEl = $state<HTMLElement | null>(null);
     let slotInputEl = $state<HTMLTextAreaElement | null>(null);
@@ -321,7 +348,7 @@
      * stylesheet centers it and no inline style is needed.
      */
     function placePanel(): void {
-        if (window.innerWidth >= 640) {
+        if (window.innerWidth >= PHONE_MAX_WIDTH) {
             panelStyle = '';
             return;
         }
@@ -376,23 +403,34 @@
         open = true;
         await tick();
         panelInputEl?.focus();
-        if (!historyRequested && messages.length === 0 && !waiting) void restoreHistory();
+        if (!historyRequested && messages.length === 0 && !waiting) {
+            historyRequested = true;
+            historyLoad = restoreHistory();
+        }
+    }
+
+    function cutoffKey(): string {
+        const user = $page.data?.user;
+        return `${HISTORY_CUTOFF_KEY}:${user?.userId ?? user?.username ?? 'anonymous'}`;
     }
 
     /**
      * Put the last turns of the stored conversation on screen, text only and
      * without entrance motion, scrolled to its end (a restored conversation is
      * not a new turn: nothing is pinned). A failure is silent: the empty state
-     * shows. If the user already asked something, the history is dropped.
+     * shows. If the user already asked something, the history is dropped. If
+     * they already typed (a search from `?q=`, the hero button, ⌘F or the
+     * slot), the search keeps the panel: the earlier talk waits behind
+     * "Continue earlier conversation" and their first question starts fresh.
+     * Never rejects.
      */
     async function restoreHistory(): Promise<void> {
-        historyRequested = true;
         emptyReady = false;
         const timer = setTimeout(() => (emptyReady = true), HISTORY_WAIT_MS);
         try {
             let cutoff: string | null = null;
             try {
-                cutoff = localStorage.getItem(HISTORY_CUTOFF_KEY);
+                cutoff = localStorage.getItem(cutoffKey());
             } catch {
                 /* localStorage may be unavailable: restore everything */
             }
@@ -400,16 +438,21 @@
                 HISTORY_LIMIT,
                 cutoff ?? undefined,
             );
-            if (error || !history?.messages?.length || messages.length > 0) return;
-            messages = setAsideIfQuiet(
-                history.messages.map((message) => ({
-                    role: message.role,
-                    content: message.content,
-                    timestamp: new Date(message.createdAt),
-                    recommendedMovies: [],
-                    restored: true,
-                })),
-            );
+            if (error || !history?.messages?.length || messages.length > 0 || waiting) return;
+            const restored: BoxMessage[] = history.messages.map((message) => ({
+                role: message.role,
+                content: message.content,
+                timestamp: new Date(message.createdAt),
+                recommendedMovies: [],
+                restored: true,
+            }));
+            if (draft.trim()) {
+                const decision = gapDecision(lastMessageAt(restored), Date.now());
+                earlier = decision === 'fresh' ? null : restored;
+                freshStart = true;
+                return;
+            }
+            messages = setAsideIfQuiet(restored);
             await tick();
             if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
         } catch {
@@ -418,6 +461,31 @@
             clearTimeout(timer);
             emptyReady = true;
         }
+    }
+
+    /**
+     * A first question or answered chip waits (at most HISTORY_WAIT_MS) for the
+     * history call the open started, so the quiet-gap decision runs before the
+     * turn instead of the old talk landing above it later.
+     */
+    async function awaitHistory(): Promise<void> {
+        if (!historyLoad) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+            historyLoad,
+            new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, HISTORY_WAIT_MS);
+            }),
+        ]);
+        clearTimeout(timer);
+    }
+
+    /** The first turn after a quiet gap starts the new conversation for good. */
+    function applyFreshStart(): void {
+        if (!freshStart) return;
+        freshStart = false;
+        earlier = null;
+        setHistoryCutoff();
     }
 
     /**
@@ -450,7 +518,6 @@
 
     /** Start over: the first click asks, "Confirm" clears the conversation. */
     async function askNewConversation(): Promise<void> {
-        if (waiting) return;
         confirmingNew = true;
         await tick();
         confirmButtonEl?.focus();
@@ -473,7 +540,7 @@
     /** Hide what came before from the history call, across reloads. Nothing is deleted. */
     function setHistoryCutoff(): void {
         try {
-            localStorage.setItem(HISTORY_CUTOFF_KEY, new Date().toISOString());
+            localStorage.setItem(cutoffKey(), new Date().toISOString());
         } catch {
             /* localStorage may be unavailable (private mode / quota): non-fatal */
         }
@@ -503,7 +570,8 @@
     }
 
     function newConversation(): void {
-        if (waiting) return;
+        // A question still waiting for its answer is dropped with the conversation.
+        stopWaiting();
         confirmingNew = false;
         clearConversation();
         draft = '';
@@ -615,6 +683,19 @@
         return registerSearchOverlay();
     });
 
+    /**
+     * The page behind the modal does not scroll while it is open (the panel
+     * itself contains its overscroll). Restored on close and on unmount.
+     */
+    $effect(() => {
+        if (!open) return;
+        const previous = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => {
+            document.body.style.overflow = previous;
+        };
+    });
+
     /** Wheel or touch scrolling while an answer streams means the reader took over. */
     $effect(() => {
         const el = scrollEl;
@@ -638,7 +719,10 @@
     function handleBlock(block: AssistantUiBlock): void {
         // Asked for directly ("play X"): the server marks it `auto`, and only
         // a link to the player is ever followed.
+        // The user may have closed the modal while the model was still working:
+        // then nothing navigates (the card stays in the answer to click).
         if (
+            open &&
             block.type === 'client_action' &&
             block.action === 'play' &&
             block.auto &&
@@ -686,6 +770,8 @@
         waiting = false;
         streamingText = '';
         liveBlocks = [];
+        stopStallTimer();
+        announcement = m.home_assistant_answer_ready();
     }
 
     /** A failed send: say so, and keep the question for "Try again". */
@@ -717,6 +803,85 @@
         }
     }
 
+    /** Nothing arrived for a while: the stall timer starts over. */
+    function noteFrame(): void {
+        clearTimeout(stallTimer);
+        stalled = false;
+        stallTimer = setTimeout(() => {
+            stalled = true;
+            announcement = m.home_assistant_stalled();
+        }, STALL_MS);
+    }
+
+    function stopStallTimer(): void {
+        clearTimeout(stallTimer);
+        stallTimer = undefined;
+        stalled = false;
+    }
+
+    /** Streamed text becomes visible: once per animation frame, in order. */
+    function flushText(): void {
+        if (flushFrame) {
+            cancelAnimationFrame(flushFrame);
+            flushFrame = 0;
+        }
+        if (!pendingText) return;
+        const text = pendingText;
+        pendingText = '';
+        // The answer is coming: the search is over.
+        clearSteps();
+        streamingText += text;
+        followText();
+    }
+
+    /**
+     * Deltas arrive faster than frames: buffer them and render (and re-render
+     * the growing paragraph, and follow it) once per frame. Everything else
+     * that arrives flushes first, so the order is kept.
+     */
+    function queueText(delta: string): void {
+        pendingText += delta;
+        if (flushFrame) return;
+        if (typeof requestAnimationFrame !== 'function') {
+            flushText();
+            return;
+        }
+        flushFrame = requestAnimationFrame(() => {
+            flushFrame = 0;
+            flushText();
+        });
+    }
+
+    function dropPendingText(): void {
+        if (flushFrame) cancelAnimationFrame(flushFrame);
+        flushFrame = 0;
+        pendingText = '';
+    }
+
+    /** Nothing is waiting any more: back to the idle input. */
+    function endWaiting(): void {
+        dropPendingText();
+        stopStallTimer();
+        waiting = false;
+        clearSteps();
+        streamingText = '';
+        liveBlocks = [];
+        void tick().then(updateSpacer);
+    }
+
+    /**
+     * "Stop" (and "New conversation") while an answer is on its way: the
+     * request is aborted, whatever still arrives is ignored, and no error shows.
+     */
+    function stopWaiting(): void {
+        const controller = abortController;
+        if (!controller) return;
+        abortController = null;
+        controller.abort();
+        endWaiting();
+        panelInputEl?.focus();
+    }
+
     /**
      * @param origin `typed` for what the user wrote in the input; `chip` for a
      *   suggestion or follow-up button, a link's `?q=` or a retry. A chip's
@@ -732,16 +897,11 @@
     ): Promise<void> {
         const question = text.trim();
         if (!question || waiting || question.length > MAX_MESSAGE_LENGTH) return;
-        // A first question skips the history restore: it would land under it.
-        historyRequested = true;
         await openPanel(options.fromSlot === true);
-
-        // The first question after a quiet gap starts the new conversation for good.
-        if (freshStart) {
-            freshStart = false;
-            earlier = null;
-            setHistoryCutoff();
-        }
+        await awaitHistory();
+        // Another turn started while the history was awaited.
+        if (waiting) return;
+        applyFreshStart();
         const retrying = options.retry === true && messages.at(-1)?.role === 'user';
         const history = aiApi.assistantHistoryToSend(
             retrying ? messages.slice(0, -1) : messages,
@@ -753,13 +913,18 @@
         draft = '';
         errorText = '';
         lastFailed = null;
+        announcement = '';
         waiting = true;
         clearSteps();
         streamingText = '';
         liveBlocks = [];
         pinLatestQuestion();
 
-        abortController = new AbortController();
+        const controller = new AbortController();
+        abortController = controller;
+        // Stopped, replaced or unmounted: whatever still arrives is ignored.
+        const current = (): boolean => !controller.signal.aborted;
+        noteFrame();
         let finished = false;
         // Any status, text or card means the stream works: a later failure is
         // then not worth a non-streaming retry.
@@ -769,7 +934,10 @@
                 { message: question, history, ui: true, origin, surface: 'home' },
                 {
                     onStatus: (status) => {
+                        if (!current()) return;
                         sawFrame = true;
+                        noteFrame();
+                        flushText();
                         if (status.phase === 'tool') {
                             const label = toolStatusLabel(status.tool ?? '');
                             if (label !== statusLine) finishCurrentStep();
@@ -781,46 +949,52 @@
                         }
                     },
                     onText: (delta) => {
+                        if (!current()) return;
                         sawFrame = true;
-                        // The answer is coming: the search is over.
-                        clearSteps();
-                        streamingText += delta;
-                        followText();
+                        noteFrame();
+                        queueText(delta);
                     },
                     onUi: (block) => {
+                        if (!current()) return;
                         sawFrame = true;
+                        noteFrame();
+                        flushText();
                         handleBlock(block);
                     },
                     onDone: (done) => {
+                        if (!current()) return;
+                        flushText();
                         finished = true;
                         finishAnswer(done);
                     },
                     onError: (err) => {
+                        if (!current()) return;
+                        dropPendingText();
+                        stopStallTimer();
                         finished = true;
                         failSend(
                             question,
-                            err.status === 429
+                            err.status === HTTP_TOO_MANY_REQUESTS
                                 ? m.home_assistant_error_too_fast()
                                 : m.home_assistant_error(),
                         );
                     },
                 },
-                abortController.signal,
+                controller.signal,
             );
-            if (!finished) failSend(question, m.home_assistant_error());
+            if (!finished && current()) failSend(question, m.home_assistant_error());
         } catch (err) {
-            const aborted = err instanceof Error && err.name === 'AbortError';
+            const aborted = !current() || (err instanceof Error && err.name === 'AbortError');
             if (!aborted) {
                 if (sawFrame) failSend(question, m.home_assistant_error());
                 else await sendNonStreaming(question, history, origin);
             }
         } finally {
-            waiting = false;
-            clearSteps();
-            streamingText = '';
-            liveBlocks = [];
-            abortController = null;
-            void tick().then(updateSpacer);
+            // A stop or a newer turn already cleaned up and owns the state now.
+            if (abortController === controller) {
+                abortController = null;
+                endWaiting();
+            }
         }
     }
 
@@ -841,8 +1015,10 @@
         fromSlot = false,
     ): Promise<void> {
         if (waiting) return;
-        historyRequested = true;
         await openPanel(fromSlot);
+        await awaitHistory();
+        if (waiting) return;
+        applyFreshStart();
         const now = new Date();
         messages = [
             ...messages,
@@ -1054,7 +1230,7 @@
                         if (quickFor === text) quick = { status: 'done', answer };
                     },
                     onError: (err) => {
-                        if (err.status === 429 || err.status === 403 || err.status === 503) {
+                        if (err.status !== undefined && QUICK_REFUSAL_STATUSES.has(err.status)) {
                             quickOff = true;
                         }
                         if (quickFor === text) quick = { status: 'idle' };
@@ -1066,6 +1242,10 @@
             if (quickFor === text && !controller.signal.aborted) quick = { status: 'idle' };
         } finally {
             if (quickController === controller) quickController = null;
+            // The stream closed without an answer or an error: not "loading" for ever.
+            if (quickFor === text && !controller.signal.aborted && quick.status === 'loading') {
+                quick = { status: 'idle' };
+            }
         }
     }
 
@@ -1146,7 +1326,11 @@
         };
     });
 
-    $effect(() => () => abortController?.abort());
+    $effect(() => () => {
+        abortController?.abort();
+        dropPendingText();
+        clearTimeout(stallTimer);
+    });
     $effect(() => () => quickController?.abort());
 
     // Library and guide results for the text, shortly after each keystroke.
@@ -1442,7 +1626,6 @@
                         <button
                             type="button"
                             class="btn btn-sm variant-ghost-surface"
-                            disabled={waiting}
                             onclick={() => void askNewConversation()}>
                             {m.home_assistant_new_conversation()}
                         </button>
@@ -1456,6 +1639,17 @@
                     </button>
                 </span>
             </header>
+
+            <!-- One persistent live region: "answer ready" / "taking longer" are
+                 set into it, so a screen reader hears them once and the
+                 streaming text itself is never re-read. -->
+            <div
+                class="sr-only"
+                role="status"
+                aria-live="polite"
+                data-testid="home-assistant-announce">
+                {announcement}
+            </div>
 
             <div class="panel-scroll" bind:this={scrollEl}>
                 {#if searching}
@@ -1573,8 +1767,10 @@
                 {#if waiting}
                     <!-- The answer takes the place it will keep: text (or the search
                          steps) first, cards under it, so arriving cards never move
-                         the line being read. Announced once when it settles. -->
-                    <div class="panel-waiting" role="status" data-testid="home-assistant-waiting">
+                         the line being read. Only the steps / thinking line is a
+                         live region; the streaming text is busy, and "answer
+                         ready" is announced once when it settles. -->
+                    <div class="panel-waiting" data-testid="home-assistant-waiting">
                         {#if streamingText}
                             <div data-streaming-answer>
                                 <BoxAnswer
@@ -1584,7 +1780,10 @@
                                     onmovieclick={handleMovieClick} />
                             </div>
                         {:else}
-                            <div class="panel-status" data-testid="home-assistant-status">
+                            <div
+                                class="panel-status"
+                                role="status"
+                                data-testid="home-assistant-status">
                                 {#if doneSteps.length > 0}
                                     <ul class="panel-steps" data-testid="home-assistant-steps">
                                         {#each doneSteps as step (step)}
@@ -1604,6 +1803,18 @@
                             </div>
                         {/if}
                     </div>
+                    {#if stalled}
+                        <p class="panel-stalled" data-testid="home-assistant-stalled">
+                            <span>{m.home_assistant_stalled()}</span>
+                            <button
+                                type="button"
+                                class="btn btn-sm variant-ghost-surface"
+                                data-testid="home-assistant-stop"
+                                onclick={stopWaiting}>
+                                {m.home_assistant_stop()}
+                            </button>
+                        </p>
+                    {/if}
                     {#if liveBlocks.length > 0}
                         <div
                             class="panel-blocks panel-enter"
@@ -1823,6 +2034,30 @@
         border-color: var(--color-primary-500);
     }
 
+    /* Fingertips: 44px targets. The slot stays a fixed height (per device),
+       it just is taller than with a mouse. */
+    @media (pointer: coarse) {
+        .home-assistant-slot {
+            height: 6.75rem;
+        }
+
+        .slot-chips,
+        .slot-chip {
+            height: 2.75rem;
+        }
+
+        .slot-send {
+            width: 2.75rem;
+            height: 2.75rem;
+        }
+
+        .recent-clear,
+        .recent-item,
+        .continue-earlier {
+            min-height: 2.75rem;
+        }
+    }
+
     /* The layer: out of the page flow entirely; the modal sits centered in it. */
     .home-assistant-layer {
         position: fixed;
@@ -1904,6 +2139,8 @@
         flex: 1;
         min-height: 0;
         overflow-y: auto;
+        /* The page behind does not take over at the end of the list. */
+        overscroll-behavior: contain;
         overflow-anchor: none;
         /* Room for the scrollbar from the start: it appearing mid-answer must
            not shift the question or the text sideways. */
@@ -1988,7 +2225,7 @@
     .recent-clear {
         padding: 0.25rem 0.5rem;
         font-size: 0.75rem;
-        color: var(--color-surface-400);
+        color: var(--color-surface-300);
     }
 
     .recent-clear:hover {
@@ -2034,6 +2271,15 @@
         min-height: 1.5rem;
     }
 
+    .panel-stalled {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.75rem;
+        font-size: 0.875rem;
+        color: var(--color-surface-300);
+    }
+
     .panel-status {
         display: flex;
         flex-direction: column;
@@ -2054,7 +2300,7 @@
         padding: 0.125rem 0.5rem;
         border-radius: 9999px;
         border: 1px solid var(--color-surface-700);
-        color: var(--color-surface-400);
+        color: var(--color-surface-300);
     }
 
     .panel-step span {

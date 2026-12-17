@@ -59,6 +59,6 @@
     .hint {
         margin-top: 0.375rem;
         font-size: 0.75rem;
-        color: var(--color-surface-400);
+        color: var(--color-surface-300);
     }
 </style>

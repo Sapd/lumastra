@@ -9,7 +9,8 @@
   Play button that starts playback without opening the details. The row itself
   opens the details. Used by the results list and the strip above the input
   during a conversation. Keyboard users pick rows from the input
-  (aria-activedescendant), so the Play button is a pointer target only.
+  (aria-activedescendant), so the Play button is a pointer target only; the
+  keyboard plays the picked row with Ctrl/⌘+Enter (aria-keyshortcuts on the option).
 -->
 <script lang="ts">
     import { Icon, ChevronRight, Play } from 'svelte-hero-icons';
@@ -60,6 +61,7 @@
     {id}
     role="option"
     aria-selected={active}
+    aria-keyshortcuts={playable ? 'Control+Enter Meta+Enter' : undefined}
     class="result"
     class:active
     data-testid="home-assistant-result"
@@ -85,7 +87,7 @@
             {/if}
         </span>
         {#if subtitle}
-            <span class="block truncate text-xs text-surface-400">{subtitle}</span>
+            <span class="block truncate text-xs text-surface-300">{subtitle}</span>
         {/if}
     </span>
     {#if playable}

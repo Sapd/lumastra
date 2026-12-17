@@ -65,7 +65,8 @@ export interface PanelMotionParams {
     slot: HTMLElement | null;
 }
 
-const PHONE_MAX_WIDTH = 640;
+/** Under this width (px) the modal is a full-screen sheet. */
+export const PHONE_MAX_WIDTH = 640;
 /** The size a centered panel starts from (and returns to), relative to its own. */
 export const CENTER_SCALE_FROM = 0.96;
 

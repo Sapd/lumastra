@@ -1,7 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Denis Arnst (Sapd)
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { sanitizeAssistantHtml } from '$lib/components/ai-assistant/assistant-sanitize';
+vi.mock('$lib/components/ai-assistant/assistant-sanitize', async (importOriginal) => {
+    const actual =
+        await importOriginal<typeof import('$lib/components/ai-assistant/assistant-sanitize')>();
+    return { ...actual, sanitizeAssistantHtml: vi.fn(actual.sanitizeAssistantHtml) };
+});
+
 import { renderAnswerParagraphs, settleStreamingMarkdown, splitParagraphs } from './box-answer';
 
 describe('settleStreamingMarkdown', () => {
@@ -72,5 +79,45 @@ describe('renderAnswerParagraphs', () => {
         );
         expect(html[0]).toContain('data-movie-index="1"');
         expect(html[1]).not.toContain('data-movie-index');
+    });
+});
+
+describe('renderAnswerParagraphs: finished paragraphs are not sanitized again', () => {
+    const movies = [{ title: 'Harbour Night' }, { title: 'Quiet Pines' }];
+    const sanitize = vi.mocked(sanitizeAssistantHtml);
+
+    it('re-sanitizes only the growing paragraph while streaming', () => {
+        const first = 'Cache probe one: Quiet Pines is calm.';
+        const second = 'Cache probe two, still growing';
+        renderAnswerParagraphs(`${first}\n\n${second}`, movies, true);
+        sanitize.mockClear();
+        const again = renderAnswerParagraphs(`${first}\n\n${second} and growing`, movies, true);
+        expect(sanitize).toHaveBeenCalledTimes(1);
+        expect(again[1]).toContain('and growing');
+    });
+
+    it('gives the same HTML as an uncached render, links included', () => {
+        const text = 'Cache probe three Quiet Pines.\n\nCache probe four Quiet Pines again.';
+        const cold = renderAnswerParagraphs(text, movies, false);
+        const warm = renderAnswerParagraphs(text, movies, false);
+        expect(warm).toEqual(cold);
+        // The title is linked once, at its first mention, also when served from the cache.
+        expect(warm[0]).toContain('data-movie-index="1"');
+        expect(warm[1]).not.toContain('data-movie-index');
+    });
+
+    it('does not serve a paragraph for other cards or another link history', () => {
+        const paragraph = 'Cache probe five Quiet Pines.';
+        const withCards = renderAnswerParagraphs(paragraph, movies, false);
+        const withoutCards = renderAnswerParagraphs(paragraph, [], false);
+        expect(withCards[0]).toContain('data-movie-index="1"');
+        expect(withoutCards[0]).not.toContain('data-movie-index');
+        // After an earlier paragraph linked the title, this one must not link it.
+        const after = renderAnswerParagraphs(
+            `Cache probe six Quiet Pines.\n\n${paragraph}`,
+            movies,
+            false,
+        );
+        expect(after[1]).not.toContain('data-movie-index');
     });
 });

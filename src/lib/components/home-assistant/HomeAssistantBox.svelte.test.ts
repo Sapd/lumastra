@@ -25,7 +25,10 @@ const { pageStore } = vi.hoisted(() => {
         pageStore: writable({
             url: new URL('http://localhost/'),
             params: {},
-            data: { user: { username: 'alice', hasRequestPermission: true }, features: {} },
+            data: {
+                user: { userId: 'u-1', username: 'alice', hasRequestPermission: true },
+                features: {},
+            },
         }),
     };
 });
@@ -45,6 +48,7 @@ vi.mock('$lib/utils/modal-utils', () => ({
 interface Sent {
     payload: AssistantStreamPayload;
     handlers: AssistantStreamHandlers;
+    signal: AbortSignal | undefined;
     finish: () => void;
     /** The request itself fails (no response at all). */
     fail: (error: Error) => void;
@@ -60,9 +64,10 @@ vi.mock('$lib/api/ai', async (importOriginal) => {
         sendAssistantMessageStream: (
             payload: AssistantStreamPayload,
             handlers: AssistantStreamHandlers,
+            signal?: AbortSignal,
         ) =>
             new Promise<void>((resolve, reject) =>
-                sent.push({ payload, handlers, finish: resolve, fail: reject }),
+                sent.push({ payload, handlers, signal, finish: resolve, fail: reject }),
             ),
         getAssistantHistory: (...a: unknown[]) => getAssistantHistory(...a),
         sendAssistantMessage: (...a: unknown[]) => sendAssistantMessage(...a),
@@ -107,6 +112,9 @@ const done = (response: string, extra: Record<string, unknown> = {}) => ({
     rateLimit: { remaining: 1, limit: 1, isAdmin: false },
     ...extra,
 });
+
+/** The history cutoff key of the test user (per user, see cutoffKey in the component). */
+const CUTOFF_KEY = 'assistant:historyCutoff:u-1';
 
 const slot = () => screen.getByTestId('home-assistant-slot');
 const layer = () => screen.queryByTestId('home-assistant-layer');
@@ -987,13 +995,107 @@ describe('search while typing', () => {
         expect(sent[0].payload).toMatchObject({ message: 'Quillon', surface: 'home' });
     });
 
-    it('does not start the quick answer for a title the results show', async () => {
-        searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
-        await typeInPanel('Quillon');
-        await screen.findByTestId('home-assistant-results');
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-        expect(sent).toHaveLength(0);
-        expect(screen.queryByTestId('home-assistant-quick')).toBeNull();
+    describe('on fake timers', () => {
+        /** Like typeInPanel, with the clock under the test's control. */
+        async function typeFake(text: string) {
+            vi.useFakeTimers();
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            await vi.advanceTimersByTimeAsync(0);
+            const panel = screen.getByTestId('home-assistant-panel');
+            const input = panel.querySelector('textarea') as HTMLTextAreaElement;
+            await fireEvent.input(input, { target: { value: text } });
+            return input;
+        }
+        afterEach(() => vi.useRealTimers());
+
+        it('does not start the quick answer for a title the results show', async () => {
+            searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+            await typeFake('Quillon');
+            await vi.advanceTimersByTimeAsync(300);
+            expect(screen.getByTestId('home-assistant-results')).toBeTruthy();
+            await vi.advanceTimersByTimeAsync(1200);
+            expect(sent).toHaveLength(0);
+            expect(screen.queryByTestId('home-assistant-quick')).toBeNull();
+        });
+
+        it('turns the quick answer off after the assistant refuses (daily limit)', async () => {
+            const input = await typeFake('wann läuft Quillon');
+            await vi.advanceTimersByTimeAsync(1100);
+            expect(sent).toHaveLength(1);
+            sent[0].handlers.onError?.({ message: 'limit', status: 429 });
+            sent[0].finish();
+            await fireEvent.input(input, { target: { value: 'wann läuft Harbour' } });
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(sent).toHaveLength(1);
+            expect(screen.queryByTestId('home-assistant-quick')).toBeNull();
+        });
+
+        it('does not take a failed search for a missing title', async () => {
+            searchLibrary.mockRejectedValue(new Error('down'));
+            await typeFake('Quillon');
+            await vi.advanceTimersByTimeAsync(1300);
+            expect(sent).toHaveLength(0);
+            expect(screen.queryByTestId('home-assistant-no-results')).toBeNull();
+        });
+
+        it('tries the quick answer once per text, even when it failed', async () => {
+            await typeFake('wann läuft Quillon');
+            await vi.advanceTimersByTimeAsync(1100);
+            expect(sent).toHaveLength(1);
+            sent[0].handlers.onError?.({ message: 'boom', status: 500 });
+            sent[0].finish();
+            await vi.advanceTimersByTimeAsync(1300);
+            expect(sent).toHaveLength(1);
+        });
+
+        it('drops a quick answer that is still loading when the text changes', async () => {
+            const input = await typeFake('wann läuft Quillon');
+            await vi.advanceTimersByTimeAsync(1100);
+            expect(sent).toHaveLength(1);
+            sent[0].handlers.onText?.('Heute ');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.getByTestId('home-assistant-quick')).toBeTruthy();
+
+            await fireEvent.input(input, { target: { value: 'wann läuft Harbour' } });
+            await vi.advanceTimersByTimeAsync(0);
+            // The first stream was aborted; its late answer must not appear.
+            expect(sent[0].signal?.aborted).toBe(true);
+            sent[0].handlers.onDone?.(done('Heute um 20:15.') as never);
+            sent[0].finish();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.queryByText('Heute um 20:15.')).toBeNull();
+            expect(screen.queryByTestId('home-assistant-quick')).toBeNull();
+        });
+
+        it('does not stay "loading" when the quick stream closes without an answer', async () => {
+            await typeFake('wann läuft Quillon');
+            await vi.advanceTimersByTimeAsync(1100);
+            expect(sent).toHaveLength(1);
+            expect(screen.getByTestId('home-assistant-quick').getAttribute('aria-busy')).toBe(
+                'true',
+            );
+            // Closed with no done and no error.
+            sent[0].finish();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.queryByTestId('home-assistant-quick')).toBeNull();
+        });
+
+        it('announces the finished quick answer through a persistent live region', async () => {
+            await typeFake('wann läuft Quillon');
+            const live = screen.getByTestId('home-assistant-quick-live');
+            expect(live.textContent?.trim()).toBe('');
+            await vi.advanceTimersByTimeAsync(1100);
+            sent[0].handlers.onText?.('Heute um');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(live.textContent?.trim()).toBe('');
+            sent[0].handlers.onDone?.(done('Heute um 20:15.') as never);
+            sent[0].finish();
+            await vi.advanceTimersByTimeAsync(0);
+            // The same element, now holding the answer.
+            expect(screen.getByTestId('home-assistant-quick-live')).toBe(live);
+            expect(live.textContent?.trim()).toBe('Heute um 20:15.');
+        });
     });
 
     it('starts a read-only quick answer after a pause for a question, and shows it', async () => {
@@ -1014,17 +1116,6 @@ describe('search while typing', () => {
         expect(sent[1].payload).toMatchObject({ message: 'wann läuft Quillon', surface: 'home' });
     });
 
-    it('turns the quick answer off after the assistant refuses (daily limit)', async () => {
-        const input = await typeInPanel('wann läuft Quillon');
-        await waitFor(() => expect(sent).toHaveLength(1), { timeout: 2500 });
-        sent[0].handlers.onError?.({ message: 'limit', status: 429 });
-        sent[0].finish();
-        await fireEvent.input(input, { target: { value: 'wann läuft Harbour' } });
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-        expect(sent).toHaveLength(1);
-        expect(screen.queryByTestId('home-assistant-quick')).toBeNull();
-    });
-
     it('is a follow-up, not a search, once a conversation has started', async () => {
         render(HomeAssistantBox, { data });
         await fireEvent.input(slotInput(), { target: { value: 'first question' } });
@@ -1038,23 +1129,6 @@ describe('search while typing', () => {
         await new Promise((resolve) => setTimeout(resolve, 300));
         expect(searchLibrary).not.toHaveBeenCalled();
         expect(screen.queryByTestId('home-assistant-search')).toBeNull();
-    });
-
-    it('does not take a failed search for a missing title', async () => {
-        searchLibrary.mockRejectedValue(new Error('down'));
-        await typeInPanel('Quillon');
-        await new Promise((resolve) => setTimeout(resolve, 1300));
-        expect(sent).toHaveLength(0);
-        expect(screen.queryByTestId('home-assistant-no-results')).toBeNull();
-    });
-
-    it('tries the quick answer once per text, even when it failed', async () => {
-        await typeInPanel('wann läuft Quillon');
-        await waitFor(() => expect(sent).toHaveLength(1), { timeout: 2500 });
-        sent[0].handlers.onError?.({ message: 'boom', status: 500 });
-        sent[0].finish();
-        await new Promise((resolve) => setTimeout(resolve, 1300));
-        expect(sent).toHaveLength(1);
     });
 
     it('keeps Enter as "ask" when the mouse rests on a result', async () => {
@@ -1286,7 +1360,7 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
         expect(screen.getByText('Start over?')).toBeTruthy();
         // Nothing is cleared by the first click.
         expect(screen.getByRole('dialog').textContent).toContain('Here is one.');
-        expect(localStorage.getItem('assistant:historyCutoff')).toBeNull();
+        expect(localStorage.getItem(CUTOFF_KEY)).toBeNull();
 
         // Cancel keeps everything.
         await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -1298,9 +1372,7 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
         await waitFor(() =>
             expect(screen.getByRole('dialog').textContent).not.toContain('Here is one.'),
         );
-        expect(Number.isNaN(Date.parse(localStorage.getItem('assistant:historyCutoff')!))).toBe(
-            false,
-        );
+        expect(Number.isNaN(Date.parse(localStorage.getItem(CUTOFF_KEY)!))).toBe(false);
         // The empty state is back, and the next question carries no history.
         expect(screen.getByTestId('home-assistant-panel-chips')).toBeTruthy();
         await fireEvent.click(
@@ -1361,11 +1433,29 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
             await waitFor(() => expect(dialog.textContent).toContain('Try The Long Harbour.'));
             expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
             // Continuing sets no cutoff: the conversation simply goes on.
-            expect(localStorage.getItem('assistant:historyCutoff')).toBeNull();
+            expect(localStorage.getItem(CUTOFF_KEY)).toBeNull();
         });
 
+        /** A server that keeps every turn and returns those after the cutoff, like the real call. */
+        function serverWith(stored: Array<{ role: string; content: string; createdAt: string }>) {
+            getAssistantHistory.mockImplementation(async (_limit: number, after?: string) => ({
+                data: {
+                    messages: stored.filter(
+                        (message) => !after || Date.parse(message.createdAt) > Date.parse(after),
+                    ),
+                },
+                error: null,
+            }));
+        }
+        const store = (
+            stored: Array<{ role: string; content: string; createdAt: string }>,
+            role: string,
+            content: string,
+        ) => stored.push({ role, content, createdAt: new Date(Date.now() + 1000).toISOString() });
+
         it('the first new question leaves the earlier talk out, now and after a reload', async () => {
-            getAssistantHistory.mockResolvedValue(historyFrom(3 * 60));
+            const stored = [...historyFrom(3 * 60).data.messages];
+            serverWith(stored);
             render(HomeAssistantBox, { data });
             await fireEvent.click(slotInput());
             await screen.findByTestId('home-assistant-continue-earlier');
@@ -1377,10 +1467,109 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
             await waitFor(() => expect(sent).toHaveLength(1));
             // No earlier turns go to the model as context.
             expect(sent[0].payload.history).toEqual([]);
-            const cutoff = localStorage.getItem('assistant:historyCutoff');
+            const cutoff = localStorage.getItem(CUTOFF_KEY);
             expect(cutoff).not.toBeNull();
             expect(Date.parse(cutoff!)).toBeGreaterThanOrEqual(before - 1000);
             expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
+
+            store(stored, 'user', 'Surprise me');
+            await answer(0, 'Here is one.');
+            store(stored, 'assistant', 'Here is one.');
+
+            // A real reload: the page is gone, only localStorage and the server remain.
+            cleanup();
+            sent.length = 0;
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            const dialog = await screen.findByRole('dialog');
+            await waitFor(() => expect(dialog.textContent).toContain('Here is one.'));
+            expect(dialog.textContent).not.toContain('Try The Long Harbour.');
+            expect(dialog.textContent).not.toContain('Something cosy?');
+            expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
+        });
+
+        it('a question sent as the first action waits for the history, then starts fresh after a quiet gap', async () => {
+            const stored = [...historyFrom(3 * 60).data.messages];
+            serverWith(stored);
+            const { component } = render(HomeAssistantBox, { data });
+            // No click on the slot first: the question itself opens the modal.
+            void component.openAssistant('What is on tonight?');
+            await waitFor(() => expect(sent).toHaveLength(1));
+            expect(getAssistantHistory).toHaveBeenCalledTimes(1);
+            expect(sent[0].payload.history).toEqual([]);
+            const dialog = screen.getByRole('dialog');
+            expect(dialog.textContent).not.toContain('Try The Long Harbour.');
+            expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
+            expect(localStorage.getItem(CUTOFF_KEY)).not.toBeNull();
+
+            store(stored, 'user', 'What is on tonight?');
+            await answer(0, 'Quillon at 20:15.');
+            store(stored, 'assistant', 'Quillon at 20:15.');
+
+            cleanup();
+            sent.length = 0;
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            const again = await screen.findByRole('dialog');
+            await waitFor(() => expect(again.textContent).toContain('Quillon at 20:15.'));
+            expect(again.textContent).not.toContain('Try The Long Harbour.');
+            expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
+        });
+
+        it('a chip sent as the first action continues a conversation that is still going', async () => {
+            getAssistantHistory.mockResolvedValue(historyFrom(10));
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+            await waitFor(() => expect(sent).toHaveLength(1));
+            expect(sent[0].payload.history).toEqual([
+                { role: 'user', content: 'Something cosy?' },
+                { role: 'assistant', content: 'Try The Long Harbour.' },
+            ]);
+            expect(screen.getByRole('dialog').textContent).toContain('Try The Long Harbour.');
+            expect(localStorage.getItem(CUTOFF_KEY)).toBeNull();
+        });
+
+        it('an answered chip clicked first also starts fresh after a quiet gap', async () => {
+            getAssistantHistory.mockResolvedValue(historyFrom(3 * 60));
+            const resolved: HomeAssistantData = {
+                chatbotName: 'Lumi',
+                chips: [
+                    {
+                        kind: 'resolved',
+                        text: 'Continue The Long Harbour · S5E10',
+                        answer: 'You are at S5E10.',
+                        ui: [],
+                    },
+                ],
+            };
+            render(HomeAssistantBox, { data: resolved });
+            await fireEvent.click(
+                screen.getByRole('button', { name: 'Continue The Long Harbour · S5E10' }),
+            );
+            const dialog = await screen.findByRole('dialog');
+            await waitFor(() => expect(dialog.textContent).toContain('You are at S5E10.'));
+            expect(dialog.textContent).not.toContain('Try The Long Harbour.');
+            expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
+            expect(localStorage.getItem(CUTOFF_KEY)).not.toBeNull();
+        });
+
+        it('keeps the search when the user already typed: the earlier talk waits behind Continue', async () => {
+            getAssistantHistory.mockResolvedValue(historyFrom(10));
+            searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+            const { component } = render(HomeAssistantBox, { data });
+            await component.openSearch('Quillon');
+            await screen.findByTestId('home-assistant-results');
+            await waitFor(() => expect(getAssistantHistory).toHaveBeenCalled());
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            const dialog = screen.getByRole('dialog');
+            expect(screen.getByTestId('home-assistant-search')).toBeTruthy();
+            expect(dialog.textContent).not.toContain('Try The Long Harbour.');
+
+            // Clearing the text shows the empty state, with the earlier talk one click away.
+            const input = dialog.querySelector('textarea') as HTMLTextAreaElement;
+            await fireEvent.input(input, { target: { value: '' } });
+            await fireEvent.click(await screen.findByTestId('home-assistant-continue-earlier'));
+            await waitFor(() => expect(dialog.textContent).toContain('Try The Long Harbour.'));
         });
 
         it('offers nothing to continue after a day', async () => {
@@ -1404,7 +1593,7 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
     });
 
     it('asks only for what came after the stored cutoff', async () => {
-        localStorage.setItem('assistant:historyCutoff', '2026-12-16T21:00:00.000Z');
+        localStorage.setItem(CUTOFF_KEY, '2026-12-16T21:00:00.000Z');
         render(HomeAssistantBox, { data });
         await fireEvent.click(slotInput());
         await waitFor(() =>
@@ -1436,14 +1625,28 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
     });
 
     it('shows the empty state after about 600 ms when the history call hangs', async () => {
-        getAssistantHistory.mockReturnValue(new Promise(() => {}));
+        vi.useFakeTimers();
+        try {
+            getAssistantHistory.mockReturnValue(new Promise(() => {}));
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.queryByRole('dialog')).not.toBeNull();
+            expect(screen.queryByTestId('home-assistant-panel-chips')).toBeNull();
+            await vi.advanceTimersByTimeAsync(650);
+            expect(screen.getByTestId('home-assistant-panel-chips')).toBeTruthy();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps each user's cutoff apart: another user's cutoff is not read", async () => {
+        localStorage.setItem('assistant:historyCutoff:u-2', '2026-12-16T21:00:00.000Z');
+        // The old, shared key is ignored too.
+        localStorage.setItem('assistant:historyCutoff', '2026-12-16T22:00:00.000Z');
         render(HomeAssistantBox, { data });
         await fireEvent.click(slotInput());
-        await screen.findByRole('dialog');
-        expect(screen.queryByTestId('home-assistant-panel-chips')).toBeNull();
-        await waitFor(() => expect(screen.getByTestId('home-assistant-panel-chips')).toBeTruthy(), {
-            timeout: 1500,
-        });
+        await waitFor(() => expect(getAssistantHistory).toHaveBeenCalledWith(50, undefined));
     });
 
     it('treats a failed history call as an empty conversation', async () => {
@@ -1453,11 +1656,19 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
         await screen.findByTestId('home-assistant-panel-chips');
     });
 
-    it('skips the history when a question is sent first', async () => {
-        render(HomeAssistantBox, { data });
-        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
-        await waitFor(() => expect(sent).toHaveLength(1));
-        expect(getAssistantHistory).not.toHaveBeenCalled();
+    it('does not hold a first question back for more than the history wait when the call hangs', async () => {
+        vi.useFakeTimers();
+        try {
+            getAssistantHistory.mockReturnValue(new Promise(() => {}));
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+            await vi.advanceTimersByTimeAsync(500);
+            expect(sent).toHaveLength(0);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(sent).toHaveLength(1);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('"Try again" resends the failed question without adding it twice', async () => {
@@ -1528,7 +1739,8 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
         void component.openAssistant('  What is on tonight?  ');
         await waitFor(() => expect(sent).toHaveLength(1));
         expect(sent[0].payload).toMatchObject({ message: 'What is on tonight?', origin: 'chip' });
-        expect(getAssistantHistory).not.toHaveBeenCalled();
+        // The question waited for the history call (the quiet-gap decision), once.
+        expect(getAssistantHistory).toHaveBeenCalledTimes(1);
         expect(screen.getByRole('dialog').textContent).toContain('What is on tonight?');
     });
 
@@ -1573,5 +1785,219 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
         } finally {
             opener.remove();
         }
+    });
+});
+
+describe('abort paths, a slow stream, scroll lock and announcements', () => {
+    async function ask() {
+        const view = render(HomeAssistantBox, { data });
+        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        await screen.findByTestId('home-assistant-waiting');
+        return view;
+    }
+    const autoPlay = {
+        type: 'client_action',
+        action: 'play',
+        href: '/watch/11111111-1111-4111-8111-111111111111',
+        title: 'Paper Lantern',
+        auto: true,
+    } as never;
+
+    it('does not navigate when the model auto-plays after the user closed the modal', async () => {
+        await ask();
+        await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+        await waitFor(() => expect(layer()).toBeNull());
+        sent[0].handlers.onUi?.(autoPlay);
+        await answer(0, 'Playing it.');
+        expect(navigateToWatch).not.toHaveBeenCalled();
+    });
+
+    it('still navigates for an auto-play while the modal is open', async () => {
+        await ask();
+        sent[0].handlers.onUi?.(autoPlay);
+        await waitFor(() => expect(navigateToWatch).toHaveBeenCalledTimes(1));
+    });
+
+    it('ignores a late answer after unmounting, and aborts the request', async () => {
+        const { unmount } = await ask();
+        const request = sent[0];
+        unmount();
+        expect(request.signal?.aborted).toBe(true);
+        expect(() => {
+            request.handlers.onText?.('late');
+            request.handlers.onUi?.(autoPlay);
+            request.handlers.onDone?.(done('Late answer.') as never);
+            request.handlers.onError?.({ message: 'boom', status: 500 });
+        }).not.toThrow();
+        request.finish();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(navigateToWatch).not.toHaveBeenCalled();
+        expect(document.body.textContent).not.toContain('Late answer.');
+    });
+
+    it('"New conversation" during a stream stops it, and a late answer is not shown', async () => {
+        await ask();
+        sent[0].handlers.onStatus?.({ phase: 'model', round: 1 });
+        await fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+        await waitFor(() => expect(screen.queryByTestId('home-assistant-waiting')).toBeNull());
+        expect(sent[0].signal?.aborted).toBe(true);
+        const dialog = screen.getByRole('dialog');
+        expect(dialog.querySelectorAll('.box-question')).toHaveLength(0);
+
+        sent[0].handlers.onDone?.(done('Late answer.') as never);
+        sent[0].finish();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(dialog.textContent).not.toContain('Late answer.');
+        expect(screen.queryByRole('alert')).toBeNull();
+        // The box is usable again: a new question goes out.
+        await fireEvent.click(
+            within(screen.getByTestId('home-assistant-panel-chips')).getByRole('button', {
+                name: 'Surprise me',
+            }),
+        );
+        await waitFor(() => expect(sent).toHaveLength(2));
+    });
+
+    it('shows no error banner for an AbortError', async () => {
+        await ask();
+        sent[0].fail(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        await waitFor(() => expect(screen.queryByTestId('home-assistant-waiting')).toBeNull());
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+        expect(sendAssistantMessage).not.toHaveBeenCalled();
+    });
+
+    describe('a stalled stream', () => {
+        afterEach(() => vi.useRealTimers());
+
+        async function askFake() {
+            vi.useFakeTimers();
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(sent).toHaveLength(1);
+        }
+
+        it('offers Stop after about 8 s without a frame, and Stop ends the wait without an error', async () => {
+            await askFake();
+            await vi.advanceTimersByTimeAsync(7900);
+            expect(screen.queryByTestId('home-assistant-stalled')).toBeNull();
+            await vi.advanceTimersByTimeAsync(200);
+            expect(screen.getByTestId('home-assistant-stalled').textContent).toContain(
+                'Taking longer than usual',
+            );
+            expect(screen.getByTestId('home-assistant-announce').textContent).toContain(
+                'Taking longer than usual',
+            );
+
+            await fireEvent.click(screen.getByTestId('home-assistant-stop'));
+            expect(sent[0].signal?.aborted).toBe(true);
+            expect(screen.queryByTestId('home-assistant-waiting')).toBeNull();
+            expect(screen.queryByTestId('home-assistant-stalled')).toBeNull();
+            expect(screen.queryByRole('alert')).toBeNull();
+
+            sent[0].handlers.onDone?.(done('Late answer.') as never);
+            sent[0].finish();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.getByRole('dialog').textContent).not.toContain('Late answer.');
+            expect(screen.queryByRole('alert')).toBeNull();
+        });
+
+        it('every frame starts the 8 s over', async () => {
+            await askFake();
+            await vi.advanceTimersByTimeAsync(7000);
+            sent[0].handlers.onStatus?.({ phase: 'tool', round: 1, tool: 'search_media' });
+            await vi.advanceTimersByTimeAsync(7000);
+            expect(screen.queryByTestId('home-assistant-stalled')).toBeNull();
+            await vi.advanceTimersByTimeAsync(1100);
+            expect(screen.getByTestId('home-assistant-stalled')).toBeTruthy();
+            // A frame after the stall takes the notice away again.
+            sent[0].handlers.onStatus?.({ phase: 'model', round: 2 });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(screen.queryByTestId('home-assistant-stalled')).toBeNull();
+        });
+
+        it('never shows once the answer is done', async () => {
+            await askFake();
+            sent[0].handlers.onDone?.(done('Quick one.') as never);
+            sent[0].finish();
+            await vi.advanceTimersByTimeAsync(20_000);
+            expect(screen.queryByTestId('home-assistant-stalled')).toBeNull();
+        });
+    });
+
+    it('locks the page scroll while the modal is open and gives it back on close', async () => {
+        render(HomeAssistantBox, { data });
+        expect(document.body.style.overflow).toBe('');
+        await fireEvent.click(slotInput());
+        await waitFor(() => expect(document.body.style.overflow).toBe('hidden'));
+        await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+        await waitFor(() => expect(document.body.style.overflow).toBe(''));
+    });
+
+    it('gives the page scroll back when unmounted while open', async () => {
+        const { unmount } = render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        await waitFor(() => expect(document.body.style.overflow).toBe('hidden'));
+        unmount();
+        expect(document.body.style.overflow).toBe('');
+    });
+
+    it('renders text deltas once per animation frame, not once per delta', async () => {
+        await ask();
+        const raf = vi.spyOn(globalThis, 'requestAnimationFrame');
+        try {
+            for (const part of ['One ', 'two ', 'three ', 'four ', 'five']) {
+                sent[0].handlers.onText?.(part);
+            }
+            expect(raf).toHaveBeenCalledTimes(1);
+            await waitFor(() =>
+                expect(
+                    screen
+                        .getByTestId('home-assistant-waiting')
+                        .querySelector('[data-streaming-answer]')?.textContent,
+                ).toContain('One two three four five'),
+            );
+        } finally {
+            raf.mockRestore();
+        }
+    });
+
+    it('keeps role=status on the thinking line only; the streaming answer is aria-busy', async () => {
+        await ask();
+        const waiting = screen.getByTestId('home-assistant-waiting');
+        expect(waiting.getAttribute('role')).toBeNull();
+        expect(screen.getByTestId('home-assistant-status').getAttribute('role')).toBe('status');
+
+        sent[0].handlers.onText?.('Two picks');
+        await waitFor(() =>
+            expect(waiting.querySelector('[data-streaming-answer]')).not.toBeNull(),
+        );
+        expect(waiting.querySelector('[role="status"]')).toBeNull();
+        expect(waiting.querySelector('[data-testid="box-answer"]')?.getAttribute('aria-busy')).toBe(
+            'true',
+        );
+    });
+
+    it('announces "Answer ready" once through the persistent live region', async () => {
+        await ask();
+        const live = screen.getByTestId('home-assistant-announce');
+        expect(live.getAttribute('role')).toBe('status');
+        expect(live.textContent?.trim()).toBe('');
+        sent[0].handlers.onText?.('Two picks for tonight.');
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        expect(live.textContent?.trim()).toBe('');
+        await answer(0, 'Two picks for tonight.');
+        expect(screen.getByTestId('home-assistant-announce')).toBe(live);
+        expect(live.textContent?.trim()).toBe('Answer ready');
+        // The finished answer is not busy any more.
+        expect(
+            screen
+                .getByRole('dialog')
+                .querySelector('[data-testid="box-answer"]')
+                ?.getAttribute('aria-busy'),
+        ).toBeNull();
     });
 });

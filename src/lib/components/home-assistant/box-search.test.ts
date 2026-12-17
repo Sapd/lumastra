@@ -166,6 +166,27 @@ describe('filterFromText', () => {
     it('never picks TV without Live TV', () => {
         expect(filterFromText('was läuft live', false)).toBeNull();
     });
+
+    it.each([
+        'Live Free or Die Hard',
+        'Live and Let Die',
+        'The Movie Night',
+        'Movie 43',
+        'Album Leaf Stories',
+        'Scenes from the Film Festival',
+        'Folge',
+        'Film',
+    ])('does not let "%s" be taken for a filter', (title) => {
+        expect(filterFromText(title, true)).toBeNull();
+    });
+
+    it('needs more words than the hint phrase, with the hint at the start or end', () => {
+        expect(filterFromText('Ada Vale Film', true)).toBe('movie');
+        expect(filterFromText('Film mit Ada Vale', true)).toBe('movie');
+        expect(filterFromText('Quillon Folge 7', true)).toBe('episode');
+        expect(filterFromText('Folge 7', true)).toBeNull();
+        expect(filterFromText('Quillon im TV', true)).toBe('tv');
+    });
 });
 
 describe('groupEpisodes', () => {
