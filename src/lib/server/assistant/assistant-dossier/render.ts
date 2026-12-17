@@ -33,13 +33,43 @@ import {
 
 /** Characters of the whole block, fence excluded (~4 chars per token). */
 export const DOSSIER_TOTAL_CHARS: Readonly<Record<AssistantContextSize, number>> = {
-    compact: 2_900, // ~725 tokens
+    compact: 2_400, // ~600 tokens
     large: 22_000, // ~5.5k tokens
 };
 
-const SECTION_CHARS: Readonly<Record<AssistantContextSize, { profile: number; other: number }>> = {
-    compact: { profile: 750, other: 600 },
-    large: { profile: 2_000, other: 3_000 },
+interface SectionCaps {
+    profile: number;
+    likes: number;
+    open: number;
+    recent: number;
+    music: number;
+    live: number;
+    /** Every section only the large form has. */
+    other: number;
+}
+
+// Compact: the six [C] caps add up to the total, so the heaviest user lands at
+// the total and nothing is dropped; `assistant-token-budget.test.ts` holds the
+// +300 token limit against today's compact taste blocks.
+const SECTION_CHARS: Readonly<Record<AssistantContextSize, SectionCaps>> = {
+    compact: {
+        profile: 550,
+        likes: 400,
+        open: 380,
+        recent: 380,
+        music: 380,
+        live: 280,
+        other: 500,
+    },
+    large: {
+        profile: 2_000,
+        likes: 3_000,
+        open: 3_000,
+        recent: 1_500,
+        music: 3_000,
+        live: 3_000,
+        other: 3_000,
+    },
 };
 
 const TITLE_CHARS = 80;
@@ -47,6 +77,9 @@ const NAME_CHARS = 60;
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const DAYPARTS: readonly Daypart[] = ['morning', 'afternoon', 'evening', 'night'];
 const MORE_RESERVE = 14;
+
+export const DOSSIER_UNAVAILABLE =
+    'DATA UNAVAILABLE: the history could not be read just now. Do not assume the user is new.';
 
 export const DOSSIER_COLD_START = 'COLD START: no watch history, ratings or listening yet.';
 
@@ -221,10 +254,19 @@ export function renderDossier(facts: DossierFacts, size: AssistantContextSize): 
 
     const lines: Array<string | null> = [
         line('PROFILE', profileBody(facts, caps.profile), caps.profile),
-        line('LIKES', likesBody(facts, caps.other), caps.other),
-        line('OPEN SERIES', openSeriesBody(facts, caps.other), caps.other),
-        line('MUSIC', musicBody(facts, caps.other), caps.other),
-        line('LIVE TV', liveTvBody(facts, caps.other), caps.other),
+        line('LIKES', likesBody(facts, caps.likes), caps.likes),
+        line('OPEN SERIES', openSeriesBody(facts, caps.open), caps.open),
+        line(
+            'RECENTLY FINISHED',
+            fit(
+                facts.recentlyFinished.map((r) => title(r.title)),
+                ', ',
+                caps.recent,
+            ),
+            caps.recent,
+        ),
+        line('MUSIC', musicBody(facts, caps.music), caps.music),
+        line('LIVE TV', liveTvBody(facts, caps.live), caps.live),
     ];
 
     if (extended) {
@@ -286,7 +328,9 @@ export function renderDossier(facts: DossierFacts, size: AssistantContextSize): 
         kept.push(text);
         used += text.length + 1;
     }
-    return fenceUntrusted('taste_data', kept.length > 0 ? kept.join('\n') : DOSSIER_COLD_START);
+    // "Cold start" only when every query ran: a failed section is not an empty user.
+    const empty = facts.failedSections.length > 0 ? DOSSIER_UNAVAILABLE : DOSSIER_COLD_START;
+    return fenceUntrusted('taste_data', kept.length > 0 ? kept.join('\n') : empty);
 }
 
 /** The per-request RECENT line (plays of the last 24 hours), fenced; '' when there are none. */

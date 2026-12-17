@@ -160,12 +160,14 @@ vi.mock('$lib/server/assistant/assistant-dossier/index', async () => {
     const { heavyFacts } = await import('./assistant-dossier/dossier.test-support.js');
     return {
         getDossierText: async (args: { size: 'compact' | 'large'; sharedSurface: boolean }) =>
-            args.sharedSurface ? null : renderDossier(heavyFacts(args.size), args.size),
-        loadRecentPlays: async () => [
-            { title: 'Today Harbour', episode: 'S1E2' },
-            { title: 'Tonight Film', episode: null },
-        ],
-        renderRecentPlays,
+            args.sharedSurface
+                ? null
+                : { text: renderDossier(heavyFacts(args.size), args.size), ratings: 18 },
+        getRecentPlaysBlock: async () =>
+            renderRecentPlays([
+                { title: 'Today Harbour', episode: 'S1E2' },
+                { title: 'Tonight Film', episode: null },
+            ]),
     };
 });
 
@@ -624,7 +626,7 @@ describe('dossier (FEATURE_ASSISTANT_DOSSIER)', () => {
         async () => {
             const calls = await run({ message: 'find Interstellar' }, FIND_TITLE);
             expect(calls[0].system).not.toContain('Harbour Number');
-            expect(calls[0].system).not.toContain('block at the end of this prompt');
+            expect(calls[0].system).not.toContain('last <taste_data> block of this prompt');
             expect(lastTurn(calls)).toContain('Rated Title Number 0');
             expect(lastTurn(calls)).toContain('Watched Title Number 0');
             expect(lastTurn(calls)).not.toContain('RECENT');
@@ -642,7 +644,7 @@ describe('dossier (FEATURE_ASSISTANT_DOSSIER)', () => {
                 expect(system.endsWith('</taste_data>')).toBe(true);
                 // The dossier is the LAST thing in the system prompt, after the static rules.
                 expect(system.indexOf('What is data:')).toBeLessThan(system.indexOf('PROFILE:'));
-                expect(system).toContain('block at the end of this prompt');
+                expect(system).toContain('last <taste_data> block of this prompt');
                 const turn = lastTurn(calls);
                 expect(turn).toContain('RECENT (last 24 h');
                 expect(turn).toContain('"Today Harbour" S1E2');
@@ -745,7 +747,7 @@ describe('dossier (FEATURE_ASSISTANT_DOSSIER)', () => {
                 { user, sql: {} as never, restricted: true } as never,
             );
             expect(calls[0].system).not.toContain('PROFILE:');
-            expect(calls[0].system).not.toContain('block at the end of this prompt');
+            expect(calls[0].system).not.toContain('last <taste_data> block of this prompt');
             expect(JSON.stringify(calls[0].messages)).not.toContain('RECENT');
         } finally {
             delete aiOverrides.assistantDossier;

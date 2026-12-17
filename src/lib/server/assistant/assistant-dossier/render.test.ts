@@ -9,12 +9,20 @@ import { emptyDossierFacts } from './facts.js';
 import { heavyFacts, id } from './dossier.test-support.js';
 import {
     DOSSIER_COLD_START,
+    DOSSIER_UNAVAILABLE,
     DOSSIER_TOTAL_CHARS,
     renderDossier,
     renderRecentPlays,
 } from './render.js';
 
-const COMPACT_SECTIONS = ['PROFILE', 'LIKES', 'OPEN SERIES', 'MUSIC', 'LIVE TV'];
+const COMPACT_SECTIONS = [
+    'PROFILE',
+    'LIKES',
+    'OPEN SERIES',
+    'RECENTLY FINISHED',
+    'MUSIC',
+    'LIVE TV',
+];
 const LARGE_ONLY_SECTIONS = [
     'DROPPED',
     'REWATCHES',
@@ -134,6 +142,19 @@ describe('renderDossier', () => {
         // Every line is a known section label or the fence.
         for (const l of text.split('\n').slice(1, -1))
             expect(l).toMatch(/^[A-Z][A-Z ]+?(?: \(\d+\))?: /);
+    });
+
+    it('never reads as an empty user when a section failed to load', () => {
+        const facts = emptyDossierFacts('compact');
+        facts.failedSections = ['likes', 'started-series'];
+        const text = renderDossier(facts, 'compact');
+        expect(text).not.toContain('COLD START');
+        expect(text).toContain(DOSSIER_UNAVAILABLE);
+        // What did load is still shown.
+        facts.likes = [{ id: id(1), title: 'The Quiet Office', mediaType: 'tv', rating: 9 }];
+        const partial = renderDossier(facts, 'compact');
+        expect(partial).toContain('LIKES: rated 8+: "The Quiet Office" 9');
+        expect(partial).not.toContain('COLD START');
     });
 
     it('bounds one very long title', () => {

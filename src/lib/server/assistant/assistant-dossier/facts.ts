@@ -28,11 +28,8 @@ import {
 } from '$lib/server/utils/search-access-context.js';
 import { buildLibraryAccessFilter } from '$lib/server/database/queries/builders/library-access.builder.js';
 import { buildAgeRatingFilter } from '$lib/server/database/queries/builders/age-rating.builder.js';
-import {
-    deniesEverything,
-    type MediaAccessBoundary,
-} from '$lib/server/database/queries/builders/media-access-boundary.js';
-import { resolveSeriesProgress } from '$lib/server/database/queries/series-progress.queries.js';
+import { deniesEverything } from '$lib/server/database/queries/builders/media-access-boundary.js';
+import { listNextAiringForSeries } from '$lib/server/database/queries/series-progress.queries.js';
 import { calendarIncludesMonitored } from '../assistant-tools/series-progress.tool.js';
 import type { AssistantContextSize } from '../assistant-context-size.js';
 
@@ -51,8 +48,6 @@ export const DISLIKE_MAX_RATING = 4;
 export interface DossierLimits {
     /** Titles per list. */
     readonly titles: number;
-    /** Open series that get a per-series progress lookup (the expensive part). */
-    readonly openSeries: number;
     /** Channels, artists and devices. */
     readonly short: number;
     /** Sections only the large form has. */
@@ -60,8 +55,8 @@ export interface DossierLimits {
 }
 
 export const DOSSIER_LIMITS: Readonly<Record<AssistantContextSize, DossierLimits>> = {
-    compact: { titles: 12, openSeries: 6, short: 5, extended: false },
-    large: { titles: 50, openSeries: 25, short: 10, extended: true },
+    compact: { titles: 12, short: 5, extended: false },
+    large: { titles: 50, short: 10, extended: true },
 };
 
 export type Daypart = 'night' | 'morning' | 'afternoon' | 'evening';
@@ -94,6 +89,14 @@ export interface DossierDropped extends DossierTitle {
     episodesWatched: number;
     rating: number | null;
 }
+
+export interface DossierRecentTitle extends DossierTitle {
+    /** `YYYY-MM-DD`, local day. */
+    day: string;
+}
+
+/** Titles on the RECENTLY FINISHED line. */
+export const RECENTLY_FINISHED_LIMIT = 12;
 
 export interface DossierRewatch extends DossierTitle {
     mediaType: 'movie' | 'tv';
@@ -164,9 +167,13 @@ export interface DossierFacts {
     size: AssistantContextSize;
     preferences: DossierPreferences | null;
     habits: DossierHabits | null;
+    /** Sections whose query failed: the text says so instead of reading as an empty user. */
+    failedSections: string[];
     likes: DossierRated[];
     dislikes: DossierRated[];
     openSeries: DossierOpenSeries[];
+    /** Finished movies and series, newest first (at most RECENTLY_FINISHED_LIMIT). */
+    recentlyFinished: DossierRecentTitle[];
     dropped: DossierDropped[];
     rewatches: DossierRewatch[];
     movies: DossierMovie[];
@@ -196,9 +203,11 @@ export function emptyDossierFacts(size: AssistantContextSize): DossierFacts {
         size,
         preferences: null,
         habits: null,
+        failedSections: [],
         likes: [],
         dislikes: [],
         openSeries: [],
+        recentlyFinished: [],
         dropped: [],
         rewatches: [],
         movies: [],
@@ -238,11 +247,21 @@ const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const episodeCode = (season: number | null, episode: number | null): string | null =>
     season === null || episode === null ? null : `S${season}E${episode}`;
 
-/** Run one section; a failure leaves the section out and logs only the section name. */
-async function section<T>(name: string, fallback: T, run: () => Promise<T>): Promise<T> {
+/**
+ * Run one section. A failure leaves the section out, is recorded in `failed`
+ * (so the caller does not cache the result and the text never reads as an
+ * empty user) and logs only the section name.
+ */
+async function section<T>(
+    failed: string[],
+    name: string,
+    fallback: T,
+    run: () => Promise<T>,
+): Promise<T> {
     try {
         return await run();
     } catch (err) {
+        failed.push(name);
         logger.warn('Dossier section failed', {
             section: name,
             error: err instanceof Error ? err.message : String(err),
@@ -443,6 +462,8 @@ async function loadStartedSeries(
             WHERE st.user_id = ${userId}
               AND st.is_watched = true
               AND st.last_watched_at IS NOT NULL
+              -- Same predicate as playable_eps below: an episode that lost its file counts for neither.
+              AND ep.status = 'active' AND ep.has_files = true
               AND COALESCE(ep.season_number, 1) > 0
         ), last_ep AS (
             SELECT DISTINCT ON (series_id) series_id, season_number, episode_number, last_watched_at
@@ -536,7 +557,19 @@ async function loadMovies(
     limit: number,
 ): Promise<{ movies: DossierMovie[]; typicalMinutes: number | null }> {
     const [rows, typical] = await Promise.all([
+        // Movies are picked out of the user's state rows FIRST (EXISTS), so the
+        // episode rows (most of them) are never joined to media_items twice.
         sql<{ id: string; title: string; day: string; finished: boolean; rating: number | null }[]>`
+            WITH movie_state AS (
+                SELECT st.* FROM user_media_state st
+                WHERE st.user_id = ${userId}
+                  AND (st.is_watched = true OR st.resume_position_ms > 0)
+                  AND COALESCE(st.last_watched_at, st.last_event_at) IS NOT NULL
+                  AND EXISTS (
+                      SELECT 1 FROM media_items m
+                      WHERE m.id = st.media_id AND m.media_type = 'movie' AND m.status = 'active'
+                  )
+            )
             SELECT mi.id::text AS id, mi.title,
                    to_char(COALESCE(st.last_watched_at, st.last_event_at) AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS day,
                    st.is_watched AS finished,
@@ -544,11 +577,9 @@ async function loadMovies(
                      WHERE ur.user_id = st.user_id AND ur.media_id = st.media_id
                        AND COALESCE(ur.skipped, false) = false
                      LIMIT 1) AS rating
-            FROM user_media_state st
-            JOIN media_items mi ON mi.id = st.media_id AND mi.media_type = 'movie' AND mi.status = 'active'
-            WHERE st.user_id = ${userId}
-              AND COALESCE(st.last_watched_at, st.last_event_at) IS NOT NULL
-              AND (st.is_watched = true OR st.resume_position_ms > 0)
+            FROM movie_state st
+            JOIN media_items mi ON mi.id = st.media_id
+            WHERE true
               ${fx.lib('mi')}
               ${fx.age('mi')}
             ORDER BY COALESCE(st.last_watched_at, st.last_event_at) DESC, mi.id ASC
@@ -566,6 +597,29 @@ async function loadMovies(
         `,
     ]);
     return { movies: rows, typicalMinutes: typical[0]?.minutes ?? null };
+}
+
+async function loadFinishedMovies(
+    sql: Sql,
+    userId: UserId,
+    fx: AccessFragments,
+    tz: string,
+    limit: number,
+): Promise<DossierRecentTitle[]> {
+    // Walks idx_ums_last_watched_at (user_id, last_watched_at DESC) WHERE is_watched.
+    return sql<DossierRecentTitle[]>`
+        SELECT mi.id::text AS id, mi.title,
+               to_char(st.last_watched_at AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS day
+        FROM user_media_state st
+        JOIN media_items mi ON mi.id = st.media_id AND mi.media_type = 'movie' AND mi.status = 'active'
+        WHERE st.user_id = ${userId}
+          AND st.is_watched = true
+          AND st.last_watched_at IS NOT NULL
+          ${fx.lib('mi')}
+          ${fx.age('mi')}
+        ORDER BY st.last_watched_at DESC, mi.id ASC
+        LIMIT ${limit}
+    `;
 }
 
 async function loadWatchlist(
@@ -633,11 +687,18 @@ async function loadFlags(
     followed: DossierTitle[];
     hidden: DossierTitle[];
 }> {
+    // A flag on an episode (Continue Watching hides single episodes) is read as
+    // a flag on its series; the series, not the episode, passes the access filter.
     const rows = await sql<{ flag_type: string; id: string; title: string }[]>`
         SELECT f.flag_type, mi.id::text AS id, mi.title
         FROM user_media_flags f
-        JOIN media_items mi
-          ON mi.id = CASE WHEN f.target_id ~ ${UUID_PATTERN} THEN f.target_id::uuid END
+        JOIN media_items t
+          ON t.id = CASE WHEN f.target_id ~ ${UUID_PATTERN} THEN f.target_id::uuid END
+         AND t.status = 'active'
+        LEFT JOIN media_items se
+          ON se.id = t.parent_id AND t.media_type = 'episode' AND se.media_type = 'season'
+        LEFT JOIN media_items sr ON sr.id = se.parent_id AND sr.media_type = 'tv'
+        JOIN media_items mi ON mi.id = COALESCE(sr.id, t.id)
         WHERE f.user_id = ${userId}
           AND f.flag_type IN ('series_excluded', 'series_episode_notifications', 'dismissed_cw')
           AND (f.expires_at IS NULL OR f.expires_at > now())
@@ -646,13 +707,12 @@ async function loadFlags(
           ${fx.lib('mi')}
           ${fx.age('mi')}
         ORDER BY f.created_at DESC, mi.id ASC
-        LIMIT ${limit * 3}
+        LIMIT ${limit * 4}
     `;
     const pick = (flag: string): DossierTitle[] =>
-        rows
-            .filter((r) => r.flag_type === flag)
+        [...new Map(rows.filter((r) => r.flag_type === flag).map((r) => [r.id, r.title] as const))]
             .slice(0, limit)
-            .map((r) => ({ id: r.id, title: r.title }));
+            .map(([id, title]) => ({ id, title }));
     return {
         muted: pick('series_excluded'),
         followed: pick('series_episode_notifications'),
@@ -787,52 +847,6 @@ async function loadLiveTv(
         }));
 }
 
-/** Add progress (episodes left, next air day) to the open series that get a lookup. */
-async function enrichOpenSeries(
-    sql: Sql,
-    userId: UserId,
-    access: MediaAccessBoundary,
-    open: DossierOpenSeries[],
-    lookups: number,
-): Promise<void> {
-    const targets = open.slice(0, lookups);
-    const chunk = 4;
-    for (let i = 0; i < targets.length; i += chunk) {
-        await Promise.all(
-            targets.slice(i, i + chunk).map(async (entry) => {
-                try {
-                    const progress = await resolveSeriesProgress(sql, {
-                        userId,
-                        access,
-                        seriesId: entry.id,
-                        includeMonitored: calendarIncludesMonitored(access),
-                        calendar: true,
-                    });
-                    if (!progress) return;
-                    entry.episodesLeft = progress.episodesLeft;
-                    if (progress.lastWatched) {
-                        entry.lastEpisode = episodeCode(
-                            progress.lastWatched.seasonNumber,
-                            progress.lastWatched.episodeNumber,
-                        );
-                    }
-                    if (progress.nextAiring) {
-                        entry.nextAirDay = progress.nextAiring.date;
-                        entry.nextAirEpisode = episodeCode(
-                            progress.nextAiring.seasonNumber,
-                            progress.nextAiring.episodeNumber,
-                        );
-                    }
-                } catch (err) {
-                    logger.debug('Dossier series progress failed', {
-                        error: err instanceof Error ? err.message : String(err),
-                    });
-                }
-            }),
-        );
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Entry points
 // ---------------------------------------------------------------------------
@@ -849,6 +863,7 @@ export async function computeDossierFacts(
     size: AssistantContextSize,
 ): Promise<DossierFacts> {
     const facts = emptyDossierFacts(size);
+    const failed = facts.failedSections;
     const access = searchAccessBoundary(accessCtx);
     // Nothing the caller may see: nothing to say, and no round trip.
     if (deniesEverything(access)) return facts;
@@ -860,21 +875,31 @@ export async function computeDossierFacts(
         age: (alias) => buildAgeRatingFilter(sql, access.age, alias),
     };
 
-    const [preferences, habits, likes, dislikes, started, music, liveTv] = await Promise.all([
-        section('preferences', null, () => loadPreferences(sql, userId)),
-        section('habits', null, () => loadHabits(sql, userId, tz, limits.short)),
-        section('likes', [], () => loadRated(sql, userId, fx, 'like', limits.titles)),
-        section('dislikes', [], () =>
-            loadRated(sql, userId, fx, 'dislike', limits.extended ? limits.titles : 6),
-        ),
-        section('started-series', [], () => loadStartedSeries(sql, userId, fx, tz)),
-        section('music', null, () => loadMusic(sql, userId, fx, tz, limits.short)),
-        accessCtx.liveTvAllowed
-            ? section<DossierChannel[] | null>('live-tv', null, () =>
-                  loadLiveTv(sql, userId, fx, tz, limits.short),
-              )
-            : Promise.resolve(null),
-    ]);
+    // QUERY BUDGET per build (the calendar is read once, never per series):
+    //   compact: preferences 1, habits 1, likes 1, dislikes 1, started series 1,
+    //            music 2, Live TV 1, finished movies 1, next airings 2-3  => 11-12
+    //   large:   the same + rewatches 2, movies 2, watchlist 1, favourites 1, flags 1 => 18-19
+    // Before: + 4-6 queries for EVERY open series (6 compact, 25 large), each
+    // re-reading the whole 90-day calendar: ~45 compact, ~165 large.
+    const [preferences, habits, likes, dislikes, started, music, liveTv, finishedMovies] =
+        await Promise.all([
+            section(failed, 'preferences', null, () => loadPreferences(sql, userId)),
+            section(failed, 'habits', null, () => loadHabits(sql, userId, tz, limits.short)),
+            section(failed, 'likes', [], () => loadRated(sql, userId, fx, 'like', limits.titles)),
+            section(failed, 'dislikes', [], () =>
+                loadRated(sql, userId, fx, 'dislike', limits.extended ? limits.titles : 6),
+            ),
+            section(failed, 'started-series', [], () => loadStartedSeries(sql, userId, fx, tz)),
+            section(failed, 'music', null, () => loadMusic(sql, userId, fx, tz, limits.short)),
+            accessCtx.liveTvAllowed
+                ? section<DossierChannel[] | null>(failed, 'live-tv', null, () =>
+                      loadLiveTv(sql, userId, fx, tz, limits.short),
+                  )
+                : Promise.resolve(null),
+            section(failed, 'finished-movies', [] as DossierRecentTitle[], () =>
+                loadFinishedMovies(sql, userId, fx, tz, RECENTLY_FINISHED_LIMIT),
+            ),
+        ]);
     facts.preferences = preferences;
     facts.habits = habits;
     facts.likes = likes;
@@ -893,14 +918,46 @@ export async function computeDossierFacts(
             title: s.title,
             lastEpisode: episodeCode(s.last_season, s.last_episode),
             lastWatchedDay: s.last_day,
-            episodesLeft: null,
+            episodesLeft: Math.max(0, s.playable_eps - s.watched_eps),
             nextAirDay: null,
             nextAirEpisode: null,
         }));
-    await section('open-series-progress', undefined, () =>
-        enrichOpenSeries(sql, userId, access, open, limits.openSeries),
+    const airings = await section(
+        failed,
+        'open-series-airing',
+        new Map<
+            string,
+            { date: string; seasonNumber: number | null; episodeNumber: number | null }
+        >(),
+        () =>
+            listNextAiringForSeries(sql, {
+                userId,
+                access,
+                seriesIds: open.map((o) => o.id),
+                includeMonitored: calendarIncludesMonitored(access),
+            }),
     );
+    for (const entry of open) {
+        const next = airings.get(entry.id);
+        if (next) {
+            entry.nextAirDay = next.date;
+            entry.nextAirEpisode = episodeCode(next.seasonNumber, next.episodeNumber);
+        }
+    }
     facts.openSeries = open;
+    facts.recentlyFinished = [
+        ...finishedMovies,
+        ...started
+            .filter((s) => s.playable_eps > 0 && s.playable_eps <= s.watched_eps)
+            .map((s): DossierRecentTitle => ({ id: s.id, title: s.title, day: s.last_day })),
+    ]
+        .sort(
+            (a, b) =>
+                (a.day < b.day ? 1 : a.day > b.day ? -1 : 0) ||
+                (a.title < b.title ? -1 : a.title > b.title ? 1 : 0) ||
+                (a.id < b.id ? -1 : 1),
+        )
+        .slice(0, RECENTLY_FINISHED_LIMIT);
 
     if (!limits.extended) return facts;
 
@@ -917,15 +974,15 @@ export async function computeDossierFacts(
         }));
 
     const [rewatches, movies, watchlist, favourites, flags] = await Promise.all([
-        section('rewatches', [], () => loadRewatches(sql, userId, fx, limits.titles)),
-        section('movies', { movies: [], typicalMinutes: null }, () =>
+        section(failed, 'rewatches', [], () => loadRewatches(sql, userId, fx, limits.titles)),
+        section(failed, 'movies', { movies: [], typicalMinutes: null }, () =>
             loadMovies(sql, userId, fx, tz, 10),
         ),
-        section('watchlist', { items: [], total: 0 }, () =>
+        section(failed, 'watchlist', { items: [], total: 0 }, () =>
             loadWatchlist(sql, userId, fx, limits.titles),
         ),
-        section('favourites', [], () => loadFavourites(sql, userId, fx, limits.titles)),
-        section('flags', { muted: [], followed: [], hidden: [] }, () =>
+        section(failed, 'favourites', [], () => loadFavourites(sql, userId, fx, limits.titles)),
+        section(failed, 'flags', { muted: [], followed: [], hidden: [] }, () =>
             loadFlags(sql, userId, fx, limits.titles),
         ),
     ]);
@@ -940,6 +997,18 @@ export async function computeDossierFacts(
     facts.hiddenFromContinueWatching = flags.hidden;
     return facts;
 }
+
+/**
+ * Played in the last 24 hours, as two arms that match the partial indexes of
+ * user_media_state: finished plays walk idx_ums_last_watched_at (is_watched),
+ * unfinished ones idx_ums_last_event_at (resume_position_ms > 0, not watched).
+ * `GREATEST(last_watched_at, last_event_at) > …` could use neither.
+ */
+const recentPlayArms = (sql: Sql): postgres.PendingQuery<postgres.Row[]> => sql`(
+    (st.is_watched = true AND st.last_watched_at > now() - interval '24 hours')
+    OR (st.is_watched = false AND st.resume_position_ms > 0
+        AND st.last_event_at > now() - interval '24 hours')
+)`;
 
 /**
  * What the user played in the last 24 hours (at most `limit` titles, newest
@@ -964,7 +1033,7 @@ export async function loadRecentPlays(
             FROM user_media_state st
             JOIN media_items mi ON mi.id = st.media_id AND mi.media_type = 'movie' AND mi.status = 'active'
             WHERE st.user_id = ${userId}
-              AND GREATEST(st.last_watched_at, st.last_event_at) > now() - interval '24 hours'
+              AND ${recentPlayArms(sql)}
               ${fx.lib('mi')}
               ${fx.age('mi')}
             ORDER BY played_at DESC, mi.id ASC
@@ -979,7 +1048,7 @@ export async function loadRecentPlays(
             JOIN media_items season ON season.id = ep.parent_id AND season.media_type = 'season'
             JOIN media_items series ON series.id = season.parent_id AND series.media_type = 'tv' AND series.status = 'active'
             WHERE st.user_id = ${userId}
-              AND GREATEST(st.last_watched_at, st.last_event_at) > now() - interval '24 hours'
+              AND ${recentPlayArms(sql)}
               ${fx.lib('series')}
               ${fx.age('series')}
             ORDER BY played_at DESC, ep.id ASC

@@ -241,7 +241,9 @@ describe('computeDossierFacts (integration)', () => {
         await sql`INSERT INTO user_media_flags (user_id, target_id, target_type, flag_type)
                   VALUES (${userId}, ${dropped.id}, 'series', 'series_excluded'),
                          (${userId}, ${denied.id}, 'series', 'series_excluded'),
-                         (${userId}, ${deniedMovie}, 'movie', 'dismissed_cw')`;
+                         (${userId}, ${deniedMovie}, 'movie', 'dismissed_cw'),
+                         (${userId}, ${open.episodes[1]}, 'episode', 'dismissed_cw'),
+                         (${userId}, ${denied.episodes[0]}, 'episode', 'dismissed_cw')`;
 
         // Habits: sessions on a TV, plus one too short to count.
         for (let i = 0; i < 6; i++) {
@@ -323,6 +325,17 @@ describe('computeDossierFacts (integration)', () => {
         expect(facts.favourites.map((f) => f.title)).toEqual([OPEN.movieLiked]);
         expect(facts.mutedSeries.map((s) => s.title)).toContain(OPEN.dropped);
         expect(facts.hiddenFromContinueWatching.map((s) => s.title)).toContain(DENIED.movie);
+        // A dismissed EPISODE is read as its series (once), and only if the series is visible.
+        expect(facts.hiddenFromContinueWatching.map((s) => s.title)).toContain(OPEN.series);
+        expect(
+            facts.hiddenFromContinueWatching.filter((s) => s.title === OPEN.series),
+        ).toHaveLength(1);
+        // Finished movies and series, newest first; the open and dropped ones are not among them.
+        const finished = facts.recentlyFinished.map((r) => r.title);
+        expect(finished).toEqual(expect.arrayContaining([OPEN.movieLiked, OPEN.finished]));
+        expect(finished).not.toContain(OPEN.series);
+        expect(finished).not.toContain(OPEN.dropped);
+        expect(facts.failedSections).toEqual([]);
 
         expect(facts.music?.artists.map((a) => [a.name, a.plays, a.skips])).toEqual(
             expect.arrayContaining([
@@ -343,6 +356,7 @@ describe('computeDossierFacts (integration)', () => {
             expect(text).toContain(OPEN.series);
             expect(text).toContain(OPEN.movieLiked);
             expect(text).toContain(OPEN.artist);
+            expect(facts.recentlyFinished.map((r) => r.title)).not.toContain(DENIED.movie);
         }
         const open = await computeDossierFacts(sql, userId, viewer, 'large');
         for (const hidden of [DENIED.series, DENIED.movie, DENIED.rewatched, DENIED.artist]) {

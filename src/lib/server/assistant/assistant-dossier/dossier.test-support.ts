@@ -58,6 +58,10 @@ export function heavyFacts(size: AssistantContextSize): DossierFacts {
         nextAirDay: i % 3 === 0 ? '2026-12-18' : null,
         nextAirEpisode: i % 3 === 0 ? 'S3E6' : null,
     }));
+    facts.recentlyFinished = titles('Finished').map((t, i) => ({
+        ...t,
+        day: `2026-12-${String(10 - (i % 9)).padStart(2, '0')}`,
+    }));
     facts.dropped = titles('Dropped').map((t) => ({
         ...t,
         lastEpisode: 'S2E4',

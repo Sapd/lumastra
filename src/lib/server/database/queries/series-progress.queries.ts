@@ -426,6 +426,45 @@ export async function listSeriesInProgress(
     return rows.map((r) => r.series_id);
 }
 
+export interface ListNextAiringArgs {
+    userId: UserId;
+    access: MediaAccessBoundary;
+    seriesIds: readonly string[];
+    includeMonitored?: boolean;
+    now?: Date;
+}
+
+/**
+ * The next announced, unwatched episode of each given series, from ONE read of
+ * the 90-day release calendar (plus one watched-state lookup) however many
+ * series are asked for. `resolveSeriesProgress` does the same per series.
+ */
+export async function listNextAiringForSeries(
+    sql: postgres.Sql,
+    args: ListNextAiringArgs,
+): Promise<Map<string, SeriesNextAiring>> {
+    const result = new Map<string, SeriesNextAiring>();
+    if (deniesEverything(args.access) || args.seriesIds.length === 0) return result;
+    const start = localDayAsUtcMidnight(args.now ?? new Date());
+    const end = new Date(start.getTime() + CALENDAR_HORIZON_DAYS * MS_PER_DAY);
+    const rows = await upcomingCalendarEpisodes(
+        sql,
+        args.userId,
+        args.access,
+        args.includeMonitored === true,
+        start,
+        end,
+        new Set(args.seriesIds),
+    );
+    // Soonest first: the first row of a series is its next episode.
+    for (const row of rows) {
+        if (row.series_id && !result.has(row.series_id)) {
+            result.set(row.series_id, toNextAiring(row));
+        }
+    }
+    return result;
+}
+
 export interface ListSeriesAiringSoonArgs {
     userId: UserId;
     access: MediaAccessBoundary;

@@ -17,7 +17,10 @@
  */
 
 import { createHash } from 'node:crypto';
-import type { SetAllowDownloadsResponse, SetAllowLiveTvResponse } from '$lib/schemas/api-admin-responses.js';
+import type {
+    SetAllowDownloadsResponse,
+    SetAllowLiveTvResponse,
+} from '$lib/schemas/api-admin-responses.js';
 import type postgres from 'postgres';
 import { AdminUserEmailSchema } from '$lib/schemas/admin-user.js';
 import * as m from '$lib/paraglide/messages.js';
@@ -754,6 +757,16 @@ export async function deleteUser(
     // cascade). Write the audit entry FIRST — before any post-commit side-effects
     // that could throw — so the erasure is always recorded even if revoke fails.
     invalidateUserAdminCache(target.username);
+    // The assistant's taste dossier is user-private text cached for 30 minutes:
+    // drop it with the account (entries are stored under the user id).
+    try {
+        const { cacheManager, CACHE_NAMESPACES } = await import('$lib/server/cache/index.js');
+        await cacheManager.for(CACHE_NAMESPACES.assistantDossier).deleteUserCache(target.id);
+    } catch (err) {
+        logger.warn('Could not drop the assistant dossier cache after erasure', {
+            error: String(err),
+        });
+    }
     if (deviceSessionIds.length > 0) {
         try {
             const { handleDeviceSessionsRevoked } =
