@@ -211,4 +211,37 @@ describe('AssistantKnowledgeSection', () => {
         );
         await waitFor(() => expect(api.forgetAssistantKnowledge).toHaveBeenCalledWith(false));
     });
+    test('shows the profile note with its guess label and "Write it again" clears it', async () => {
+        const note = 'This viewer seems to like calm dramas.';
+        const withNote: AssistantKnowledgeResponse = {
+            ...initial(),
+            sections: [
+                {
+                    key: 'narrative',
+                    title: 'Profile note',
+                    lines: [{ key: 'narrative:text', text: note }],
+                },
+                ...initial().sections,
+            ],
+        };
+        server(withNote);
+        api.updateAssistantKnowledge.mockResolvedValue({
+            data: initial(),
+            error: null,
+            status: 200,
+        });
+        render(AssistantKnowledgeSection);
+        expect(await screen.findByText(note)).toBeTruthy();
+        expect(screen.getByText('A guess from your viewing, may be wrong')).toBeTruthy();
+        // The note has no per-line delete button, only the section one.
+        expect(screen.queryByRole('button', { name: new RegExp(note) })).toBeNull();
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+        await waitFor(() =>
+            expect(api.updateAssistantKnowledge).toHaveBeenCalledWith({
+                regenerateNarrative: true,
+            }),
+        );
+        await waitFor(() => expect(screen.queryByText(note)).toBeNull());
+    });
 });

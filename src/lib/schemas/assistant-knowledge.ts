@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 /** Section keys, in prompt order (mirrors `DOSSIER_SECTION_KEYS` on the server). */
 export const AssistantKnowledgeSectionKeySchema = z.enum([
+    'narrative',
     'profile',
     'likes',
     'open_series',
@@ -54,13 +55,16 @@ export const AssistantKnowledgePatchSchema = z
         hideSection: AssistantKnowledgeSectionKeySchema.optional(),
         hideItem: ItemKeySchema.optional(),
         restoreAll: z.literal(true).optional(),
+        /** Delete the written profile note; the next large build writes a new one. */
+        regenerateNarrative: z.literal(true).optional(),
     })
     .refine(
         (b) =>
             b.enabled !== undefined ||
             b.hideSection !== undefined ||
             b.hideItem !== undefined ||
-            b.restoreAll !== undefined,
+            b.restoreAll !== undefined ||
+            b.regenerateNarrative !== undefined,
         { message: 'At least one field is required' },
     );
 export type AssistantKnowledgePatch = z.infer<typeof AssistantKnowledgePatchSchema>;

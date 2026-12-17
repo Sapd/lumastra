@@ -30,6 +30,8 @@ const settingsState = {
         disabled: false,
         hiddenSections: [] as string[],
         hiddenItems: [] as string[],
+        narrative: null as string | null,
+        narrativeBuiltAt: null as Date | null,
         version: 0,
     },
     fail: false,
@@ -39,6 +41,10 @@ vi.mock('$lib/server/database/queries/assistant-dossier.queries.js', () => ({
         if (settingsState.fail) throw new Error('db down');
         return settingsState.value;
     },
+}));
+const maybeScheduleNarrative = vi.fn();
+vi.mock('./narrative-service.js', () => ({
+    maybeScheduleNarrative: (...a: unknown[]) => maybeScheduleNarrative(...a),
 }));
 const computeDossierFacts = vi.fn();
 vi.mock('./facts.js', async (importOriginal) => ({
@@ -73,9 +79,17 @@ beforeEach(() => {
     store.clear();
     sets.length = 0;
     computeDossierFacts.mockReset();
+    maybeScheduleNarrative.mockReset();
     deleted.length = 0;
     settingsState.fail = false;
-    settingsState.value = { disabled: false, hiddenSections: [], hiddenItems: [], version: 0 };
+    settingsState.value = {
+        disabled: false,
+        hiddenSections: [],
+        hiddenItems: [],
+        narrative: null,
+        narrativeBuiltAt: null,
+        version: 0,
+    };
 });
 
 describe('getDossierText', () => {
@@ -171,6 +185,8 @@ describe('the knowledge settings of the user', () => {
             disabled: false,
             hiddenSections: ['music'],
             hiddenItems: [`likes:${id(0)}`],
+            narrative: null,
+            narrativeBuiltAt: null,
             version: 7,
         };
         const filtered = await getDossierText({ ...base, size: 'large' });
@@ -190,6 +206,8 @@ describe('the knowledge settings of the user', () => {
             disabled: false,
             hiddenSections: [],
             hiddenItems: [`likes:${id(0)}`],
+            narrative: null,
+            narrativeBuiltAt: null,
             version: 9,
         };
         const second = await getDossierText({ ...base, size: 'large' });
@@ -211,6 +229,8 @@ describe('getDossierView', () => {
             disabled: false,
             hiddenSections: ['music'],
             hiddenItems: [`likes:${id(0)}`],
+            narrative: null,
+            narrativeBuiltAt: null,
             version: 3,
         };
         const view = await getDossierView({
@@ -253,6 +273,8 @@ describe('RECENT and the fallback honour the deletions', () => {
             disabled: false,
             hiddenSections: [],
             hiddenItems: ['open_series:series-1'],
+            narrative: null,
+            narrativeBuiltAt: null,
             version: 4,
         };
         const filtered = await getRecentPlaysBlock(base);
@@ -281,6 +303,8 @@ describe('RECENT and the fallback honour the deletions', () => {
             disabled: false,
             hiddenSections: [],
             hiddenItems: ['likes:x'],
+            narrative: null,
+            narrativeBuiltAt: null,
             version: 2,
         };
         expect((await getDossierText(base))?.disabled).toBe(true);
@@ -288,10 +312,67 @@ describe('RECENT and the fallback honour the deletions', () => {
             disabled: false,
             hiddenSections: ['music'],
             hiddenItems: [],
+            narrative: null,
+            narrativeBuiltAt: null,
             version: 3,
         };
         expect((await getDossierText(base))?.disabled).toBe(true);
-        settingsState.value = { disabled: false, hiddenSections: [], hiddenItems: [], version: 0 };
+        settingsState.value = {
+            disabled: false,
+            hiddenSections: [],
+            hiddenItems: [],
+            narrative: null,
+            narrativeBuiltAt: null,
+            version: 0,
+        };
         expect(await getDossierText(base)).toBeNull();
+    });
+});
+
+describe('the taste narrative', () => {
+    const NOTE = 'This viewer seems to like calm dramas.';
+
+    it('is the first section of the large text and absent from compact', async () => {
+        settingsState.value = { ...settingsState.value, narrative: NOTE, version: 3 };
+        computeDossierFacts.mockResolvedValue(heavyFacts('large'));
+        const large = await getDossierText({ ...base, size: 'large' });
+        expect(large?.text.split('\n')[1]).toBe(
+            `PROFILE NOTE (a guess from viewing data, may be wrong): ${NOTE}`,
+        );
+        computeDossierFacts.mockResolvedValue(heavyFacts('compact'));
+        const compact = await getDossierText({ ...base, size: 'compact' });
+        expect(compact?.text).not.toContain('PROFILE NOTE');
+    });
+
+    it('is not rendered once its section is deleted', async () => {
+        settingsState.value = {
+            ...settingsState.value,
+            narrative: NOTE,
+            hiddenSections: ['narrative'],
+            version: 4,
+        };
+        computeDossierFacts.mockResolvedValue(heavyFacts('large'));
+        expect((await getDossierText({ ...base, size: 'large' }))?.text).not.toContain(
+            'PROFILE NOTE',
+        );
+    });
+
+    it('is scheduled on a cache miss only, in the background, with the locale', async () => {
+        computeDossierFacts.mockResolvedValue(heavyFacts('large'));
+        await getDossierText({ ...base, size: 'large', locale: 'de', isAdmin: true });
+        await getDossierText({ ...base, size: 'large', locale: 'de' });
+        expect(maybeScheduleNarrative).toHaveBeenCalledTimes(1);
+        expect(maybeScheduleNarrative.mock.calls[0][0]).toMatchObject({
+            size: 'large',
+            locale: 'de',
+            isAdmin: true,
+        });
+    });
+
+    it('is never scheduled for a shared surface or a switched-off user', async () => {
+        await getDossierText({ ...base, size: 'large', sharedSurface: true });
+        settingsState.value = { ...settingsState.value, disabled: true, version: 8 };
+        await getDossierText({ ...base, size: 'large' });
+        expect(maybeScheduleNarrative).not.toHaveBeenCalled();
     });
 });

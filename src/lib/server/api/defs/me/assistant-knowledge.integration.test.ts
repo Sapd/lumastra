@@ -121,6 +121,8 @@ describe('/me/assistant-knowledge (integration)', () => {
                 disabled: false,
                 hiddenSections: [],
                 hiddenItems: [],
+                narrative: null,
+                narrativeBuiltAt: null,
                 version: 0,
             });
             await hideDossierItem(sql, alice.id, 'likes:x');

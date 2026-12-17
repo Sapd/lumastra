@@ -5,7 +5,8 @@
  * defs/me/assistant-knowledge.ts: "What the assistant knows about me".
  *
  *   GET    /me/assistant-knowledge                  what the model reads, per section and line
- *   PATCH  /me/assistant-knowledge                  off switch, delete a line or section, restore
+ *   PATCH  /me/assistant-knowledge                  off switch, delete a line or section, restore,
+ *                                                   regenerateNarrative (clears the profile note)
  *   DELETE /me/assistant-knowledge[?chatHistory=true]   forget everything
  *
  * Self-scoped by the session: no id parameter exists, every query takes the
@@ -35,8 +36,10 @@ import {
     restoreDossierHidden,
     MAX_HIDDEN_ITEMS,
     deleteDossierSettings,
+    clearDossierNarrative,
 } from '$lib/server/database/queries/assistant-dossier.queries.js';
 import { deleteAssistantMessages } from '$lib/server/database/queries/assistant.queries.js';
+import { resetNarrativeAttempt } from '$lib/server/assistant/assistant-dossier/narrative-service.js';
 import {
     getDossierView,
     invalidateDossierCache,
@@ -143,8 +146,15 @@ export const def = defineEndpoint({
 
             if (body.restoreAll) await restoreDossierHidden(sql, userId);
             if (body.enabled !== undefined) await setDossierDisabled(sql, userId, !body.enabled);
-            if (body.hideSection !== undefined)
+            if (body.hideSection !== undefined) {
                 await hideDossierSection(sql, userId, body.hideSection);
+                // Deleting the note deletes the stored text, not just its display.
+                if (body.hideSection === 'narrative') await clearDossierNarrative(sql, userId);
+            }
+            if (body.regenerateNarrative) {
+                await clearDossierNarrative(sql, userId);
+                resetNarrativeAttempt(userId);
+            }
             const itemHidden =
                 body.hideItem === undefined || (await hideDossierItem(sql, userId, body.hideItem));
             await invalidateDossierCache(userId);
@@ -166,6 +176,7 @@ export const def = defineEndpoint({
             const withHistory = query?.chatHistory === true;
 
             await deleteDossierSettings(sql, userId);
+            resetNarrativeAttempt(userId);
             if (withHistory) await deleteAssistantMessages(sql, userId);
             await invalidateDossierCache(userId);
             return typedJson(AssistantKnowledgeForgetResponseSchema, {

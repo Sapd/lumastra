@@ -81,6 +81,12 @@ const MORE_RESERVE = 14;
 export const DOSSIER_UNAVAILABLE =
     'DATA UNAVAILABLE: the history could not be read just now. Do not assume the user is new.';
 
+/** Label of the stored taste note; the model is told it is a guess. */
+export const NARRATIVE_LABEL = 'PROFILE NOTE (a guess from viewing data, may be wrong)';
+/** Longest narrative the validator accepts and the renderer shows. */
+export const NARRATIVE_MAX_CHARS = 700;
+const NARRATIVE_SECTION_CHARS = NARRATIVE_MAX_CHARS + NARRATIVE_LABEL.length + 10;
+
 export const DOSSIER_COLD_START = 'COLD START: no watch history, ratings or listening yet.';
 
 /** The user deleted everything there was: not a new user, so not "cold start". */
@@ -116,6 +122,7 @@ export const NO_HIDDEN: DossierHidden = { sections: [], items: [] };
 
 /** Section keys in prompt order; a section the user deleted is named by one of these. */
 export const DOSSIER_SECTION_KEYS = [
+    'narrative',
     'profile',
     'likes',
     'open_series',
@@ -135,6 +142,7 @@ export type DossierSectionKey = (typeof DOSSIER_SECTION_KEYS)[number];
 
 /** Plain English names for the knowledge page (it translates by key). */
 export const DOSSIER_SECTION_TITLES: Readonly<Record<DossierSectionKey, string>> = {
+    narrative: 'Profile note',
     profile: 'Profile',
     likes: 'Ratings',
     open_series: 'Series in progress',
@@ -424,6 +432,7 @@ export function buildDossierSections(
     facts: DossierFacts,
     size: AssistantContextSize,
     hidden: DossierHidden = NO_HIDDEN,
+    narrative: string | null = null,
 ): DossierSection[] {
     const caps = SECTION_CHARS[size];
     const extended = DOSSIER_LIMITS[size].extended;
@@ -480,6 +489,21 @@ export function buildDossierSections(
                 built: () => liveTvBuilt(facts, caps.live, visible),
             },
         ];
+
+    // The stored taste note: large only, first, and labelled as a guess. It is
+    // model output derived from viewing data, so it goes through the same
+    // one-line escaping as a title and sits inside the same fence.
+    if (extended && narrative) {
+        plans.unshift({
+            key: 'narrative',
+            label: NARRATIVE_LABEL,
+            cap: NARRATIVE_SECTION_CHARS,
+            built: () => {
+                const text = untrustedInline(narrative, NARRATIVE_MAX_CHARS);
+                return { body: text, shown: [{ key: 'narrative:text', text }] };
+            },
+        });
+    }
 
     if (extended) {
         plans.push(
@@ -584,8 +608,9 @@ export function renderDossier(
     facts: DossierFacts,
     size: AssistantContextSize,
     hidden: DossierHidden = NO_HIDDEN,
+    narrative: string | null = null,
 ): string {
-    const kept = buildDossierSections(facts, size, hidden).map((s) => s.text);
+    const kept = buildDossierSections(facts, size, hidden, narrative).map((s) => s.text);
     // "Cold start" only when every query ran: a failed section is not an empty user.
     let empty = facts.failedSections.length > 0 ? DOSSIER_UNAVAILABLE : DOSSIER_COLD_START;
     // Nothing left because the user deleted it all is not a new user either.

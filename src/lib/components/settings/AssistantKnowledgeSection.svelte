@@ -26,6 +26,7 @@
     } from '$lib/schemas/assistant-knowledge.js';
 
     const SECTION_TITLES: Record<string, () => string> = {
+        narrative: m.settings_assistant_section_narrative,
         profile: m.settings_assistant_section_profile,
         likes: m.settings_assistant_section_likes,
         open_series: m.settings_assistant_section_open_series,
@@ -230,25 +231,48 @@
                             {m.settings_assistant_delete_section()}
                         </button>
                     {/snippet}
-                    {#each section.lines as lineItem (lineItem.key)}
-                        <div class="between py-2.5 px-4 gap-4">
-                            <span class="text-sm min-w-0 break-words">{lineItem.text}</span>
+                    {#if section.key === 'narrative'}
+                        <!-- The written note: shown verbatim, deleted as a whole or rewritten. -->
+                        <div class="py-3 px-4 space-y-2">
+                            <p class="text-xs text-surface-400">
+                                {m.settings_assistant_narrative_label()}
+                            </p>
+                            {#each section.lines as lineItem (lineItem.key)}
+                                <p class="text-sm break-words">{lineItem.text}</p>
+                            {/each}
                             <button
                                 type="button"
-                                class="btn btn-sm variant-ghost-surface shrink-0"
+                                class="btn btn-sm variant-ghost-surface"
                                 disabled={busy}
-                                aria-label={m.settings_assistant_delete_line_label({
-                                    text: lineItem.text,
-                                })}
                                 onclick={() =>
                                     change(
-                                        { hideItem: lineItem.key },
-                                        m.settings_assistant_status_line_deleted(),
+                                        { regenerateNarrative: true },
+                                        m.settings_assistant_status_narrative_rewrite(),
                                     )}>
-                                {m.settings_assistant_delete_line()}
+                                {m.settings_assistant_narrative_rewrite()}
                             </button>
                         </div>
-                    {/each}
+                    {:else}
+                        {#each section.lines as lineItem (lineItem.key)}
+                            <div class="between py-2.5 px-4 gap-4">
+                                <span class="text-sm min-w-0 break-words">{lineItem.text}</span>
+                                <button
+                                    type="button"
+                                    class="btn btn-sm variant-ghost-surface shrink-0"
+                                    disabled={busy}
+                                    aria-label={m.settings_assistant_delete_line_label({
+                                        text: lineItem.text,
+                                    })}
+                                    onclick={() =>
+                                        change(
+                                            { hideItem: lineItem.key },
+                                            m.settings_assistant_status_line_deleted(),
+                                        )}>
+                                    {m.settings_assistant_delete_line()}
+                                </button>
+                            </div>
+                        {/each}
+                    {/if}
                 </SettingsGroup>
             {/each}
         {/if}

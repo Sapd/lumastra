@@ -1047,14 +1047,17 @@ export async function recordChatTokenUsage(
     userId: UserId,
     isAdmin: boolean,
     tokens: number,
+    /** false for a background call (no message was sent): tokens count, the message count does not. */
+    countMessage = true,
 ): Promise<void> {
     const safeTokens = Math.max(0, Math.round(tokens));
+    const messages = countMessage ? 1 : 0;
     await sql`
         INSERT INTO assistant_rate_limits (user_id, date, message_count, is_admin, tokens_used)
-        VALUES (${userId}, CURRENT_DATE, 1, ${isAdmin}, ${safeTokens})
+        VALUES (${userId}, CURRENT_DATE, ${messages}, ${isAdmin}, ${safeTokens})
         ON CONFLICT (user_id, date)
         DO UPDATE SET
-            message_count = assistant_rate_limits.message_count + 1,
+            message_count = assistant_rate_limits.message_count + ${messages},
             tokens_used = assistant_rate_limits.tokens_used + ${safeTokens}
     `;
 }

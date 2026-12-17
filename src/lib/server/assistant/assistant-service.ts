@@ -1026,6 +1026,8 @@ async function runAdmittedAssistant(
                     accessCtx,
                     size: ai.assistantContextSize === 'large' ? 'large' : 'compact',
                     sharedSurface,
+                    locale: input.locale,
+                    isAdmin: userIsAdmin,
                 }),
                 getRecentPlaysBlock({ sql, userId, accessCtx }),
             ]);

@@ -31,6 +31,7 @@ import {
     type DossierSettings,
 } from '$lib/server/database/queries/assistant-dossier.queries.js';
 import { computeDossierFacts, loadRecentPlays } from './facts.js';
+import { maybeScheduleNarrative } from './narrative-service.js';
 import {
     buildDossierSections,
     renderDossier,
@@ -41,7 +42,7 @@ import {
 const logger = Logger.for('AssistantDossier');
 
 /** Bumped when the rendered shape changes, so no old text is served. */
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 /** The RECENT line changes after every play; a minute is the longest it may lag. */
 const RECENT_TTL_MS = 60_000;
 
@@ -52,6 +53,10 @@ export interface GetDossierTextArgs {
     size: AssistantContextSize;
     /** The run answers a room others read: no dossier, ever. */
     sharedSurface: boolean;
+    /** The user's UI locale: the language a taste narrative is written in. */
+    locale?: string;
+    /** Whom the (background) narrative call is charged to. */
+    isAdmin?: boolean;
 }
 
 export interface DossierText {
@@ -124,7 +129,7 @@ export async function getDossierView(args: {
         const settings = await getDossierSettings(sql, userId);
         const facts = await computeDossierFacts(sql, userId, accessCtx, size);
         return {
-            sections: buildDossierSections(facts, size, hiddenOf(settings)),
+            sections: buildDossierSections(facts, size, hiddenOf(settings), settings.narrative),
             sources: dossierSources(accessCtx),
         };
     } catch (err) {
@@ -180,9 +185,21 @@ export async function getDossierText(args: GetDossierTextArgs): Promise<DossierT
             const started = Date.now();
             const facts = await computeDossierFacts(sql, userId, accessCtx, size);
             const value: DossierText = {
-                text: renderDossier(facts, size, hiddenOf(settings)),
+                text: renderDossier(facts, size, hiddenOf(settings), settings.narrative),
                 ratings: facts.likes.length + facts.dislikes.length,
             };
+            // The narrative is written for the NEXT question, in the background.
+            maybeScheduleNarrative({
+                sql,
+                userId,
+                accessCtx,
+                facts,
+                size,
+                settings,
+                locale: args.locale,
+                isAdmin: args.isAdmin,
+                onStored: () => invalidateDossierCache(userId),
+            });
             logger.debug('Assistant dossier built', {
                 size,
                 chars: value.text.length,
