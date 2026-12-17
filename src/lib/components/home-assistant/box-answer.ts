@@ -51,6 +51,14 @@ export function settleStreamingMarkdown(text: string): string {
 }
 
 /**
+ * The answer as a screen reader should hear it: link titles without their
+ * markdown or `ref:` targets, no bold marks.
+ */
+export function plainAnswerText(text: string): string {
+    return text.replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1').replace(/\*\*/g, '');
+}
+
+/**
  * Split an answer into paragraphs (blank lines). A code fence can span blank
  * lines, so text with one stays whole.
  */

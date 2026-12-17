@@ -25,6 +25,8 @@
     } from '$lib/utils/assistant-utils';
     import { sanitizeAssistantHtml } from '$lib/components/ai-assistant/assistant-sanitize';
     import BoxResultRow from './BoxResultRow.svelte';
+    import BoxAnswer from './BoxAnswer.svelte';
+    import { plainAnswerText } from './box-answer';
     import type { QuickState, SearchFilter } from './box-search';
 
     interface Props {
@@ -139,7 +141,7 @@
     <!-- Always mounted, empty until the answer is complete: a region that is
          inserted already filled is not reliably announced. -->
     <div class="sr-only" role="status" aria-live="polite" data-testid="home-assistant-quick-live">
-        {quick.status === 'done' ? quick.answer.text : ''}
+        {quick.status === 'done' ? plainAnswerText(quick.answer.text) : ''}
     </div>
     {#if quick.status !== 'idle'}
         <section
@@ -155,9 +157,10 @@
                 {#if quick.status === 'loading'}
                     {#if quick.partial}
                         <!-- Not announced token by token; the finished answer is. -->
-                        <p class="whitespace-pre-wrap break-words" aria-hidden="true">
-                            {quick.partial}
-                        </p>
+                        <!-- Titles turn into links as they arrive, like the thread's answer. -->
+                        <div aria-hidden="true">
+                            <BoxAnswer content={quick.partial} streaming />
+                        </div>
                     {:else}
                         <p class="text-surface-400 flex items-center gap-2">
                             <span class="thinking-dot" aria-hidden="true"></span>

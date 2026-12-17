@@ -9,7 +9,12 @@ vi.mock('$lib/components/ai-assistant/assistant-sanitize', async (importOriginal
     return { ...actual, sanitizeAssistantHtml: vi.fn(actual.sanitizeAssistantHtml) };
 });
 
-import { renderAnswerParagraphs, settleStreamingMarkdown, splitParagraphs } from './box-answer';
+import {
+    plainAnswerText,
+    renderAnswerParagraphs,
+    settleStreamingMarkdown,
+    splitParagraphs,
+} from './box-answer';
 
 describe('settleStreamingMarkdown', () => {
     it('shows a title that is still arriving as plain text', () => {
@@ -119,5 +124,13 @@ describe('renderAnswerParagraphs: finished paragraphs are not sanitized again', 
             false,
         );
         expect(after[1]).not.toContain('data-movie-index');
+    });
+});
+
+describe('plainAnswerText', () => {
+    it('reads link titles without their targets', () => {
+        expect(
+            plainAnswerText('Try [Harbour Lights](ref:12:movie) and **[Quillon](ref:9:tv)**.'),
+        ).toBe('Try Harbour Lights and Quillon.');
     });
 });
