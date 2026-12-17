@@ -38,7 +38,10 @@ describe('ASSISTANT_PURIFY_CONFIG', () => {
         expect(ASSISTANT_PURIFY_CONFIG.ALLOW_DATA_ATTR).toBe(false);
         const dataAttrs = ASSISTANT_PURIFY_CONFIG.ALLOWED_ATTR.filter((a) => a.startsWith('data-'));
         expect(dataAttrs.sort()).toEqual([...ASSISTANT_DATA_ATTRS].sort());
-        const handler = readFileSync(join(__dirname, 'AssistantMessage.svelte'), 'utf8');
+        // The click handlers of the assistant: the answer text and the search list.
+        const handler = ['BoxAnswer.svelte', 'BoxSearch.svelte']
+            .map((file) => readFileSync(join(__dirname, '../home-assistant', file), 'utf8'))
+            .join('\n');
         const read = [...handler.matchAll(/dataset\.(\w+)/g)].map(
             (m) => 'data-' + m[1].replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()),
         );

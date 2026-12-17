@@ -4,23 +4,25 @@
 -->
 
 <!--
-  The assistant box under the homepage hero.
+  The assistant: a slot under the homepage hero and a modal.
 
   Two parts, and the split is the point:
 
   - The SLOT sits in the page flow and has a fixed height (one input row, one
     chip row that scrolls sideways and never wraps). It looks the same whether
-    the panel is open or not, so nothing below it ever moves.
-  - The PANEL is a fixed layer on top of the page, moved to <body>, anchored
-    to the slot's top edge and growing downward to about 70 % of the viewport
-    (a full-height sheet on a phone). The page beneath keeps its scroll
-    position.
+    the modal is open or not, so nothing below it ever moves.
+  - The MODAL is a fixed layer on top of the page, moved to <body>: centered,
+    as wide as the search overlay, about 85 % of the viewport tall (a
+    full-screen sheet on a phone), same backdrop. The page beneath keeps its
+    scroll position. It is THE assistant: there is no separate chat page.
+    `/assistant` redirects to the homepage, which calls `openAssistant`.
 
-  A conversation here is short-lived on purpose: opening the box from
-  collapsed starts a new one and sends no earlier turns to the model, and a
-  follow-up sends at most the last six. An old conversation would be paid for
-  again with every round of every question. Nothing stored is deleted: "Open
-  full chat" shows everything.
+  The conversation is kept while the page lives (closing and reopening shows
+  it again) and across reloads: the first open restores the last turns from
+  the server (text only), minus anything cleared with "New conversation",
+  which stores a cutoff time that stays hidden. A follow-up sends at most the
+  last six turns to the model: an old conversation would be paid for again
+  with every round of every question.
 
   Waiting: the model first thinks for a second or three and then the whole
   answer arrives in one burst, so there is an explicit "Thinking…" line from
@@ -28,10 +30,11 @@
   line names the current step and the finished ones stay as small checked
   items; a thin light runs along the input row until text arrives.
 
-  Motion (box-motion.ts, CSS below): the panel grows out of the slot's rect
-  with `clip-path` (a sheet slide on a phone) and shrinks back on close; the
-  DOM stays until that ends. Only clip-path, transform and opacity move, so the
-  page never shifts. `prefers-reduced-motion` gets opacity fades only.
+  Motion (box-motion.ts, CSS below): opened from the slot the modal grows out
+  of the slot's rect with `clip-path` (a sheet slide on a phone) and shrinks
+  back on close; opened from elsewhere it scales and fades in from the center.
+  The DOM stays until that ends. Only clip-path, transform and opacity move,
+  so the page never shifts. `prefers-reduced-motion` gets opacity fades only.
 -->
 <script lang="ts">
     import { tick, untrack } from 'svelte';
@@ -44,7 +47,6 @@
         getRecentSearches,
     } from '$lib/utils/search/recent-searches';
     import * as m from '$lib/paraglide/messages.js';
-    import { resolve } from '$lib/paths';
     import * as aiApi from '$lib/api/ai';
     import type {
         AssistantUiBlock,
@@ -120,7 +122,15 @@
     /** Chips that stagger in; later ones share the last delay. */
     const MAX_STAGGERED_CHIPS = 6;
 
+    /** localStorage key: ISO cutoff, so a conversation cleared with "New conversation" stays cleared across reloads. */
+    const HISTORY_CUTOFF_KEY = 'assistant:historyCutoff';
+    /** The empty state waits this long for the history call before it shows. */
+    const HISTORY_WAIT_MS = 600;
+    const HISTORY_LIMIT = 50;
+
     type BoxMessage = Message & {
+        /** Restored from the server: no entrance motion, text only. */
+        restored?: boolean;
         uiBlocks?: AssistantUiBlock[];
         /** The cards were already on screen while the answer was coming. */
         blocksShownLive?: boolean;
@@ -144,7 +154,22 @@
     let streamingText = $state('');
     let liveBlocks = $state<AssistantUiBlock[]>([]);
     let errorText = $state('');
+    /** The question to resend when the error line's "Try again" is clicked. */
+    let lastFailed = $state<{ text: string } | null>(null);
     let panelStyle = $state('');
+    /** The slot the modal grows out of; null when it opened from elsewhere. */
+    let motionSlot = $state<HTMLElement | null>(null);
+    /** "New conversation" was clicked once and waits for its confirmation. */
+    let confirmingNew = $state(false);
+    /** False while the history call runs: the empty state must not flash first. */
+    let emptyReady = $state(true);
+    let confirmButtonEl = $state<HTMLButtonElement | null>(null);
+    /** Whatever had focus when the modal opened, so closing can give it back. */
+    let openerEl: HTMLElement | null = null;
+    /** It opened from the slot (even when the slot was off screen and nothing grew from it). */
+    let openedFromSlot = false;
+    /** The history is asked for once per page session (or skipped by a first send). */
+    let historyRequested = false;
 
     let slotEl = $state<HTMLElement | null>(null);
     let slotInputEl = $state<HTMLTextAreaElement | null>(null);
@@ -238,25 +263,22 @@
         return { destroy: () => node.remove() };
     }
 
-    /** Anchor the panel to the slot's top edge, keeping it inside the viewport. */
+    /**
+     * On a phone the modal is a full-screen sheet. The on-screen keyboard
+     * shrinks the VISUAL viewport, not the layout viewport: sized by `100vh`
+     * or `inset: 0` the input row would sit under the keyboard. Follow the
+     * visual viewport where there is one; `100dvh` otherwise. Elsewhere the
+     * stylesheet centers it and no inline style is needed.
+     */
     function placePanel(): void {
-        if (!slotEl) return;
-        const rect = slotEl.getBoundingClientRect();
-        const viewportHeight = window.innerHeight;
-        if (window.innerWidth < 640) {
-            // A full-height sheet. On a phone the on-screen keyboard shrinks
-            // the VISUAL viewport, not the layout viewport: sized by `100vh`
-            // or `inset: 0` the input row would sit under the keyboard. Follow
-            // the visual viewport where there is one; `100dvh` otherwise.
-            const viewport = window.visualViewport;
-            panelStyle = viewport
-                ? `top: ${Math.round(viewport.offsetTop)}px; left: 0; width: 100%; height: ${Math.round(viewport.height)}px; border-radius: 0;`
-                : 'top: 0; left: 0; width: 100%; height: 100dvh; border-radius: 0;';
+        if (window.innerWidth >= 640) {
+            panelStyle = '';
             return;
         }
-        const height = Math.min(Math.round(viewportHeight * 0.7), viewportHeight - 32);
-        const top = Math.max(16, Math.min(rect.top, viewportHeight - 16 - height));
-        panelStyle = `top: ${Math.round(top)}px; left: ${Math.round(rect.left)}px; width: ${Math.round(rect.width)}px; height: ${height}px;`;
+        const viewport = window.visualViewport;
+        panelStyle = viewport
+            ? `position: fixed; top: ${Math.round(viewport.offsetTop)}px; left: 0; width: 100%; height: ${Math.round(viewport.height)}px; max-width: none; border-radius: 0; border: 0;`
+            : 'position: fixed; top: 0; left: 0; width: 100%; height: 100dvh; max-width: none; border-radius: 0; border: 0;';
     }
 
     /** A finished step reads "Checking your lists ✓": the ellipsis gives way to the tick. */
@@ -276,49 +298,138 @@
         doneSteps = [];
     }
 
-    async function openPanel(): Promise<void> {
+    function slotInView(): boolean {
+        if (!slotEl) return false;
+        const rect = slotEl.getBoundingClientRect();
+        return rect.bottom > 0 && rect.top < window.innerHeight && rect.width > 0;
+    }
+
+    /**
+     * @param fromSlot the click or key came from the slot: the modal grows out
+     *   of it. Otherwise it fades in from the center.
+     */
+    async function openPanel(fromSlot = false): Promise<void> {
         recentSearches = getRecentSearches();
         if (open) return;
-        // A new question starts fresh; a reply still on its way is kept.
-        if (!waiting) {
-            messages = [];
-            liveBlocks = [];
-            errorText = '';
-        }
+        // The conversation stays: reopening shows it again.
         chosenFilter = null;
+        confirmingNew = false;
+        const active = document.activeElement;
+        openerEl = active instanceof HTMLElement && active !== document.body ? active : null;
+        openedFromSlot = fromSlot;
+        motionSlot = fromSlot && slotInView() ? slotEl : null;
         placePanel();
         open = true;
         await tick();
         panelInputEl?.focus();
+        if (!historyRequested && messages.length === 0 && !waiting) void restoreHistory();
     }
 
     /**
-     * Closing starts the close transition (the panel stays mounted until it
-     * ends); focus returns to the slot's input then, see `onPanelClosed`.
-     * Focus alone never opens the panel (see the slot markup), so this cannot
+     * Put the last turns of the stored conversation on screen, text only and
+     * without entrance motion, scrolled to its end (a restored conversation is
+     * not a new turn: nothing is pinned). A failure is silent: the empty state
+     * shows. If the user already asked something, the history is dropped.
+     */
+    async function restoreHistory(): Promise<void> {
+        historyRequested = true;
+        emptyReady = false;
+        const timer = setTimeout(() => (emptyReady = true), HISTORY_WAIT_MS);
+        try {
+            let cutoff: string | null = null;
+            try {
+                cutoff = localStorage.getItem(HISTORY_CUTOFF_KEY);
+            } catch {
+                /* localStorage may be unavailable: restore everything */
+            }
+            const { data: history, error } = await aiApi.getAssistantHistory(
+                HISTORY_LIMIT,
+                cutoff ?? undefined,
+            );
+            if (error || !history?.messages?.length || messages.length > 0) return;
+            messages = history.messages.map((message) => ({
+                role: message.role,
+                content: message.content,
+                timestamp: new Date(message.createdAt),
+                recommendedMovies: [],
+                restored: true,
+            }));
+            await tick();
+            if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+        } catch {
+            /* non-fatal: the empty state shows */
+        } finally {
+            clearTimeout(timer);
+            emptyReady = true;
+        }
+    }
+
+    /**
+     * Closing starts the close transition (the modal stays mounted until it
+     * ends); focus goes back to what opened it then, see `onPanelClosed`.
+     * Focus alone never opens the modal (see the slot markup), so this cannot
      * reopen it.
      */
     function closePanel(): void {
         if (!open) return;
+        confirmingNew = false;
         open = false;
     }
 
     /**
-     * The panel's own focus trap hands focus back to whatever had it before
-     * opening when the panel is removed, which is now after the close
-     * transition. Take it back for the slot's input once that has happened.
+     * Focus returns to what had it before opening: the slot's input when the
+     * modal opened from the slot (a chip may have been clicked), else the
+     * element that was focused (a hero button). The modal's own focus trap
+     * does the same on removal; this makes it certain.
      */
     function onPanelClosed(event: Event): void {
         // `outroend` bubbles: a chip or status step leaving inside the open
-        // panel fires it too, and must not pull focus out of the panel.
+        // modal fires it too, and must not pull focus out of it.
         if (event.target !== event.currentTarget || open) return;
-        queueMicrotask(() => slotInputEl?.focus());
+        queueMicrotask(() => {
+            const target = openedFromSlot ? slotInputEl : openerEl?.isConnected ? openerEl : null;
+            target?.focus();
+        });
+    }
+
+    /** Start over: the first click asks, "Confirm" clears the conversation. */
+    async function askNewConversation(): Promise<void> {
+        if (waiting) return;
+        confirmingNew = true;
+        await tick();
+        confirmButtonEl?.focus();
+    }
+
+    function cancelNewConversation(): void {
+        confirmingNew = false;
+        panelInputEl?.focus();
+    }
+
+    function newConversation(): void {
+        if (waiting) return;
+        confirmingNew = false;
+        messages = [];
+        liveBlocks = [];
+        errorText = '';
+        lastFailed = null;
+        draft = '';
+        pinned = false;
+        spacerHeight = 0;
+        // Stays cleared across reloads: the history call only returns what came after.
+        try {
+            localStorage.setItem(HISTORY_CUTOFF_KEY, new Date().toISOString());
+        } catch {
+            /* localStorage may be unavailable (private mode / quota): non-fatal */
+        }
+        panelInputEl?.focus();
     }
 
     function onPanelKeydown(event: KeyboardEvent): void {
         if (event.key === 'Escape') {
             event.stopPropagation();
-            closePanel();
+            // Escape answers the question first: it cancels "Start over?".
+            if (confirmingNew) cancelNewConversation();
+            else closePanel();
         }
     }
 
@@ -339,6 +450,8 @@
     let spacerEl = $state<HTMLElement>();
     /** The reader scrolled since the question was pinned: stop following the text. */
     let readerScrolled = false;
+    /** A turn of this session is pinned: the spacer gives it room. A restored conversation has none. */
+    let pinned = false;
 
     function latestQuestion(): HTMLElement | null {
         const all = scrollEl?.querySelectorAll<HTMLElement>('.box-question');
@@ -352,7 +465,7 @@
      */
     function updateSpacer(): void {
         const question = latestQuestion();
-        if (!scrollEl || !spacerEl || !question) {
+        if (!pinned || !scrollEl || !spacerEl || !question) {
             spacerHeight = 0;
             return;
         }
@@ -366,6 +479,7 @@
      */
     function pinLatestQuestion(): void {
         readerScrolled = false;
+        pinned = true;
         void tick().then(() => {
             updateSpacer();
             const question = latestQuestion();
@@ -436,24 +550,100 @@
         void tick().then(updateSpacer);
     }
 
+    /** The answer is complete: it takes the streamed one's place in one update. */
+    function finishAnswer(done: {
+        response: string;
+        recommendedMovies?: RecommendedMovie[];
+        uiBlocks?: AssistantUiBlock[];
+    }): void {
+        // Blocks were rendered as they arrived; a non-streaming answer
+        // delivers them here instead.
+        const liveShown = liveBlocks.length > 0;
+        const blocks = liveShown ? liveBlocks : (done.uiBlocks ?? []);
+        if (liveBlocks.length === 0) {
+            for (const block of done.uiBlocks ?? []) handleBlock(block);
+        }
+        const hasCards = blocks.some((block) => block.type === 'cards');
+        const movies = done.recommendedMovies ?? [];
+        messages = [
+            ...messages,
+            {
+                role: 'assistant',
+                content: done.response,
+                timestamp: new Date(),
+                recommendedMovies: movies,
+                blocksShownLive: liveShown,
+                streamed: streamingText.length > 0,
+                uiBlocks:
+                    hasCards || movies.length === 0
+                        ? blocks
+                        : [{ type: 'cards', layout: 'carousel', items: movies }, ...blocks],
+            },
+        ];
+        waiting = false;
+        streamingText = '';
+        liveBlocks = [];
+    }
+
+    /** A failed send: say so, and keep the question for "Try again". */
+    function failSend(question: string, message: string): void {
+        errorText = message;
+        lastFailed = { text: question };
+    }
+
+    /**
+     * One-time fallback to the non-streaming endpoint (proxies without SSE).
+     * Only reached when the stream failed with a network-ish error BEFORE any
+     * frame arrived.
+     */
+    async function sendNonStreaming(
+        question: string,
+        history: Array<{ role: 'user' | 'assistant'; content: string }>,
+        origin: aiApi.AssistantTurnOrigin,
+    ): Promise<void> {
+        try {
+            const { data: answer, error } = await aiApi.sendAssistantMessage(question, history, {
+                ui: true,
+                origin,
+                surface: 'home',
+            });
+            if (error || !answer) throw new Error(String(error ?? 'No answer'));
+            finishAnswer(answer);
+        } catch {
+            failSend(question, m.home_assistant_error());
+        }
+    }
+
     /**
      * @param origin `typed` for what the user wrote in the input; `chip` for a
-     *   suggestion or follow-up button. A chip's text may have been written by
-     *   a model, so the server lets a chip turn change nothing without a
-     *   confirmation card.
+     *   suggestion or follow-up button, a link's `?q=` or a retry. A chip's
+     *   text may have been written by a model (or a link), so the server lets
+     *   a chip turn change nothing without a confirmation card.
+     * @param options `fromSlot`: the modal grows out of the slot. `retry`: the
+     *   question is already on screen (its send failed): do not add it again.
      */
-    async function send(text: string, origin: aiApi.AssistantTurnOrigin): Promise<void> {
+    async function send(
+        text: string,
+        origin: aiApi.AssistantTurnOrigin,
+        options: { fromSlot?: boolean; retry?: boolean } = {},
+    ): Promise<void> {
         const question = text.trim();
         if (!question || waiting || question.length > MAX_MESSAGE_LENGTH) return;
-        await openPanel();
+        // A first question skips the history restore: it would land under it.
+        historyRequested = true;
+        await openPanel(options.fromSlot === true);
 
+        const retrying = options.retry === true && messages.at(-1)?.role === 'user';
         const history = aiApi.assistantHistoryToSend(
-            messages,
+            retrying ? messages.slice(0, -1) : messages,
             data.historyTurns ?? DEFAULT_HISTORY_TURNS,
         );
-        messages = [...messages, { role: 'user', content: question, timestamp: new Date() }];
+        if (!retrying) {
+            messages = [...messages, { role: 'user', content: question, timestamp: new Date() }];
+        }
         draft = '';
         errorText = '';
+        lastFailed = null;
         waiting = true;
         clearSteps();
         streamingText = '';
@@ -462,11 +652,15 @@
 
         abortController = new AbortController();
         let finished = false;
+        // Any status, text or card means the stream works: a later failure is
+        // then not worth a non-streaming retry.
+        let sawFrame = false;
         try {
             await aiApi.sendAssistantMessageStream(
                 { message: question, history, ui: true, origin, surface: 'home' },
                 {
                     onStatus: (status) => {
+                        sawFrame = true;
                         if (status.phase === 'tool') {
                             const label = toolStatusLabel(status.tool ?? '');
                             if (label !== statusLine) finishCurrentStep();
@@ -478,65 +672,39 @@
                         }
                     },
                     onText: (delta) => {
+                        sawFrame = true;
                         // The answer is coming: the search is over.
                         clearSteps();
                         streamingText += delta;
                         followText();
                     },
-                    onUi: handleBlock,
+                    onUi: (block) => {
+                        sawFrame = true;
+                        handleBlock(block);
+                    },
                     onDone: (done) => {
                         finished = true;
-                        // Blocks were rendered as they arrived; a non-streaming
-                        // answer delivers them here instead.
-                        const liveShown = liveBlocks.length > 0;
-                        const blocks = liveShown ? liveBlocks : (done.uiBlocks ?? []);
-                        if (liveBlocks.length === 0) {
-                            for (const block of done.uiBlocks ?? []) handleBlock(block);
-                        }
-                        const hasCards = blocks.some((block) => block.type === 'cards');
-                        const movies = done.recommendedMovies ?? [];
-                        messages = [
-                            ...messages,
-                            {
-                                role: 'assistant',
-                                content: done.response,
-                                timestamp: new Date(),
-                                recommendedMovies: movies,
-                                blocksShownLive: liveShown,
-                                streamed: streamingText.length > 0,
-                                uiBlocks:
-                                    hasCards || movies.length === 0
-                                        ? blocks
-                                        : [
-                                              {
-                                                  type: 'cards',
-                                                  layout: 'carousel',
-                                                  items: movies,
-                                              },
-                                              ...blocks,
-                                          ],
-                            },
-                        ];
-                        // The finished answer takes the streamed one's place in
-                        // the same update: no frame shows both.
-                        waiting = false;
-                        streamingText = '';
-                        liveBlocks = [];
+                        finishAnswer(done);
                     },
                     onError: (err) => {
                         finished = true;
-                        errorText =
+                        failSend(
+                            question,
                             err.status === 429
                                 ? m.home_assistant_error_too_fast()
-                                : m.home_assistant_error();
+                                : m.home_assistant_error(),
+                        );
                     },
                 },
                 abortController.signal,
             );
-            if (!finished) errorText = m.home_assistant_error();
+            if (!finished) failSend(question, m.home_assistant_error());
         } catch (err) {
             const aborted = err instanceof Error && err.name === 'AbortError';
-            if (!aborted) errorText = m.home_assistant_error();
+            if (!aborted) {
+                if (sawFrame) failSend(question, m.home_assistant_error());
+                else await sendNonStreaming(question, history, origin);
+            }
         } finally {
             waiting = false;
             clearSteps();
@@ -547,14 +715,25 @@
         }
     }
 
+    /** "Try again" on the error line: the same question, as a chip turn (like a retry always was). */
+    function retryLast(): void {
+        const failed = lastFailed;
+        if (!failed || waiting) return;
+        void send(failed.text, 'chip', { retry: true });
+    }
+
     /**
      * A chip the server already answered: show its text as the user's message
      * and its answer with the card as the reply. No request is made, so there
      * is nothing to wait for; the turns count as history for a follow-up.
      */
-    async function showResolved(chip: Extract<HomeChip, { kind: 'resolved' }>): Promise<void> {
+    async function showResolved(
+        chip: Extract<HomeChip, { kind: 'resolved' }>,
+        fromSlot = false,
+    ): Promise<void> {
         if (waiting) return;
-        await openPanel();
+        historyRequested = true;
+        await openPanel(fromSlot);
         const now = new Date();
         messages = [
             ...messages,
@@ -566,9 +745,50 @@
     }
 
     /** A click on a chip: answered ones show at once, the others start a question. */
-    function chooseChip(chip: HomeChip): void {
-        if (chip.kind === 'resolved') void showResolved(chip);
-        else void send(chipLabel(chip), 'chip');
+    function chooseChip(chip: HomeChip, fromSlot = false): void {
+        if (chip.kind === 'resolved') void showResolved(chip, fromSlot);
+        else void send(chipLabel(chip), 'chip', { fromSlot });
+    }
+
+    /**
+     * Opens the modal from outside the slot (a hero button, `/`, a link) and,
+     * with a question, sends it. A question from outside is sent as a chip
+     * turn: a link can carry any text, so it changes nothing without a
+     * confirmation card.
+     */
+    export async function openAssistant(question?: string): Promise<void> {
+        const text = question?.trim();
+        if (text) await send(text, 'chip');
+        else await openPanel(false);
+    }
+
+    function isEditable(target: EventTarget | null): boolean {
+        return (
+            target instanceof HTMLElement &&
+            (target.isContentEditable ||
+                target.tagName === 'INPUT' ||
+                target.tagName === 'TEXTAREA' ||
+                target.tagName === 'SELECT')
+        );
+    }
+
+    /** `/` opens the assistant, unless the user is typing or another dialog is open. */
+    function onWindowKeydown(event: KeyboardEvent): void {
+        if (
+            event.key !== '/' ||
+            event.defaultPrevented ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.altKey ||
+            event.isComposing ||
+            open ||
+            isEditable(event.target) ||
+            document.querySelector('[aria-modal="true"]')
+        ) {
+            return;
+        }
+        event.preventDefault();
+        void openPanel(false);
     }
 
     function onInputKeydown(event: KeyboardEvent): void {
@@ -697,8 +917,8 @@
     function onSlotKeydown(event: KeyboardEvent): void {
         if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
         event.preventDefault();
-        if (draft.trim()) void send(draft, 'typed');
-        else void openPanel();
+        if (draft.trim()) void send(draft, 'typed', { fromSlot: true });
+        else void openPanel(true);
     }
 
     function handlePlay(detail: { movie: RecommendedMovie }): void {
@@ -904,6 +1124,8 @@
     });
 </script>
 
+<svelte:window onkeydown={onWindowKeydown} />
+
 <!-- The slot: in the page flow, fixed height, identical open or closed. -->
 <div class="home-assistant-slot" bind:this={slotEl} data-testid="home-assistant-slot">
     <label class="sr-only" for={SLOT_INPUT_ID}>
@@ -923,8 +1145,9 @@
                 aria-controls={PANEL_ID}
                 class="slot-input"
                 class:placeholder-hidden={overlayShown}
-                onclick={() => void openPanel()}
-                oninput={() => void openPanel()}
+                aria-keyshortcuts="/"
+                onclick={() => void openPanel(true)}
+                oninput={() => void openPanel(true)}
                 onkeydown={onSlotKeydown}
                 onfocus={() => (slotFocused = true)}
                 onblur={() => (slotFocused = false)}
@@ -944,13 +1167,20 @@
                 {/key}
             {/if}
         </div>
+        {#if draft === '' && !slotFocused && !open}
+            <!-- The shortcut, shown like the search button's (⌘F) hint; not on a phone. -->
+            <kbd class="slot-kbd" aria-hidden="true" data-testid="home-assistant-shortcut">/</kbd>
+        {/if}
         <button
             type="button"
             class="slot-send"
             aria-label={m.home_assistant_send()}
             aria-expanded={open}
             aria-controls={PANEL_ID}
-            onclick={() => (draft.trim() ? void send(draft, 'typed') : void openPanel())}>
+            onclick={() =>
+                draft.trim()
+                    ? void send(draft, 'typed', { fromSlot: true })
+                    : void openPanel(true)}>
             <Icon src={PaperAirplane} class="w-5 h-5" aria-hidden="true" />
         </button>
     </div>
@@ -960,7 +1190,7 @@
                 type="button"
                 class="slot-chip"
                 aria-haspopup="dialog"
-                onclick={() => chooseChip(chip)}>
+                onclick={() => chooseChip(chip, true)}>
                 {chipLabel(chip)}
             </button>
         {/each}
@@ -990,8 +1220,8 @@
             aria-label={m.home_assistant_panel_label({ name: chatbotName })}
             tabindex="-1"
             use:trapFocus
-            in:panelIn={{ slot: slotEl }}
-            out:panelOut={{ slot: slotEl }}
+            in:panelIn={{ slot: motionSlot }}
+            out:panelOut={{ slot: motionSlot }}
             onoutroend={onPanelClosed}
             onkeydown={onPanelKeydown}
             data-testid="home-assistant-panel">
@@ -1004,9 +1234,32 @@
                     <span class="truncate">{chatbotName}</span>
                 </span>
                 <span class="flex items-center gap-2 shrink-0">
-                    <a class="btn btn-sm variant-ghost-surface" href={resolve('/assistant')}>
-                        {m.home_assistant_open_full()}
-                    </a>
+                    {#if confirmingNew}
+                        <span class="text-sm text-surface-300">
+                            {m.home_assistant_new_confirm()}
+                        </span>
+                        <button
+                            type="button"
+                            class="btn btn-sm variant-filled-primary"
+                            bind:this={confirmButtonEl}
+                            onclick={newConversation}>
+                            {m.confirm()}
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-sm variant-ghost-surface"
+                            onclick={cancelNewConversation}>
+                            {m.cancel()}
+                        </button>
+                    {:else if messages.length > 0}
+                        <button
+                            type="button"
+                            class="btn btn-sm variant-ghost-surface"
+                            disabled={waiting}
+                            onclick={() => void askNewConversation()}>
+                            {m.home_assistant_new_conversation()}
+                        </button>
+                    {/if}
                     <button
                         type="button"
                         class="btn btn-sm variant-ghost-surface p-1"
@@ -1043,7 +1296,7 @@
                         onthink={() => void send(searchText, 'typed')}
                         onall={openAllResults}
                         onmovieclick={handleMovieClick} />
-                {:else if messages.length === 0 && !waiting}
+                {:else if messages.length === 0 && !waiting && emptyReady}
                     <p class="text-surface-400 text-sm">{m.home_assistant_empty()}</p>
                     <!-- The slot's chips sit under the panel, so the empty panel repeats them. -->
                     {#if data.chips.length > 0}
@@ -1093,11 +1346,11 @@
 
                 {#each messages as message, messageIndex (messageIndex)}
                     {#if message.role === 'user'}
-                        <p class="box-question panel-enter">
+                        <p class="box-question" class:panel-enter={!message.restored}>
                             {message.content}
                         </p>
                     {:else}
-                        <div class:panel-enter={!message.streamed}>
+                        <div class:panel-enter={!message.streamed && !message.restored}>
                             <BoxAnswer
                                 content={message.content}
                                 movies={answerMovies(message.recommendedMovies, message.uiBlocks)}
@@ -1170,7 +1423,20 @@
                 {/if}
 
                 {#if errorText}
-                    <p class="text-warning-400 text-sm" role="alert">{errorText}</p>
+                    <p
+                        class="text-warning-400 text-sm flex flex-wrap items-center gap-3"
+                        role="alert">
+                        <span>{errorText}</span>
+                        {#if lastFailed}
+                            <button
+                                type="button"
+                                class="btn btn-sm variant-ghost-surface"
+                                data-testid="home-assistant-retry"
+                                onclick={retryLast}>
+                                {m.home_assistant_retry()}
+                            </button>
+                        {/if}
+                    </p>
                 {/if}
                 {#if messages.length > 0 || waiting}
                     <div
@@ -1343,10 +1609,14 @@
         border-color: var(--color-primary-500);
     }
 
-    /* The panel layer: out of the page flow entirely. */
+    /* The layer: out of the page flow entirely; the modal sits centered in it. */
     .home-assistant-layer {
         position: fixed;
         inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
     }
 
     .home-assistant-backdrop {
@@ -1354,7 +1624,8 @@
         inset: 0;
         width: 100%;
         height: 100%;
-        background: rgb(0 0 0 / 0.6);
+        /* The search overlay's backdrop (bg-black/90 + blur-sm). */
+        background: rgb(0 0 0 / 0.9);
         cursor: default;
     }
 
@@ -1364,17 +1635,45 @@
         }
     }
 
+    /* As wide as the search overlay (max-w-3xl), tall, centered; the same
+       rounded corners and surface. Under 640px placePanel() makes it a sheet. */
     .home-assistant-panel {
-        position: fixed;
+        position: relative;
         display: flex;
         flex-direction: column;
         gap: 0.75rem;
-        padding: 0.75rem;
+        width: 100%;
+        max-width: 48rem;
+        height: min(85vh, 52rem);
+        padding: 1rem;
         border-radius: 1rem;
-        border: 1px solid var(--color-surface-600);
+        border: 1px solid rgb(var(--color-surface-600-rgb) / 0.5);
         background: var(--color-surface-900);
-        box-shadow: 0 20px 50px rgb(0 0 0 / 0.5);
+        box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5);
         outline: none;
+    }
+
+    @supports (height: 1dvh) {
+        .home-assistant-panel {
+            height: min(85dvh, 52rem);
+        }
+    }
+
+    .slot-kbd {
+        display: none;
+        flex: none;
+        padding: 0.0625rem 0.375rem;
+        border-radius: 0.25rem;
+        background: var(--color-surface-700);
+        color: var(--color-surface-300);
+        font-size: 0.75rem;
+        line-height: 1.25rem;
+    }
+
+    @media (min-width: 640px) {
+        .slot-kbd {
+            display: inline-block;
+        }
     }
 
     .panel-header {

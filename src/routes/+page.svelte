@@ -94,7 +94,7 @@
 
     import { env } from '$env/dynamic/public';
     import { onMount, tick } from 'svelte';
-    import { afterNavigate } from '$app/navigation';
+    import { afterNavigate, replaceState } from '$app/navigation';
     import { invalidateWhenIdle } from '$lib/utils/invalidate-when-idle';
     import { createMinInterval } from '$lib/utils/min-interval';
 
@@ -795,6 +795,22 @@
         }
     });
 
+    // `/assistant` redirects here with `?assistant=1` (and `q`, when the old
+    // link carried a question): open the assistant modal, send that question
+    // and drop both parameters from the address bar without a navigation.
+    // Without a box (feature off, age-restricted profile) the URL is just cleaned.
+    let assistantBox = $state<ReturnType<typeof HomeAssistantBox> | undefined>(undefined);
+    afterNavigate(({ to }) => {
+        if (!to || to.url.searchParams.get('assistant') !== '1') return;
+        const target = to.url;
+        const question = target.searchParams.get('q') ?? undefined;
+        const clean = new URL(target.href);
+        clean.searchParams.delete('assistant');
+        clean.searchParams.delete('q');
+        replaceState(clean, {});
+        void tick().then(() => assistantBox?.openAssistant(question));
+    });
+
     // When SvelteKit re-runs the load (e.g. after player closes and invalidates
     // 'app:watch-state'), kick a hero refresh so the next-up content stays fresh.
     afterNavigate(({ type }) => {
@@ -1079,13 +1095,17 @@
                             <span class="hidden sm:inline">{btn.label}</span>
                         </a>
                     {:else if btn.action === 'assistant'}
-                        <a
-                            class="hero-btn hero-btn--assistant"
-                            href={resolve('/assistant')}
-                            aria-label={btn.label}>
-                            {@render heroIcon()}
-                            <span class="hidden sm:inline">{btn.label}</span>
-                        </a>
+                        {#if data.homeAssistant}
+                            <button
+                                type="button"
+                                class="hero-btn hero-btn--assistant"
+                                aria-haspopup="dialog"
+                                aria-label={btn.label}
+                                onclick={() => void assistantBox?.openAssistant()}>
+                                {@render heroIcon()}
+                                <span class="hidden sm:inline">{btn.label}</span>
+                            </button>
+                        {/if}
                     {:else if btn.url}
                         <a
                             class="hero-btn"
@@ -1155,8 +1175,12 @@
                         <span class="sm:hidden">{m.allBooks()}</span>
                     </a>
                 {/if}
-                {#if data.features?.aiAssistant !== false}
-                    <a class="hero-btn hero-btn--assistant" href={resolve('/assistant')}>
+                {#if data.features?.aiAssistant !== false && data.homeAssistant}
+                    <button
+                        type="button"
+                        class="hero-btn hero-btn--assistant"
+                        aria-haspopup="dialog"
+                        onclick={() => void assistantBox?.openAssistant()}>
                         <!-- Gradient-stroked sparkle (matches btn-assistant.svg); the
                          button's gradient hairline border is drawn in CSS below. -->
                         <svg
@@ -1184,7 +1208,7 @@
                             </g>
                         </svg>
                         <span class="hidden sm:inline">{m.assistant_label()}</span>
-                    </a>
+                    </button>
                 {/if}
 
                 <!-- Hero mute control lives inside the hero's own controls cluster now. -->
@@ -1245,6 +1269,7 @@
         {#if data.homeAssistant}
             <div class="ml-8 mr-4 mt-3">
                 <HomeAssistantBox
+                    bind:this={assistantBox}
                     data={data.homeAssistant}
                     onopensearch={(query) => {
                         searchSeed = query;

@@ -46,9 +46,13 @@ interface Sent {
     payload: AssistantStreamPayload;
     handlers: AssistantStreamHandlers;
     finish: () => void;
+    /** The request itself fails (no response at all). */
+    fail: (error: Error) => void;
 }
 const sent: Sent[] = [];
 const confirmAssistantAction = vi.fn();
+const getAssistantHistory = vi.fn();
+const sendAssistantMessage = vi.fn();
 vi.mock('$lib/api/ai', async (importOriginal) => {
     const actual = await importOriginal<typeof import('$lib/api/ai')>();
     return {
@@ -56,7 +60,12 @@ vi.mock('$lib/api/ai', async (importOriginal) => {
         sendAssistantMessageStream: (
             payload: AssistantStreamPayload,
             handlers: AssistantStreamHandlers,
-        ) => new Promise<void>((resolve) => sent.push({ payload, handlers, finish: resolve })),
+        ) =>
+            new Promise<void>((resolve, reject) =>
+                sent.push({ payload, handlers, finish: resolve, fail: reject }),
+            ),
+        getAssistantHistory: (...a: unknown[]) => getAssistantHistory(...a),
+        sendAssistantMessage: (...a: unknown[]) => sendAssistantMessage(...a),
         confirmAssistantAction: (id: string) => confirmAssistantAction(id),
         cancelAssistantAction: vi.fn(async () => ({ data: { cancelled: true } })),
     };
@@ -111,6 +120,9 @@ async function answer(index: number, response: string, extra: Record<string, unk
 
 beforeEach(() => {
     sent.length = 0;
+    localStorage.clear();
+    getAssistantHistory.mockReset().mockResolvedValue({ data: { messages: [] }, error: null });
+    sendAssistantMessage.mockReset();
     openHandler.mockReset();
     searchLibrary.mockReset().mockResolvedValue({ data: { items: [] }, error: null });
     goto.mockReset();
@@ -326,7 +338,7 @@ describe('asking', () => {
         expect(last[0]).toEqual({ role: 'user', content: 'Question 1' });
     });
 
-    it('starts a new conversation when the box is opened again', async () => {
+    it('keeps the conversation when the modal is closed and opened again', async () => {
         render(HomeAssistantBox, { data });
         await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
         await waitFor(() => expect(sent).toHaveLength(1));
@@ -334,11 +346,18 @@ describe('asking', () => {
         await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
         await waitFor(() => expect(layer()).toBeNull());
 
-        await fireEvent.click(screen.getByRole('button', { name: 'A short film tonight' }));
+        await fireEvent.click(slotInput());
+        await waitFor(() => expect(layer()).not.toBeNull());
+        expect(screen.getByRole('dialog').textContent).toContain('An earlier answer');
+        // A follow-up carries it as history.
+        const input = screen.getByRole('dialog').querySelector('textarea')!;
+        await fireEvent.input(input, { target: { value: 'And another?' } });
+        await fireEvent.keyDown(input, { key: 'Enter' });
         await waitFor(() => expect(sent).toHaveLength(2));
-        // Nothing of the earlier conversation is sent, or shown.
-        expect(sent[1].payload.history).toEqual([]);
-        expect(screen.getByRole('dialog').textContent).not.toContain('An earlier answer');
+        expect(sent[1].payload.history).toEqual([
+            { role: 'user', content: 'Surprise me' },
+            { role: 'assistant', content: 'An earlier answer' },
+        ]);
     });
 
     it('shows an error line, not a thrown page, when the request fails', async () => {
@@ -1085,5 +1104,272 @@ describe('search while typing', () => {
                 expect.objectContaining({ types: 'episode' }),
             ),
         );
+    });
+});
+
+describe('modal: header, new conversation, history, retry, entry points', () => {
+    const HISTORY = {
+        data: {
+            messages: [
+                { role: 'user', content: 'Something cosy?', createdAt: '2026-12-16T20:00:00Z' },
+                {
+                    role: 'assistant',
+                    content: 'Try The Long Harbour.',
+                    createdAt: '2026-12-16T20:00:05Z',
+                },
+            ],
+        },
+        error: null,
+    };
+
+    it('has no "Open full chat" link', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        await waitFor(() => expect(layer()).not.toBeNull());
+        expect(screen.queryByText('Open full chat')).toBeNull();
+        expect(screen.getByRole('dialog').querySelector('a[href*="/assistant"]')).toBeNull();
+    });
+
+    it('starts over with a two-step confirm, and stores the history cutoff', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        await answer(0, 'Here is one.');
+
+        await fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+        expect(screen.getByText('Start over?')).toBeTruthy();
+        // Nothing is cleared by the first click.
+        expect(screen.getByRole('dialog').textContent).toContain('Here is one.');
+        expect(localStorage.getItem('assistant:historyCutoff')).toBeNull();
+
+        // Cancel keeps everything.
+        await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        expect(screen.queryByText('Start over?')).toBeNull();
+        expect(screen.getByRole('dialog').textContent).toContain('Here is one.');
+
+        await fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+        await waitFor(() =>
+            expect(screen.getByRole('dialog').textContent).not.toContain('Here is one.'),
+        );
+        expect(Number.isNaN(Date.parse(localStorage.getItem('assistant:historyCutoff')!))).toBe(
+            false,
+        );
+        // The empty state is back, and the next question carries no history.
+        expect(screen.getByTestId('home-assistant-panel-chips')).toBeTruthy();
+        await fireEvent.click(
+            screen.getByTestId('home-assistant-panel-chips').querySelectorAll('button')[1],
+        );
+        await waitFor(() => expect(sent).toHaveLength(2));
+        expect(sent[1].payload).toMatchObject({ message: 'A short film tonight' });
+        expect(sent[1].payload.history).toEqual([]);
+    });
+
+    it('Escape cancels the confirm first and closes the modal on the second press', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        await answer(0, 'Here is one.');
+        await fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+        await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+        expect(screen.queryByText('Start over?')).toBeNull();
+        expect(layer()).not.toBeNull();
+        await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+        await waitFor(() => expect(layer()).toBeNull());
+    });
+
+    it('restores the last turns on the first open, as text, without entrance motion', async () => {
+        getAssistantHistory.mockResolvedValue(HISTORY);
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        const dialog = await screen.findByRole('dialog');
+        await waitFor(() => expect(dialog.textContent).toContain('Try The Long Harbour.'));
+        expect(dialog.textContent).toContain('Something cosy?');
+        expect(getAssistantHistory).toHaveBeenCalledWith(50, undefined);
+        // No welcome text or chips, no entrance animation, no model call.
+        expect(screen.queryByTestId('home-assistant-panel-chips')).toBeNull();
+        expect(dialog.querySelector('.panel-enter')).toBeNull();
+        expect(dialog.querySelector('.turn-spacer')).not.toBeNull();
+        expect((dialog.querySelector('.turn-spacer') as HTMLElement).style.height).toBe('0px');
+        expect(sent).toHaveLength(0);
+
+        // Asked once per page session.
+        await fireEvent.keyDown(dialog, { key: 'Escape' });
+        await waitFor(() => expect(layer()).toBeNull());
+        await fireEvent.click(slotInput());
+        await waitFor(() => expect(layer()).not.toBeNull());
+        expect(getAssistantHistory).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks only for what came after the stored cutoff', async () => {
+        localStorage.setItem('assistant:historyCutoff', '2026-12-16T21:00:00.000Z');
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        await waitFor(() =>
+            expect(getAssistantHistory).toHaveBeenCalledWith(50, '2026-12-16T21:00:00.000Z'),
+        );
+    });
+
+    it('does not flash the empty state while the history call is out', async () => {
+        let resolveHistory: (value: unknown) => void = () => {};
+        getAssistantHistory.mockReturnValue(new Promise((resolve) => (resolveHistory = resolve)));
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog.textContent).not.toContain('Ask a question, or pick a suggestion below.');
+        expect(screen.queryByTestId('home-assistant-panel-chips')).toBeNull();
+
+        resolveHistory(HISTORY);
+        await waitFor(() => expect(dialog.textContent).toContain('Try The Long Harbour.'));
+        expect(dialog.textContent).not.toContain('Ask a question, or pick a suggestion below.');
+    });
+
+    it('shows the empty state after the history call when there is nothing to restore', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        await screen.findByTestId('home-assistant-panel-chips');
+        expect(screen.getByRole('dialog').textContent).toContain(
+            'Ask a question, or pick a suggestion below.',
+        );
+    });
+
+    it('shows the empty state after about 600 ms when the history call hangs', async () => {
+        getAssistantHistory.mockReturnValue(new Promise(() => {}));
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        await screen.findByRole('dialog');
+        expect(screen.queryByTestId('home-assistant-panel-chips')).toBeNull();
+        await waitFor(() => expect(screen.getByTestId('home-assistant-panel-chips')).toBeTruthy(), {
+            timeout: 1500,
+        });
+    });
+
+    it('treats a failed history call as an empty conversation', async () => {
+        getAssistantHistory.mockRejectedValue(new Error('offline'));
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        await screen.findByTestId('home-assistant-panel-chips');
+    });
+
+    it('skips the history when a question is sent first', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(getAssistantHistory).not.toHaveBeenCalled();
+    });
+
+    it('"Try again" resends the failed question without adding it twice', async () => {
+        render(HomeAssistantBox, { data });
+        const input = slotInput();
+        await fireEvent.input(input, { target: { value: 'Something cosy?' } });
+        await fireEvent.keyDown(input, { key: 'Enter' });
+        await waitFor(() => expect(sent).toHaveLength(1));
+        sent[0].handlers.onError?.({ message: 'boom', status: 500 });
+        sent[0].finish();
+        const retry = await screen.findByRole('button', { name: 'Try again' });
+
+        await fireEvent.click(retry);
+        await waitFor(() => expect(sent).toHaveLength(2));
+        // The same question, once on screen, as a chip turn (a retry always was).
+        expect(sent[1].payload).toMatchObject({ message: 'Something cosy?', origin: 'chip' });
+        expect(sent[1].payload.history).toEqual([]);
+        expect(screen.getByRole('dialog').querySelectorAll('.box-question')).toHaveLength(1);
+        expect(screen.queryByRole('alert')).toBeNull();
+        await answer(1, 'Try The Long Harbour.');
+        expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    });
+
+    it('falls back to the non-streaming endpoint when the stream fails before any frame', async () => {
+        sendAssistantMessage.mockResolvedValue({
+            data: {
+                response: 'From the fallback.',
+                recommendedMovies: [],
+                rateLimit: { remaining: 1, limit: 1, isAdmin: false },
+            },
+            error: null,
+        });
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        sent[0].fail(new Error('network'));
+        await waitFor(() =>
+            expect(screen.getByRole('dialog').textContent).toContain('From the fallback.'),
+        );
+        expect(sendAssistantMessage).toHaveBeenCalledWith('Surprise me', [], {
+            ui: true,
+            origin: 'chip',
+            surface: 'home',
+        });
+        expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('does not fall back once a frame arrived: it shows the error with "Try again"', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        sent[0].handlers.onStatus?.({ phase: 'model', round: 1 });
+        sent[0].fail(new Error('dropped'));
+        await screen.findByRole('button', { name: 'Try again' });
+        expect(sendAssistantMessage).not.toHaveBeenCalled();
+    });
+
+    it('openAssistant() opens the modal without a model call, from the center', async () => {
+        const { component } = render(HomeAssistantBox, { data });
+        await component.openAssistant();
+        await waitFor(() => expect(layer()).not.toBeNull());
+        expect(sent).toHaveLength(0);
+        expect(document.activeElement).toBe(screen.getByRole('dialog').querySelector('textarea'));
+    });
+
+    it('openAssistant(question) sends it as a chip turn: a link can carry any text', async () => {
+        const { component } = render(HomeAssistantBox, { data });
+        void component.openAssistant('  What is on tonight?  ');
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(sent[0].payload).toMatchObject({ message: 'What is on tonight?', origin: 'chip' });
+        expect(getAssistantHistory).not.toHaveBeenCalled();
+        expect(screen.getByRole('dialog').textContent).toContain('What is on tonight?');
+    });
+
+    it('"/" opens it, unless typing, with a modifier, or another dialog is open', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.keyDown(slotInput(), { key: '/' });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(layer()).toBeNull();
+
+        await fireEvent.keyDown(document.body, { key: '/', ctrlKey: true });
+        await fireEvent.keyDown(document.body, { key: '/', metaKey: true });
+        const other = document.createElement('div');
+        other.setAttribute('aria-modal', 'true');
+        document.body.appendChild(other);
+        await fireEvent.keyDown(document.body, { key: '/' });
+        other.remove();
+        expect(layer()).toBeNull();
+
+        await fireEvent.keyDown(document.body, { key: '/' });
+        await waitFor(() => expect(layer()).not.toBeNull());
+    });
+
+    it('shows the "/" hint next to the slot input only while it is idle', async () => {
+        render(HomeAssistantBox, { data });
+        expect(screen.getByTestId('home-assistant-shortcut').textContent).toBe('/');
+        expect(slotInput().getAttribute('aria-keyshortcuts')).toBe('/');
+        await fireEvent.focus(slotInput());
+        await waitFor(() => expect(screen.queryByTestId('home-assistant-shortcut')).toBeNull());
+    });
+
+    it('returns focus to the element that opened it when it was not the slot', async () => {
+        const opener = document.createElement('button');
+        document.body.appendChild(opener);
+        try {
+            const { component } = render(HomeAssistantBox, { data });
+            opener.focus();
+            await component.openAssistant();
+            await waitFor(() => expect(layer()).not.toBeNull());
+            await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+            await waitFor(() => expect(layer()).toBeNull());
+            await waitFor(() => expect(document.activeElement).toBe(opener));
+        } finally {
+            opener.remove();
+        }
     });
 });

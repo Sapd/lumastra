@@ -303,7 +303,6 @@ export type SuggestFollowupsArgs = z.infer<typeof suggestFollowupsArgsSchema>;
 export const NAVIGATE_ROUTES = [
     '/',
     '/browse',
-    '/assistant',
     '/livetv',
     '/music',
     '/audiobooks',

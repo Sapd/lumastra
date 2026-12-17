@@ -4,21 +4,21 @@ Reusable UI components organized by feature domain.
 
 ## Files
 
-| File                                           | What                                                                                      | When to read                                   |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `MediaCarousel.svelte`                         | Horizontal media carousel                                                                 | Implementing media carousels, scrollable lists |
-| `AIRatingButton.svelte`                        | AI-powered rating button (kept — used by ModalActions, MovieSidebar, DetailedRatingPanel) | Implementing AI rating features                |
-| `ActivityChart.svelte`                         | Activity chart visualization                                                              | Displaying activity statistics                 |
-| `CustomActivityChart.svelte`                   | Customizable activity chart                                                               | Implementing custom activity charts            |
-| `PopularMediaStats.svelte`                     | Popular media statistics display                                                          | Displaying popularity metrics                  |
-| `NewEpisodeBanner.svelte`                      | New episode notification banner                                                           | Implementing new episode alerts                |
-| `ai-assistant/AiAssistant.svelte` | AI Assistant component wrapper                                                            | Implementing AI assistant features             |
-| `RequestModal.svelte`                          | Media request modal                                                                       | Implementing media request features            |
-| `RequestNotificationWidget.svelte`             | Request notification widget                                                               | Displaying request notifications               |
-| `SeasonSelectorModal.svelte`                   | Season selection modal                                                                    | Implementing season selection                  |
-| `SimilarMoviesModal.svelte`                    | Similar movies modal                                                                      | Displaying similar content                     |
-| `WatchParties.svelte`                          | Watch party overview component                                                            | Displaying watch parties                       |
-| `TableOfContents.svelte`                       | Table of contents component                                                               | Implementing TOC navigation                    |
+| File                                     | What                                                                                                 | When to read                                   |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `MediaCarousel.svelte`                   | Horizontal media carousel                                                                            | Implementing media carousels, scrollable lists |
+| `AIRatingButton.svelte`                  | AI-powered rating button (kept — used by ModalActions, MovieSidebar, DetailedRatingPanel)            | Implementing AI rating features                |
+| `ActivityChart.svelte`                   | Activity chart visualization                                                                         | Displaying activity statistics                 |
+| `CustomActivityChart.svelte`             | Customizable activity chart                                                                          | Implementing custom activity charts            |
+| `PopularMediaStats.svelte`               | Popular media statistics display                                                                     | Displaying popularity metrics                  |
+| `NewEpisodeBanner.svelte`                | New episode notification banner                                                                      | Implementing new episode alerts                |
+| `home-assistant/HomeAssistantBox.svelte` | The assistant: homepage slot + modal (the only assistant; `/assistant` redirects to `/?assistant=1`) | Implementing AI assistant features             |
+| `RequestModal.svelte`                    | Media request modal                                                                                  | Implementing media request features            |
+| `RequestNotificationWidget.svelte`       | Request notification widget                                                                          | Displaying request notifications               |
+| `SeasonSelectorModal.svelte`             | Season selection modal                                                                               | Implementing season selection                  |
+| `SimilarMoviesModal.svelte`              | Similar movies modal                                                                                 | Displaying similar content                     |
+| `WatchParties.svelte`                    | Watch party overview component                                                                       | Displaying watch parties                       |
+| `TableOfContents.svelte`                 | Table of contents component                                                                          | Implementing TOC navigation                    |
 
 ## Subdirectories
 

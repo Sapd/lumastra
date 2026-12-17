@@ -236,13 +236,14 @@ export function getAssistantRateLimit() {
 export function sendAssistantMessage(
     message: string,
     history?: Array<{ role: 'user' | 'assistant'; content: string }>,
-    options: { ui?: boolean; origin?: AssistantTurnOrigin } = {},
+    options: { ui?: boolean; origin?: AssistantTurnOrigin; surface?: 'home' } = {},
 ) {
     return apiPost('/api/assistant', ChatMessageResponseSchema, {
         message,
         history,
         ...(options.ui ? { ui: true } : {}),
         ...(options.origin ? { origin: options.origin } : {}),
+        ...(options.surface ? { surface: options.surface } : {}),
     });
 }
 

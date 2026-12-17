@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Motion for the homepage assistant box: the panel grows out of the slot's
- * rect and shrinks back into it. Only `clip-path`, `transform` and `opacity`
+ * Motion for the homepage assistant modal: opened from the slot, it grows out
+ * of the slot's rect and shrinks back into it; opened from anywhere else (a
+ * hero button, the `/` shortcut, a link) it scales and fades in from the
+ * center. Only `clip-path`, `transform` and `opacity`
  * change, so text and cards are never scaled and nothing re-lays out.
  *
  * These are Svelte transition functions (`in:` / `out:`); Svelte samples the
@@ -59,23 +61,36 @@ export function prefersReducedMotion(): boolean {
 }
 
 export interface PanelMotionParams {
-    /** The slot the panel grows out of and shrinks back into. */
+    /** The slot the panel grows out of and shrinks back into; null: from the center. */
     slot: HTMLElement | null;
 }
 
 const PHONE_MAX_WIDTH = 640;
+/** The size a centered panel starts from (and returns to), relative to its own. */
+export const CENTER_SCALE_FROM = 0.96;
 
 function build(node: Element, params: PanelMotionParams, opening: boolean): TransitionConfig {
-    if (prefersReducedMotion() || !params.slot) {
+    const pointer = opening ? '' : 'pointer-events: none;';
+    if (prefersReducedMotion()) {
         return {
             duration: REDUCED_MS,
             easing: (t) => t,
             css: (t) => `opacity: ${t}; pointer-events: ${opening ? 'auto' : 'none'};`,
         };
     }
+    if (!params.slot) {
+        const phone = typeof window !== 'undefined' && window.innerWidth < PHONE_MAX_WIDTH;
+        return {
+            duration: opening ? OPEN_MS : CLOSE_MS,
+            easing: PANEL_EASE,
+            css: (t, u) =>
+                phone
+                    ? `transform: translateY(${(24 * u).toFixed(2)}px); opacity: ${t}; ${pointer}`
+                    : `transform: scale(${(1 - (1 - CENTER_SCALE_FROM) * u).toFixed(4)}); opacity: ${t}; ${pointer}`,
+        };
+    }
     const panel = node.getBoundingClientRect();
     const from = params.slot.getBoundingClientRect();
-    const pointer = opening ? '' : 'pointer-events: none;';
 
     if (window.innerWidth < PHONE_MAX_WIDTH) {
         // The sheet slides up from the slot's position and leaves downward.

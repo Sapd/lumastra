@@ -2,20 +2,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * AI Assistant page server load function
- *
- * Age-restricted profiles are redirected to /browse as they should not access AI assistant.
+ * `/assistant` is retired: the assistant is the modal on the homepage. Old
+ * links and bookmarks land there and the homepage opens it (`?assistant=1`,
+ * plus `q` when the link carried a question). The root layout's sign-in gate
+ * still runs first. Someone without the assistant (feature off, age-restricted
+ * profile) simply sees the homepage: it opens nothing for them.
  */
 
 import type { PageServerLoad } from './$types';
 import { redirect } from '@sveltejs/kit';
 import { appPath } from '$lib/shared/api-urls.js';
 
-export const load: PageServerLoad = async ({ locals }) => {
-    // Age-restricted profiles cannot access AI assistant
-    if (locals.user?.isAgeRestricted) {
-        throw redirect(302, appPath('/browse'));
-    }
-
-    return {};
+export const load: PageServerLoad = ({ url }) => {
+    const target = new URLSearchParams({ assistant: '1' });
+    const question = url.searchParams.get('q');
+    if (question) target.set('q', question);
+    throw redirect(307, appPath(`/?${target.toString()}`));
 };
