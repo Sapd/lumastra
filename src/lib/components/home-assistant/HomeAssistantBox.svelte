@@ -841,8 +841,7 @@
                         onask={(text) => void send(text, 'chip')}
                         onthink={() => void send(searchText, 'typed')}
                         onall={openAllResults}
-                        onmovieclick={handleMovieClick}
-                        onhover={(index) => (activeResult = index)} />
+                        onmovieclick={handleMovieClick} />
                 {:else if messages.length === 0 && !waiting}
                     <p class="text-surface-400 text-sm">{m.home_assistant_empty()}</p>
                     <!-- The slot's chips sit under the panel, so the empty panel repeats them. -->

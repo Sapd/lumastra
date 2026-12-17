@@ -960,4 +960,14 @@ describe('search while typing', () => {
         await new Promise((resolve) => setTimeout(resolve, 1300));
         expect(sent).toHaveLength(1);
     });
+
+    it('keeps Enter as "ask" when the mouse rests on a result', async () => {
+        searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+        const input = await typeInPanel('Quillon');
+        const list = await screen.findByTestId('home-assistant-results');
+        await fireEvent.mouseEnter(list.querySelector('[role="option"]')!);
+        await fireEvent.keyDown(input, { key: 'Enter' });
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(openHandler).not.toHaveBeenCalled();
+    });
 });

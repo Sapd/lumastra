@@ -44,7 +44,6 @@
         onthink: () => void;
         onall: () => void;
         onmovieclick: (detail: { movie: RecommendedMovie }) => void;
-        onhover: (index: number) => void;
     }
 
     let {
@@ -64,7 +63,6 @@
         onthink,
         onall,
         onmovieclick,
-        onhover,
     }: Props = $props();
 
     const answerHtml = $derived(
@@ -177,7 +175,6 @@
                     aria-selected={index === activeIndex}
                     class="result"
                     class:active={index === activeIndex}
-                    onmouseenter={() => onhover(index)}
                     onclick={() => onopen(row.item)}>
                     {#if row.image}
                         <img class="thumb" src={row.image} alt="" loading="lazy" />
@@ -289,6 +286,10 @@
         cursor: pointer;
     }
 
+    /* Hover is visual only: the picked row (Enter opens it) moves with the
+       arrow keys alone, so a mouse resting where the list appears cannot
+       turn Enter from "ask" into "open". */
+    .result:hover,
     .result.active {
         background: rgb(255 255 255 / 0.08);
     }
