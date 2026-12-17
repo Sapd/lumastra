@@ -194,6 +194,65 @@ describe('buildHistoryChips', () => {
         });
     });
 
+    it('announces two series the user follows on air, both before "what\'s out this week"', async () => {
+        const OTHER_ID = '55555555-5555-4555-8555-555555555555';
+        airingSoon.mockResolvedValue([
+            { seriesId: SERIES_ID, date: '2026-12-21', follow: 'regular' },
+            { seriesId: OTHER_ID, date: '2026-12-22', follow: 'regular' },
+        ]);
+        const airing = (date: string, ep: number) => ({
+            date,
+            seasonNumber: 2,
+            episodeNumber: ep,
+            title: null,
+            episodeId: null,
+            available: false,
+        });
+        resolveProgress
+            .mockResolvedValueOnce(
+                progress({ next: null, finished: true, nextAiring: airing('2026-12-21', 8) }),
+            )
+            .mockResolvedValueOnce(
+                progress({
+                    seriesId: OTHER_ID,
+                    seriesTitle: 'The Salt Road',
+                    next: null,
+                    finished: true,
+                    nextAiring: airing('2026-12-22', 3),
+                }),
+            );
+        const chips = await buildHistoryChips(args);
+        expect(chips.map((c) => (c as { text: string }).text)).toEqual([
+            'The Long Harbour: new episode Monday',
+            'The Salt Road: new episode Tuesday',
+        ]);
+    });
+
+    it('adds a second new-episode chip only when it is a regular series too', async () => {
+        const OTHER_ID = '55555555-5555-4555-8555-555555555555';
+        airingSoon.mockResolvedValue([
+            { seriesId: SERIES_ID, date: '2026-12-21', follow: 'regular' },
+            { seriesId: OTHER_ID, date: '2026-12-22', follow: 'casual' },
+        ]);
+        resolveProgress.mockResolvedValue(
+            progress({
+                next: null,
+                finished: true,
+                nextAiring: {
+                    date: '2026-12-21',
+                    seasonNumber: 2,
+                    episodeNumber: 8,
+                    title: null,
+                    episodeId: null,
+                    available: false,
+                },
+            }),
+        );
+        const chips = await buildHistoryChips(args);
+        expect(chips).toHaveLength(1);
+        expect(resolveProgress).toHaveBeenCalledTimes(1);
+    });
+
     it('says tomorrow in German and offers Play when the episode is already there', async () => {
         airingSoon.mockResolvedValue([{ seriesId: SERIES_ID, date: '2026-12-17' }]);
         resolveProgress.mockResolvedValue(

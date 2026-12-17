@@ -33,6 +33,13 @@ import {
     isCalendarRowExcluded,
     type SeriesExclusions,
 } from '$lib/server/utils/excluded-series-match.js';
+import {
+    classifySeriesFollow,
+    FOLLOW_WINDOW_DAYS,
+    followRank,
+    type SeriesFollow,
+    type SeriesFollowStats,
+} from '$lib/server/utils/series-follow.js';
 import { buildNextUpCandidateCtes } from './builders/next-up-candidates.builder.js';
 import { deniesEverything, type MediaAccessBoundary } from './builders/media-access-boundary.js';
 import { getCalendarItemsFromDb, type CalendarRow } from './calendar.queries.js';
@@ -465,6 +472,107 @@ export async function listNextAiringForSeries(
     return result;
 }
 
+export interface ListSeriesFollowStatsArgs {
+    userId: UserId;
+    access: MediaAccessBoundary;
+    seriesIds: readonly string[];
+    now?: Date;
+}
+
+/**
+ * Follow signal per series: the aired regular episodes of the last 180 days
+ * the caller may see, how many the user watched, the median days between air
+ * and watch, and the last watch of any regular episode. A series without a
+ * visible episode is absent from the map.
+ */
+export async function listSeriesFollowStats(
+    sql: postgres.Sql,
+    args: ListSeriesFollowStatsArgs,
+): Promise<Map<string, SeriesFollowStats>> {
+    const result = new Map<string, SeriesFollowStats>();
+    if (deniesEverything(args.access) || args.seriesIds.length === 0) return result;
+    const now = args.now ?? new Date();
+    const today = utcDay(localDayAsUtcMidnight(now));
+    const since = utcDay(
+        new Date(localDayAsUtcMidnight(now).getTime() - FOLLOW_WINDOW_DAYS * MS_PER_DAY),
+    );
+    const ids = [...args.seriesIds];
+    const rows = await sql<
+        {
+            series_id: string;
+            aired: number;
+            watched: number;
+            median_lag: number | null;
+            last_watched_at: Date | string | null;
+        }[]
+    >`
+        WITH recent AS (
+            SELECT season.parent_id AS series_id,
+                   count(*)::int AS aired,
+                   count(st.media_id)::int AS watched,
+                   percentile_cont(0.5) WITHIN GROUP (
+                       ORDER BY GREATEST(0, EXTRACT(EPOCH FROM (
+                           (st.last_watched_at AT TIME ZONE 'UTC') - ep.premiere_date::date::timestamp
+                       )) / 86400)
+                   )::float8 AS median_lag
+            FROM media_items ep
+            JOIN media_items season ON season.id = ep.parent_id AND season.media_type = 'season'
+            LEFT JOIN user_media_state st
+                   ON st.media_id = ep.id AND st.user_id = ${args.userId} AND st.is_watched = true
+            WHERE ep.media_type = 'episode'
+              AND season.parent_id = ANY(${ids}::uuid[])
+              AND ep.season_number > 0
+              AND ep.premiere_date::date BETWEEN ${since}::date AND ${today}::date
+              ${buildSearchableEpisodeFilter(sql, args.access.library)}
+              ${buildEpisodeAgeFilter(sql, args.access.age)}
+            GROUP BY season.parent_id
+        ),
+        last AS (
+            SELECT season.parent_id AS series_id, max(st.last_watched_at) AS last_watched_at
+            FROM user_media_state st
+            JOIN media_items ep ON ep.id = st.media_id AND ep.media_type = 'episode'
+            JOIN media_items season ON season.id = ep.parent_id AND season.media_type = 'season'
+            WHERE st.user_id = ${args.userId}
+              AND st.is_watched = true
+              AND season.parent_id = ANY(${ids}::uuid[])
+              AND ep.season_number > 0
+              ${buildSearchableEpisodeFilter(sql, args.access.library)}
+              ${buildEpisodeAgeFilter(sql, args.access.age)}
+            GROUP BY season.parent_id
+        )
+        SELECT s.id AS series_id,
+               COALESCE(recent.aired, 0) AS aired,
+               COALESCE(recent.watched, 0) AS watched,
+               recent.median_lag,
+               last.last_watched_at
+        FROM unnest(${ids}::uuid[]) AS s(id)
+        LEFT JOIN recent ON recent.series_id = s.id
+        LEFT JOIN last ON last.series_id = s.id
+        WHERE recent.series_id IS NOT NULL OR last.series_id IS NOT NULL
+    `;
+    for (const r of rows) {
+        result.set(r.series_id, {
+            recentAired: Number(r.aired),
+            recentWatched: Number(r.watched),
+            medianLagDays: r.median_lag !== null ? Number(r.median_lag) : null,
+            lastWatchedAt: r.last_watched_at ? new Date(r.last_watched_at) : null,
+        });
+    }
+    return result;
+}
+
+/** `regular` / `lapsed` / `casual` per series; a series without visible episodes is absent. */
+export async function listSeriesFollow(
+    sql: postgres.Sql,
+    args: ListSeriesFollowStatsArgs,
+): Promise<Map<string, SeriesFollow>> {
+    const now = args.now ?? new Date();
+    const stats = await listSeriesFollowStats(sql, { ...args, now });
+    const result = new Map<string, SeriesFollow>();
+    for (const [id, s] of stats) result.set(id, classifySeriesFollow(s, now));
+    return result;
+}
+
 export interface ListSeriesAiringSoonArgs {
     userId: UserId;
     access: MediaAccessBoundary;
@@ -477,13 +585,14 @@ export interface ListSeriesAiringSoonArgs {
 }
 
 /**
- * Series the user watched lately that have an episode announced soon, the
- * soonest first. One entry per series.
+ * Series the user watched lately that have an episode announced soon: the
+ * ones they follow on air (`regular`) first, then the soonest first. One entry
+ * per series.
  */
 export async function listRecentlyWatchedSeriesAiringSoon(
     sql: postgres.Sql,
     args: ListSeriesAiringSoonArgs,
-): Promise<Array<{ seriesId: string; date: string }>> {
+): Promise<Array<{ seriesId: string; date: string; follow: SeriesFollow }>> {
     if (deniesEverything(args.access)) return [];
     const now = args.now ?? new Date();
     const start = localDayAsUtcMidnight(now);
@@ -511,15 +620,30 @@ export async function listRecentlyWatchedSeriesAiringSoon(
           AND season.parent_id = ANY(${seriesIds}::uuid[])
     `;
     const recent = new Set(watched.map((w) => w.series_id));
-    const result: Array<{ seriesId: string; date: string }> = [];
+    const stats = await listSeriesFollowStats(sql, {
+        userId: args.userId,
+        access: args.access,
+        seriesIds: [...recent],
+        now,
+    });
+    const follow = new Map<string, SeriesFollow>();
+    for (const [id, st] of stats) follow.set(id, classifySeriesFollow(st, now));
+    const result: Array<{ seriesId: string; date: string; follow: SeriesFollow }> = [];
     const done = new Set<string>();
     for (const row of rows) {
         const id = row.series_id;
         if (!id || !recent.has(id) || done.has(id) || !row.premiere_date) continue;
         done.add(id);
-        result.push({ seriesId: id, date: row.premiere_date });
+        result.push({ seriesId: id, date: row.premiere_date, follow: follow.get(id) ?? 'casual' });
     }
-    return result;
+    // Regular series first, the ones watched closest to air time ahead (this decides which two
+    // get a chip); within a tie the soonest date order stays.
+    const lag = (id: string): number => Math.floor(stats.get(id)?.medianLagDays ?? 99);
+    return result.sort(
+        (a, b) =>
+            followRank(a.follow) - followRank(b.follow) ||
+            (a.follow === 'regular' ? lag(a.seriesId) - lag(b.seriesId) : 0),
+    );
 }
 
 export interface ListWatchedSeriesReleasesArgs {

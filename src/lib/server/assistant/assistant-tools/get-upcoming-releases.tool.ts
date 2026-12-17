@@ -48,6 +48,8 @@ import {
     getCalendarItemsFromDb,
     type CalendarRow,
 } from '../../database/queries/calendar.queries.js';
+import { listSeriesFollow } from '../../database/queries/series-progress.queries.js';
+import { followRank, type SeriesFollow } from '../../utils/series-follow.js';
 import { getWatchedSeriesIds } from '../../database/queries/episode-detail.queries.js';
 import {
     listRecentUnwatchedEpisodes,
@@ -118,6 +120,10 @@ interface SeriesGroup {
     title: string;
     inLibrary: boolean;
     watchedByUser?: boolean;
+    /** Watches it on air; list it first. */
+    regular?: true;
+    /** Nothing watched for 90 days: not a current show of the user. */
+    lapsed?: true;
     nextAirDate: string | null;
     episodes: EpisodeEntry[];
     /** Set when the series had more episodes than `MAX_EPISODES_PER_SERIES`. */
@@ -125,7 +131,7 @@ interface SeriesGroup {
 }
 
 const RECENT_NOTE =
-    'recentlyNew lists episodes that are ALREADY out of series the user watches and has not watched yet, including series they are otherwise caught up on. Lead with them, the ones that aired in the last 14 days first; the upcoming dates come after. backCatalogue:true = aired long ago, only just added to the library: mention it last, as "added", never as new.';
+    'recentlyNew lists episodes that are ALREADY out of series the user watches and has not watched yet, including series they are otherwise caught up on. Lead with them, the ones that aired in the last 14 days first; the upcoming dates come after. regular:true = watches it on air; lapsed:true = not watched for 90+ days, not a current show: mention only if asked. backCatalogue:true = aired long ago, only just added to the library: mention it last, as "added", never as new.';
 
 /** Cards for a recent-episodes answer: few, fresh first, never one series only. */
 const MAX_RECENT_CARDS = 6;
@@ -138,6 +144,8 @@ interface RecentlyNew {
     failed?: true;
     series: {
         title: string;
+        regular?: true;
+        lapsed?: true;
         episodes: {
             ref: string;
             season: number;
@@ -153,11 +161,16 @@ interface RecentlyNew {
     }[];
 }
 
-function toRecentlyNew(groups: RecentUnwatchedSeries[]): RecentlyNew {
+function toRecentlyNew(
+    groups: RecentUnwatchedSeries[],
+    follow: ReadonlyMap<string, SeriesFollow> = new Map(),
+): RecentlyNew {
     return {
         windowDays: RECENT_EPISODES_WINDOW_DAYS,
         series: groups.map((g) => ({
             title: untrustedInline(g.seriesTitle, 120),
+            ...(follow.get(g.seriesId) === 'regular' ? { regular: true as const } : {}),
+            ...(follow.get(g.seriesId) === 'lapsed' ? { lapsed: true as const } : {}),
             episodes: g.episodes.map((e) => ({
                 ref: episodeRef(e.id),
                 season: e.seasonNumber,
@@ -251,8 +264,13 @@ function toEpisodeEntry(row: CalendarRow): EpisodeEntry {
  * so groups are keyed by normalised name — otherwise every arr gap-fill row of
  * an unknown series would collapse into one group.
  */
-function groupBySeries(rows: CalendarRow[], watched: Set<string> | null): SeriesGroup[] {
+function groupBySeries(
+    rows: CalendarRow[],
+    watched: Set<string> | null,
+    follow: ReadonlyMap<string, SeriesFollow> = new Map(),
+): SeriesGroup[] {
     const groups = new Map<string, SeriesGroup>();
+    const rank = new Map<SeriesGroup, number>();
 
     for (const row of rows) {
         const name = row.series_name ?? row.title;
@@ -271,6 +289,10 @@ function groupBySeries(rows: CalendarRow[], watched: Set<string> | null): Series
                 episodes: [],
             };
             if (watched) group.watchedByUser = row.series_id !== null && watched.has(row.series_id);
+            const f = row.series_id ? follow.get(row.series_id) : undefined;
+            if (f === 'regular') group.regular = true;
+            if (f === 'lapsed') group.lapsed = true;
+            rank.set(group, followRank(f));
             groups.set(key, group);
         }
         group.episodes.push(toEpisodeEntry(row));
@@ -290,8 +312,10 @@ function groupBySeries(rows: CalendarRow[], watched: Set<string> | null): Series
         }
     }
 
-    return [...groups.values()].sort((a, b) =>
-        (a.nextAirDate ?? '￿').localeCompare(b.nextAirDate ?? '￿'),
+    return [...groups.values()].sort(
+        (a, b) =>
+            (rank.get(a) ?? 1) - (rank.get(b) ?? 1) ||
+            (a.nextAirDate ?? '￿').localeCompare(b.nextAirDate ?? '￿'),
     );
 }
 
@@ -429,9 +453,36 @@ export const getUpcomingReleasesTool: AssistantTool<GetUpcomingReleasesArgs> = {
                 });
             }
         }
+        // Follow signal: the series the user watches on air lead, lapsed ones are marked.
+        let follow: ReadonlyMap<string, SeriesFollow> = new Map();
+        if (args.onlyMyShows && !resolvedSeries) {
+            const ids = new Set<string>(recent?.map((g) => g.seriesId) ?? []);
+            for (const r of episodes) if (r.series_id) ids.add(r.series_id);
+            try {
+                follow = await listSeriesFollow(ctx.sql, {
+                    userId: ctx.userId,
+                    access: accessBoundary,
+                    seriesIds: [...ids],
+                });
+            } catch (err) {
+                ctx.logger?.warn('get_upcoming_releases: follow signal read failed', {
+                    error: err instanceof Error ? err.message : String(err),
+                });
+            }
+            if (recent) {
+                recent = recent
+                    .map((g, i) => ({ g, i }))
+                    .sort(
+                        (a, b) =>
+                            followRank(follow.get(a.g.seriesId)) -
+                                followRank(follow.get(b.g.seriesId)) || a.i - b.i,
+                    )
+                    .map(({ g }) => g);
+            }
+        }
         const recentlyNew: RecentlyNew | undefined =
             recent !== null
-                ? toRecentlyNew(recent)
+                ? toRecentlyNew(recent, follow)
                 : recentFailed
                   ? { windowDays: RECENT_EPISODES_WINDOW_DAYS, failed: true, series: [] }
                   : undefined;
@@ -498,7 +549,7 @@ export const getUpcomingReleasesTool: AssistantTool<GetUpcomingReleasesArgs> = {
             };
         }
 
-        const grouped = groupBySeries(episodes, watched);
+        const grouped = groupBySeries(episodes, watched, follow);
         const listed = grouped.slice(0, MAX_SERIES_LISTED);
 
         return {

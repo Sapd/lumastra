@@ -30,6 +30,9 @@ vi.mock('../../database/queries/recent-unwatched-episodes.queries.js', () => ({
     listRecentUnwatchedEpisodes: vi.fn(),
     RECENT_EPISODES_WINDOW_DAYS: 14,
 }));
+vi.mock('../../database/queries/series-progress.queries.js', () => ({
+    listSeriesFollow: vi.fn(),
+}));
 // Only the DB-backed read is stubbed. The id-based predicates live in their own
 // dependency-free module and stay REAL, so this suite exercises the same
 // matching /api/calendar applies.
@@ -49,6 +52,7 @@ import { getCalendarItemsFromDb } from '../../database/queries/calendar.queries.
 import { searchMediaByTitle } from '../../database/queries/assistant-rag.queries.js';
 import { getWatchedSeriesIds } from '../../database/queries/episode-detail.queries.js';
 import { listRecentUnwatchedEpisodes } from '../../database/queries/recent-unwatched-episodes.queries.js';
+import { listSeriesFollow } from '../../database/queries/series-progress.queries.js';
 import { getExcludedSeriesKeys } from '../../utils/excluded-series.js';
 import { NO_EXCLUSIONS, type SeriesExclusions } from '../../utils/excluded-series-match.js';
 import { assistantTestUser } from './test-context.js';
@@ -57,6 +61,7 @@ const TEST_USER_ID: UserId = toUserId('00000000-0000-0000-0000-000000000001');
 
 const SERIES_A = 'aaaaaaaa-0000-4000-a000-000000000001';
 const SERIES_B = 'bbbbbbbb-0000-4000-a000-000000000002';
+const SERIES_C = 'dddddddd-0000-4000-a000-000000000004';
 
 function makeCtx(overrides: Partial<AssistantToolContext> = {}): AssistantToolContext {
     return {
@@ -112,6 +117,7 @@ beforeEach(() => {
     vi.mocked(getWatchedSeriesIds).mockResolvedValue(new Set<string>());
     vi.mocked(getCalendarItemsFromDb).mockResolvedValue([]);
     vi.mocked(listRecentUnwatchedEpisodes).mockResolvedValue([]);
+    vi.mocked(listSeriesFollow).mockResolvedValue(new Map());
 });
 
 describe('get_upcoming_releases — window and access threading', () => {
@@ -508,6 +514,103 @@ describe('get_upcoming_releases — model-facing contract', () => {
     it('rejects a days value beyond the sync horizon', () => {
         expect(getUpcomingReleasesTool.argsSchema.safeParse({ days: 120 }).success).toBe(false);
         expect(getUpcomingReleasesTool.argsSchema.safeParse({ days: 90 }).success).toBe(true);
+    });
+});
+
+describe('get_upcoming_releases — follow signal (onlyMyShows)', () => {
+    it('lists the regular series first, marks the lapsed one, and leaves the plain one unmarked', async () => {
+        vi.mocked(getCalendarItemsFromDb).mockResolvedValue([
+            episodeRow({
+                id: 'e1',
+                series_id: SERIES_A,
+                series_name: 'Lapsed Harbour',
+                premiere_date: '2026-12-18',
+            }),
+            episodeRow({
+                id: 'e2',
+                series_id: SERIES_B,
+                series_name: 'Casual Harbour',
+                premiere_date: '2026-12-19',
+            }),
+            episodeRow({
+                id: 'e3',
+                series_id: SERIES_C,
+                series_name: 'Regular Harbour',
+                premiere_date: '2026-12-21',
+            }),
+        ]);
+        vi.mocked(getWatchedSeriesIds).mockResolvedValue(new Set([SERIES_A, SERIES_B, SERIES_C]));
+        vi.mocked(listSeriesFollow).mockResolvedValue(
+            new Map([
+                [SERIES_A, 'lapsed'],
+                [SERIES_B, 'casual'],
+                [SERIES_C, 'regular'],
+            ]),
+        );
+        const out = parse(
+            (await getUpcomingReleasesTool.execute({ onlyMyShows: true }, makeCtx()))
+                .summaryForModel,
+        );
+        const series = out.series as Array<Record<string, unknown>>;
+        expect(series.map((s) => s.title)).toEqual([
+            'Regular Harbour',
+            'Casual Harbour',
+            'Lapsed Harbour',
+        ]);
+        expect(series[0].regular).toBe(true);
+        expect(series[1].regular).toBeUndefined();
+        expect(series[1].lapsed).toBeUndefined();
+        expect(series[2].lapsed).toBe(true);
+    });
+
+    it('orders recentlyNew regular first and marks the lapsed series', async () => {
+        const group = (seriesId: string, seriesTitle: string) => ({
+            seriesId,
+            seriesTitle,
+            moreEpisodes: 0,
+            episodes: [
+                {
+                    id: `ep-${seriesId}`,
+                    seasonNumber: 1,
+                    episodeNumber: 1,
+                    title: 'Pilot',
+                    overview: null,
+                    runtimeSeconds: 2700,
+                    premiereDate: '2026-12-14',
+                    addedDate: '2026-12-14',
+                    airedRecently: true,
+                },
+            ],
+        });
+        vi.mocked(listRecentUnwatchedEpisodes).mockResolvedValue([
+            group(SERIES_A, 'Lapsed Harbour'),
+            group(SERIES_C, 'Regular Harbour'),
+        ]);
+        vi.mocked(listSeriesFollow).mockResolvedValue(
+            new Map([
+                [SERIES_A, 'lapsed'],
+                [SERIES_C, 'regular'],
+            ]),
+        );
+        const out = parse(
+            (await getUpcomingReleasesTool.execute({ onlyMyShows: true }, makeCtx()))
+                .summaryForModel,
+        );
+        const recent = (out.recentlyNew as { series: Array<Record<string, unknown>> }).series;
+        expect(recent.map((s) => s.title)).toEqual(['Regular Harbour', 'Lapsed Harbour']);
+        expect(recent[0].regular).toBe(true);
+        expect(recent[1].lapsed).toBe(true);
+    });
+
+    it('still answers when the follow read fails', async () => {
+        vi.mocked(getCalendarItemsFromDb).mockResolvedValue([episodeRow()]);
+        vi.mocked(getWatchedSeriesIds).mockResolvedValue(new Set([SERIES_A]));
+        vi.mocked(listSeriesFollow).mockRejectedValue(new Error('db down'));
+        const out = parse(
+            (await getUpcomingReleasesTool.execute({ onlyMyShows: true }, makeCtx()))
+                .summaryForModel,
+        );
+        expect((out.series as unknown[]).length).toBe(1);
     });
 });
 

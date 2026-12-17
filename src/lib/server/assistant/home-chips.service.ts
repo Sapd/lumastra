@@ -73,6 +73,8 @@ const IN_PROGRESS_DAYS = 90;
 /** Series watched this recently get a chip when a new episode is announced. */
 const RECENTLY_WATCHED_DAYS = 30;
 const AIRING_SOON_DAYS = 7;
+/** Two new-episode chips at most, and only when both series are followed on air. */
+const NEW_EPISODE_CHIPS_MAX = 2;
 /** "This week for me": announced within a week, or released in the last two days. */
 const RELEASES_DAYS_BACK = 2;
 /** The chip needs this many different followed series: for one, "new episode …" says it. */
@@ -159,8 +161,13 @@ async function continueChip(args: HistoryChipArgs, locale: ChipLocale): Promise<
     return null;
 }
 
-/** "<series>: new episode Friday": a lately watched series with an episode announced soon. */
-async function newEpisodeChip(args: HistoryChipArgs, locale: ChipLocale): Promise<HomeChip | null> {
+/**
+ * "<series>: new episode Friday": a lately watched series with an episode
+ * announced soon (or out already: the airing card says "available"). The series
+ * the user follows on air go first; a second chip is added only when it is a
+ * regular one too.
+ */
+async function newEpisodeChips(args: HistoryChipArgs, locale: ChipLocale): Promise<HomeChip[]> {
     const access = searchAccessBoundary(args.accessCtx);
     const now = args.now ?? new Date();
     const includeMonitored = calendarIncludesMonitored(access);
@@ -177,7 +184,10 @@ async function newEpisodeChip(args: HistoryChipArgs, locale: ChipLocale): Promis
         ? await getExcludedSeriesKeys(args.accessCtx.username)
         : null;
     let tried = 0;
-    for (const { seriesId } of soon) {
+    const chips: HomeChip[] = [];
+    for (const { seriesId, follow } of soon) {
+        if (chips.length >= NEW_EPISODE_CHIPS_MAX) break;
+        if (chips.length > 0 && follow !== 'regular') break;
         if (
             exclusions &&
             hasExclusions(exclusions) &&
@@ -210,9 +220,9 @@ async function newEpisodeChip(args: HistoryChipArgs, locale: ChipLocale): Promis
             answer,
             buildAiringCard(progress.seriesId, progress.seriesTitle, airing),
         );
-        if (chip) return chip;
+        if (chip) chips.push(chip);
     }
-    return null;
+    return chips;
 }
 
 /**
@@ -264,13 +274,24 @@ export async function buildHistoryChips(args: HistoryChipArgs): Promise<HomeChip
         }
     };
 
-    const answered = (
-        await Promise.all([
-            quiet(() => continueChip(args, locale)),
-            quiet(() => thisWeekChip(args, locale)),
-            quiet(() => newEpisodeChip(args, locale)),
-        ])
-    )
+    const [cont, week, fresh] = await Promise.all([
+        quiet(() => continueChip(args, locale)),
+        quiet(() => thisWeekChip(args, locale)),
+        (async (): Promise<HomeChip[]> => {
+            try {
+                return await newEpisodeChips(args, locale);
+            } catch (err) {
+                logger.debug('History chip unavailable', {
+                    error: err instanceof Error ? err.message : String(err),
+                });
+                return [];
+            }
+        })(),
+    ]);
+    // Two followed series airing: their chips come before "what's out this week", which then
+    // falls off the end of the three.
+    const ordered = fresh.length > 1 ? [cont, ...fresh, week] : [cont, week, ...fresh];
+    const answered = ordered
         .filter((chip): chip is HomeChip => chip !== null)
         .slice(0, RESOLVED_CHIPS_MAX);
 

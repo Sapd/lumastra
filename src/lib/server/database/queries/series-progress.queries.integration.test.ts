@@ -24,6 +24,8 @@ import {
 } from './builders/media-access-boundary.js';
 import {
     listRecentlyWatchedSeriesAiringSoon,
+    listSeriesFollow,
+    listSeriesFollowStats,
     listSeriesInProgress,
     resolveSeriesProgress,
 } from './series-progress.queries.js';
@@ -524,9 +526,160 @@ describe('series-progress queries (integration)', () => {
             watchedWithinDays: 30,
         });
         expect(list).toEqual([
-            { seriesId: sooner.seriesId, date: relativeDate(2) },
-            { seriesId: recent.seriesId, date: relativeDate(4) },
+            { seriesId: sooner.seriesId, date: relativeDate(2), follow: 'casual' },
+            { seriesId: recent.seriesId, date: relativeDate(4), follow: 'casual' },
         ]);
         expect(list.map((e) => e.seriesId)).not.toContain(unwatched.seriesId);
+    });
+
+    describe('follow signal', () => {
+        /** Weekly episodes aired `daysAgo(n)`; `watchLagDays` null = unwatched. */
+        async function seedWeekly(
+            title: string,
+            weeks: number,
+            watchLagDays: (index: number) => number | null,
+        ): Promise<SeededSeries> {
+            const series = await seedSeries(
+                title,
+                Array.from({ length: weeks }, (_, i) => ({
+                    season: 1,
+                    episode: i + 1,
+                    premiere: relativeDate(-7 * (weeks - i)),
+                })),
+            );
+            for (let i = 0; i < weeks; i++) {
+                const lag = watchLagDays(i);
+                if (lag === null) continue;
+                const airedAt = new Date(`${relativeDate(-7 * (weeks - i))}T12:00:00Z`);
+                const at = new Date(airedAt.getTime() + lag * 86_400_000);
+                await sql`
+                    INSERT INTO user_media_state
+                        (user_id, media_id, is_watched, first_watched_at, last_watched_at, last_event_source)
+                    VALUES (${userId}, ${series.ids.get(`1-${i + 1}`)!}::uuid, true, ${at}, ${at}, 'lumastra-user-mark')
+                `;
+            }
+            return series;
+        }
+
+        it('counts aired recent episodes, watched ones, the median lag and the last watch', async () => {
+            const s = await seedWeekly('Steady Harbour', 4, () => 1);
+            // A future episode and a special do not count as aired regular episodes.
+            await sql`
+                INSERT INTO media_items (id, title, media_type, status, parent_id, season_number,
+                                         episode_number, premiere_date, has_files)
+                SELECT gen_random_uuid(), 'Future', 'episode', 'active', season.id, 1, 99,
+                       ${relativeDate(3)}::date, true
+                FROM media_items season WHERE season.parent_id = ${s.seriesId}::uuid
+            `;
+            const stats = await listSeriesFollowStats(sql, {
+                userId,
+                access: unrestrictedAccess(),
+                seriesIds: [s.seriesId],
+            });
+            const got = stats.get(s.seriesId)!;
+            expect(got).toMatchObject({ recentAired: 4, recentWatched: 4 });
+            // Watched 1 day after air at noon UTC: 1.5 days after the air day's midnight.
+            expect(got.medianLagDays).toBeCloseTo(1.5, 1);
+            expect(got.lastWatchedAt).toBeInstanceOf(Date);
+        });
+
+        it('classifies a regular, a casual and a lapsed series', async () => {
+            const regular = await seedWeekly('Regular Harbour', 5, () => 0);
+            // Watches late (median 20 days) and one behind.
+            const casual = await seedWeekly('Casual Harbour', 5, (i) => (i < 2 ? 20 : null));
+            // Old history only: aired 200+ days ago is outside the window, watched long ago.
+            const lapsed = await seedSeries('Lapsed Harbour', [
+                { season: 1, episode: 1, premiere: relativeDate(-400) },
+                { season: 1, episode: 2, premiere: relativeDate(-390) },
+            ]);
+            await watched(lapsed.ids.get('1-1')!, 60 * 24 * 200);
+            const never = await seedSeries('Never Harbour', [
+                { season: 1, episode: 1, premiere: relativeDate(-10) },
+            ]);
+            const follow = await listSeriesFollow(sql, {
+                userId,
+                access: unrestrictedAccess(),
+                seriesIds: [regular.seriesId, casual.seriesId, lapsed.seriesId, never.seriesId],
+            });
+            expect(follow.get(regular.seriesId)).toBe('regular');
+            expect(follow.get(casual.seriesId)).toBe('casual');
+            expect(follow.get(lapsed.seriesId)).toBe('lapsed');
+            // Never watched: the series is in the answer, with nothing watched.
+            expect(follow.get(never.seriesId)).toBe('lapsed');
+        });
+
+        it('leaves out episodes the caller may not see, and everything for a deny-all caller', async () => {
+            const s = await seedWeekly('Guarded Harbour', 3, () => 0);
+            const groupId = crypto.randomUUID();
+            await placeInGroup([s.ids.get('1-1')!], groupId);
+            const denied = restrictedAccess({
+                deniedGroupIds: [groupId],
+                maxAgeRating: null,
+                allowUnrated: true,
+            });
+            const stats = await listSeriesFollowStats(sql, {
+                userId,
+                access: denied,
+                seriesIds: [s.seriesId],
+            });
+            expect(stats.get(s.seriesId)).toMatchObject({ recentAired: 2, recentWatched: 2 });
+            expect(
+                (
+                    await listSeriesFollowStats(sql, {
+                        userId,
+                        access: denyAllAccess(),
+                        seriesIds: [s.seriesId],
+                    })
+                ).size,
+            ).toBe(0);
+            await sql`DELETE FROM library_groups WHERE id = ${groupId}::uuid`;
+        });
+
+        it('puts a regular series first in the airing-soon list', async () => {
+            const casual = await seedWeekly('Casual Harbour', 3, (i) => (i === 2 ? 0 : null));
+            const regular = await seedWeekly('Regular Harbour', 3, () => 0);
+            for (const s of [casual, regular]) {
+                await seedAiring(s.seriesId, regular === s ? 5 : 1);
+            }
+            const list = await listRecentlyWatchedSeriesAiringSoon(sql, {
+                userId,
+                access: unrestrictedAccess(),
+                withinDays: 7,
+                watchedWithinDays: 30,
+            });
+            expect(list.map((e) => [e.seriesId, e.follow])).toEqual([
+                [regular.seriesId, 'regular'],
+                [casual.seriesId, 'casual'],
+            ]);
+        });
+
+        it('among regular series puts the one watched closest to air time first', async () => {
+            const prompt = await seedWeekly('Prompt Harbour', 3, () => 0);
+            const slow = await seedWeekly('Slow Harbour', 3, () => 3);
+            // The slower one airs first, yet the promptly watched series leads.
+            await seedAiring(slow.seriesId, 1);
+            await seedAiring(prompt.seriesId, 5);
+            const list = await listRecentlyWatchedSeriesAiringSoon(sql, {
+                userId,
+                access: unrestrictedAccess(),
+                withinDays: 7,
+                watchedWithinDays: 30,
+            });
+            expect(list.map((e) => e.seriesId)).toEqual([prompt.seriesId, slow.seriesId]);
+            expect(list.every((e) => e.follow === 'regular')).toBe(true);
+        });
+
+        async function seedAiring(seriesId: string, inDays: number): Promise<void> {
+            const [season] = await sql<{ id: string }[]>`
+                SELECT id FROM media_items WHERE parent_id = ${seriesId}::uuid AND media_type = 'season'
+            `;
+            await sql`
+                INSERT INTO media_items
+                    (id, title, media_type, status, parent_id, season_number, episode_number,
+                     sort_order, premiere_date, has_files)
+                VALUES (gen_random_uuid(), 'Next', 'episode', 'active', ${season.id}::uuid, 1, 50,
+                        50, ${relativeDate(inDays)}::date, false)
+            `;
+        }
     });
 });
