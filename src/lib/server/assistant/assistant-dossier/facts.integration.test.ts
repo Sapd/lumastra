@@ -292,7 +292,7 @@ describe('computeDossierFacts (integration)', () => {
 
         // Habits: the 30-second session does not count.
         expect(facts.habits?.sessions).toBe(6);
-        expect(facts.habits?.devices.map((d) => d.label)).toEqual(['Living Room TV']);
+        expect(facts.habits?.devices.map((d) => d.label)).toEqual(['other device']);
 
         expect(facts.likes.map((r) => [r.title, r.rating])).toEqual(
             expect.arrayContaining([

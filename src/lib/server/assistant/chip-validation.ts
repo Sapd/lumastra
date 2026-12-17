@@ -15,6 +15,12 @@
 import { ASSISTANT_BACKEND_NAMES, ASSISTANT_TOOL_NAMES } from '$lib/schemas/assistant-tools.js';
 import { untrustedInline } from './assistant-tools/untrusted-text.js';
 import { detectMessageLanguage, type AnswerLanguage } from './assistant-language.js';
+import {
+    buildEnglishWordMatcher,
+    CHIP_ENGLISH_PHRASES,
+    CHIP_ENGLISH_WORDS,
+    ENGLISH_FUNCTION_WORDS,
+} from './german-language-guard.js';
 
 export const CHIP_MAX_CHARS = 60;
 
@@ -42,17 +48,21 @@ const UNANSWERABLE_RE =
 const UMLAUT_SPELLING_RE =
     /\b(?:aehnlich\p{L}*|fuer|ueber\p{L}*|gemuetlich\p{L}*|koenn\p{L}*|moecht\p{L}*|waehl\p{L}*|spaet\p{L}*|frueh\p{L}*|zurueck|hoer\p{L}*|schoen\p{L}*|gruess\p{L}*|naechst\p{L}*|laeuft|aelter\p{L}*|juenger|taeglich|woechentlich|ueberrasch\p{L}*|villae)\b/iu;
 
-/** English words that give away an English chip in a German set. */
-const ENGLISH_WORD_RE =
-    /\b(?:something|anything|tonight|movies?|similar\s+to|show\s+me|recommend(?:ation)?s?|surprise\s+me|the\s+best)\b/iu;
+/** English wording that gives away an English chip in a German set. */
+const ENGLISH_WORD_RE = buildEnglishWordMatcher([CHIP_ENGLISH_PHRASES], {
+    boundary: 'ascii',
+    ignoreCase: true,
+});
 
 /**
  * English function words that give away an English chip in German ("Etwas
  * like Spider-Man"). Lower case only: a capitalised word is part of a title
  * ("Wo war ich bei The Long Harbour?").
  */
-const ENGLISH_CHIP_WORD_RE =
-    /(?<![\p{L}\p{N}])(?:like|something|the|and|with|for|what|where|show|new)(?![\p{L}\p{N}])/u;
+const ENGLISH_CHIP_WORD_RE = buildEnglishWordMatcher([ENGLISH_FUNCTION_WORDS, CHIP_ENGLISH_WORDS], {
+    boundary: 'letters-digits',
+    ignoreCase: false,
+});
 
 /**
  * Spans where English is part of a title: anything in quotes, and the title
@@ -82,8 +92,14 @@ export function chipContentProblem(text: string, language?: AnswerLanguage): str
     return null;
 }
 
-/** The cleaned chip, or null when it must not be shown. */
-export function validateChipText(raw: unknown, language?: AnswerLanguage): string | null {
+/**
+ * Structural checks only (control characters, length, links, markup, tool
+ * names): enough for text that is NOT written by the model, such as a library
+ * title inside a built chip. The content filters (unanswerable topics, umlaut
+ * spelling, language mix) must not run on such text: a series called
+ * "Netflix Reviews" or "Fuer Elise" is a fine title.
+ */
+export function sanitizeChipPart(raw: unknown): string | null {
     if (typeof raw !== 'string') return null;
     // Control characters and line breaks collapse to spaces. The length is
     // checked on the cleaned text and never cut: half a sentence is not a chip.
@@ -91,6 +107,13 @@ export function validateChipText(raw: unknown, language?: AnswerLanguage): strin
     if (text.length === 0 || text.length > CHIP_MAX_CHARS) return null;
     if (LINK_RE.test(text) || MARKUP_RE.test(text)) return null;
     if (TOOL_NAME_RE.test(text)) return null;
+    return text;
+}
+
+/** The cleaned model-written chip, or null when it must not be shown. */
+export function validateChipText(raw: unknown, language?: AnswerLanguage): string | null {
+    const text = sanitizeChipPart(raw);
+    if (text === null) return null;
     if (chipContentProblem(text, language) !== null) return null;
     return text;
 }

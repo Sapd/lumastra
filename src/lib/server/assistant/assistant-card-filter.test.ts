@@ -66,6 +66,22 @@ describe('filterCardsByText', () => {
         expect(filterCardsByText([silo, ep], '[x](ref:episode:ep-9)')).toEqual([ep]);
     });
 
+    it('shows one tile when show_cards and the pool carry the same title as different objects', () => {
+        const twin = { ...silo };
+        expect(filterCardsByText([silo], '[Quiet Silo](ref:11:series)', '', [twin])).toEqual([
+            silo,
+        ]);
+        expect(filterCardsByText([], '[Quiet Silo](ref:11:series)', '', [silo, twin])).toHaveLength(
+            1,
+        );
+    });
+
+    it('does not match an episode card by its series ref', () => {
+        const ep = { ...silo, actionUrl: '/watch/ep-9', title: 'Quiet Silo S1E4' };
+        expect(filterCardsByText([ep, silo], '[Quiet Silo](ref:11:series)')).toEqual([silo]);
+        expect(filterCardsByText([silo], '[x](ref:11:series)', '', [ep])).toEqual([silo]);
+    });
+
     it('drops the title the user asked "something like" about', () => {
         const text = 'Like it: [Quiet Silo](ref:11:series).';
         expect(filterCardsByText([empress, silo], text, 'Something like The Empress', [])).toEqual([

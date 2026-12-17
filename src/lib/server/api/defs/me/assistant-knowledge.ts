@@ -38,6 +38,7 @@ import {
     deleteDossierSettings,
     clearDossierNarrative,
 } from '$lib/server/database/queries/assistant-dossier.queries.js';
+import { invalidateHomeChipsCache } from '$lib/server/assistant/home-chips-cache.js';
 import { deleteAssistantMessages } from '$lib/server/database/queries/assistant.queries.js';
 import { resetNarrativeAttempt } from '$lib/server/assistant/assistant-dossier/narrative-service.js';
 import {
@@ -158,6 +159,7 @@ export const def = defineEndpoint({
             const itemHidden =
                 body.hideItem === undefined || (await hideDossierItem(sql, userId, body.hideItem));
             await invalidateDossierCache(userId);
+            await invalidateHomeChipsCache(userId);
             if (!itemHidden) {
                 return ApiProblem.conflict(
                     `You can delete at most ${MAX_HIDDEN_ITEMS} single lines. Restore some lines or delete whole sections instead.`,
@@ -179,6 +181,7 @@ export const def = defineEndpoint({
             await resetNarrativeAttempt(userId);
             if (withHistory) await deleteAssistantMessages(sql, userId);
             await invalidateDossierCache(userId);
+            await invalidateHomeChipsCache(userId);
             return typedJson(AssistantKnowledgeForgetResponseSchema, {
                 forgotten: true,
                 chatHistoryDeleted: withHistory,

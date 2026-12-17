@@ -299,6 +299,22 @@ describe('buildHistoryChips', () => {
         expect(chip).toMatchObject({ answer: 'You are at S5E10.' });
     });
 
+    it('keeps library titles that the content filters would reject in a model-written chip', async () => {
+        inProgress.mockResolvedValue([SERIES_ID]);
+        const base = progress();
+        resolveProgress.mockResolvedValue(
+            progress({
+                seriesTitle: 'Netflix Reviews Fuer Trivia',
+                next: { ...base.next!, title: 'Fuer Quiz' },
+            }),
+        );
+        const [chip] = await buildHistoryChips(args);
+        expect(chip).toMatchObject({
+            text: 'Continue Netflix Reviews Fuer Trivia · S5E10',
+            answer: 'You are at S5E10 “Fuer Quiz”.',
+        });
+    });
+
     it('flattens a multi-line series title and shortens a long one', async () => {
         inProgress.mockResolvedValue([SERIES_ID]);
         resolveProgress.mockResolvedValue(

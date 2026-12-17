@@ -57,6 +57,24 @@ export interface GetDossierTextArgs {
     locale?: string;
     /** Whom the (background) narrative call is charged to. */
     isAdmin?: boolean;
+    /**
+     * The user's settings, when the caller already read them (see
+     * `readDossierSettings`): `null` = unreadable (treated as off). Left out,
+     * they are read here.
+     */
+    settings?: DossierSettings | null;
+}
+
+/** The user's settings, or null when they cannot be read (which means "off"). */
+export async function readDossierSettings(
+    sql: postgres.Sql,
+    userId: UserId,
+): Promise<DossierSettings | null> {
+    try {
+        return await getDossierSettings(sql, userId);
+    } catch {
+        return null;
+    }
 }
 
 export interface DossierText {
@@ -158,13 +176,9 @@ export async function getDossierText(args: GetDossierTextArgs): Promise<DossierT
 
     // The user's own switch and deletions. Unreadable means off: a privacy
     // control must not fall back to "show everything".
-    let settings: DossierSettings;
-    try {
-        settings = await getDossierSettings(sql, userId);
-    } catch {
-        return OFF;
-    }
-    if (settings.disabled) return OFF;
+    const settings =
+        args.settings !== undefined ? args.settings : await readDossierSettings(sql, userId);
+    if (!settings || settings.disabled) return OFF;
 
     const cache = cacheManager.for(CACHE_NAMESPACES.assistantDossier);
     const key = scopedCacheKey(`dossier-${CACHE_VERSION}-u${settings.version}`, accessCtx, [
@@ -237,15 +251,13 @@ export async function getRecentPlaysBlock(args: {
     sql: postgres.Sql;
     userId: UserId;
     accessCtx: SearchAccessContext;
+    /** As for `getDossierText`: already read by the caller (null = unreadable). */
+    settings?: DossierSettings | null;
 }): Promise<string> {
     const { sql, userId, accessCtx } = args;
-    let settings: DossierSettings;
-    try {
-        settings = await getDossierSettings(sql, userId);
-    } catch {
-        return '';
-    }
-    if (settings.disabled) return '';
+    const settings =
+        args.settings !== undefined ? args.settings : await readDossierSettings(sql, userId);
+    if (!settings || settings.disabled) return '';
     const cache = cacheManager.for(CACHE_NAMESPACES.assistantDossier);
     const key = scopedCacheKey(`recent-${CACHE_VERSION}-u${settings.version}`, accessCtx, [userId]);
     try {

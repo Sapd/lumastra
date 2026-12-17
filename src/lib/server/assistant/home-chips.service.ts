@@ -43,7 +43,7 @@ import { getExcludedSeriesKeys } from '$lib/server/utils/excluded-series.js';
 import { hasExclusions, isCatalogItemExcluded } from '$lib/server/utils/excluded-series-match.js';
 import { calendarIncludesMonitored } from './series-calendar.js';
 import { untrustedInline } from './assistant-tools/untrusted-text.js';
-import { validateChipText } from './chip-validation.js';
+import { sanitizeChipPart } from './chip-validation.js';
 import {
     buildReleasesBlock,
     loadWatchedReleases,
@@ -97,7 +97,7 @@ const chipLocale = releaseLocale;
 function chipTitle(raw: unknown): string | null {
     const title = untrustedInline(raw, TITLE_MAX_CHARS);
     if (!title) return null;
-    return validateChipText(title);
+    return sanitizeChipPart(title);
 }
 
 /** The chip, or null when it does not pass the schema (blocks included). */
@@ -140,7 +140,7 @@ async function continueChip(args: HistoryChipArgs, locale: ChipLocale): Promise<
         const title = chipTitle(progress.seriesTitle);
         if (!title) continue;
         const episode = shortEpisodeCode(next.seasonNumber, next.episodeNumber);
-        const episodeTitle = validateChipText(next.title);
+        const episodeTitle = sanitizeChipPart(next.title);
         const answer = episodeTitle
             ? m.home_assistant_answer_continue({ episode, title: episodeTitle }, { locale })
             : m.home_assistant_answer_continue_untitled({ episode }, { locale });

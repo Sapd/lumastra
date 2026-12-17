@@ -24,17 +24,32 @@ export function refsInText(text: string): string[] {
     return refs;
 }
 
-/** Every ref a card can be linked by (`<ext id>:<type>`, `episode:<id>`). */
+/**
+ * Every ref a card can be linked by (`<ext id>:<type>`, `episode:<id>`). An
+ * episode card carries its series' provider ids, so it is linked by its
+ * episode ref only: a series ref must pick the series card, not the episode.
+ */
 function cardRefs(card: RecommendedMovie): string[] {
     const ids = (card.externalIds ?? {}) as Record<string, string | null | undefined>;
+    const watch = /^\/watch\/([^/]+)$/.exec(card.actionUrl ?? '');
+    if (watch && watch[1] !== ids.internal) return [`episode:${decodeURIComponent(watch[1])}`];
     const refs: string[] = [];
     const type = card.mediaType === 'series' ? 'series' : 'movie';
     for (const [provider, value] of Object.entries(ids)) {
         if (provider !== 'internal' && value) refs.push(`${value}:${type}`);
     }
-    const watch = /^\/watch\/([^/]+)$/.exec(card.actionUrl ?? '');
-    if (watch && watch[1] !== ids.internal) refs.push(`episode:${decodeURIComponent(watch[1])}`);
     return refs;
+}
+
+/**
+ * A stable identity for a card: internal id + media type + the episode it
+ * plays (episode cards share their series' internal id). Two different card
+ * objects for the same title have the same key.
+ */
+export function cardKey(card: RecommendedMovie): string {
+    const ids = (card.externalIds ?? {}) as Record<string, string | undefined>;
+    const episodeOf = card.actionUrl?.startsWith('/watch/') ? card.actionUrl : '';
+    return `${ids.internal ?? JSON.stringify(ids)}:${card.mediaType}:${episodeOf}`;
 }
 
 const normalize = (value: string): string =>
@@ -70,9 +85,14 @@ export function filterCardsByText(
         subject ? list.filter((card) => normalize(card.title) !== subject) : list;
 
     const picked: RecommendedMovie[] = [];
+    const seen = new Set<string>();
     for (const ref of refsInText(text)) {
         for (const card of [...cards, ...pool]) {
-            if (!picked.includes(card) && cardRefs(card).includes(ref)) picked.push(card);
+            if (!cardRefs(card).includes(ref)) continue;
+            const key = cardKey(card);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            picked.push(card);
         }
     }
     return picked.length > 0 ? withoutSubject(picked) : withoutSubject(cards);

@@ -36,10 +36,9 @@
  * where the boundary predicates deliberately sit at the OUTER `WHERE` rather
  * than inside the provider_metadata EXISTS subqueries.
  *
- * TWO functions here take NO boundary, both deliberately and both documented at
- * their definitions: `getUserRecentRatings` and `getAllProviderKeywords`. Read
- * those notes before copying either as a pattern — neither is an oversight, but
- * neither is fully closed either.
+ * ONE function here takes NO boundary, deliberately and documented at its
+ * definition: `getAllProviderKeywords`. Read that note before copying it as a
+ * pattern.
  *
  * @module queries/assistant-rag
  */
@@ -480,34 +479,18 @@ export async function findMediaByConstraints(
 /**
  * Get the user's last 20 ratings for LLM context (preference understanding).
  *
- * ## Takes NO access boundary — deliberately, and NOT because it is closed
- *
- * This is a genuine gap, left open here only because closing it would change
- * which rows a restricted user sees, and the boundary migration is explicitly a
- * change of how access is *expressed*, not what it *means*.
- *
- * The query JOINs `media_items` (as `mi`) and its output is injected verbatim
- * into the assistant prompt as the user's taste block
- * (assistant-service.ts → `ratingsBlock` / `movieContext`). So a user who rated
- * a title and *later* lost access to its library group still sees that title's
- * name surface in their own LLM context. The blast radius is bounded — it is
- * strictly the user's own ratings, never another user's rows, and only the
- * title/genres/rating leak, not IDs or overviews — but it is not nothing.
- *
- * Adding `access: MediaAccessBoundary` here plus the two standard fragments
- * would close it; the alias is already `mi`, so both builders would attach
- * correctly with no other change. That is a deliberate follow-up, because it
- * REMOVES rows from a restricted user's result and therefore needs to be
- * decided on its own merits rather than smuggled in as a refactor side effect.
- *
- * Do not copy this signature as the pattern for a new query. Every other
- * media_items read in this module takes a required boundary.
+ * The access boundary is REQUIRED: the output is injected into the assistant
+ * prompt as the user's taste block, so a title the user rated and later lost
+ * access to (a library group taken away, a lower age ceiling) must not surface
+ * in it. Both fragments attach to the `mi` alias.
  */
 export async function getUserRecentRatings(
     sql: postgres.Sql,
     userId: UserId,
+    access: MediaAccessBoundary,
     limit = 20,
 ): Promise<UserRatingContextRow[]> {
+    if (deniesEverything(access)) return [];
     return sql<UserRatingContextRow[]>`
         SELECT
             mi.title,
@@ -518,6 +501,8 @@ export async function getUserRecentRatings(
         JOIN media_items mi ON mi.id = ur.media_id
         ${buildOverrideAwareMetadataLateralJoinFragment(sql)}
         WHERE ur.user_id = ${userId}::uuid
+          ${buildLibraryAccessFilter(sql, access.library)}
+          ${buildAgeRatingFilter(sql, access.age)}
         ORDER BY ur.created_at DESC
         LIMIT ${limit}
     `;

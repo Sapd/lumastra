@@ -25,6 +25,7 @@ import type { UserId } from '$lib/shared/user-id';
 import { cacheManager, CACHE_NAMESPACES } from '$lib/server/cache';
 import { checkRateLimit } from '$lib/server/middleware/valkey-rate-limit.js';
 import { getUserRecentRatings } from '$lib/server/database/queries/assistant-rag.queries.js';
+import { getDossierSettings } from '$lib/server/database/queries/assistant-dossier.queries.js';
 import { getRecentWatchedWithTitles } from '$lib/server/database/queries/user-watch-history.queries.js';
 import {
     scopedCacheKey,
@@ -42,7 +43,8 @@ const logger = Logger.for('AssistantAiChips');
 
 export const AI_CHIPS_MAX = 8;
 export const AI_CHIPS_DAILY_GENERATIONS = 3;
-const CACHE_TTL_SECONDS = 24 * 60 * 60;
+/** Milliseconds: the cache takes its TTL in ms. */
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const DAY_SECONDS = 24 * 60 * 60;
 const HISTORY_TITLES = 20;
 const RATED_TITLES = 10;
@@ -75,7 +77,7 @@ async function readCache(
     try {
         return await cacheManager
             .for(CACHE_NAMESPACES.assistantHomeChips)
-            .get<CachedAiChips>(cacheKey(userId, accessCtx));
+            .get<CachedAiChips>(cacheKey(userId, accessCtx), String(userId));
     } catch {
         return null;
     }
@@ -170,6 +172,13 @@ export async function generateAiChips(
     args: AiChipsArgs & { locale?: string },
     deps: { provider?: ChatProvider } = {},
 ): Promise<string[]> {
+    // The user's own switch: with the assistant's knowledge off, no title they
+    // watched or rated may reach the model. Unreadable means off.
+    try {
+        if ((await getDossierSettings(args.sql, args.userId)).disabled) return [];
+    } catch {
+        return [];
+    }
     const access = searchAccessBoundary(args.accessCtx);
     const [watched, rated] = await Promise.all([
         getRecentWatchedWithTitles.all(args.sql, {
@@ -177,7 +186,7 @@ export async function generateAiChips(
             limit: HISTORY_TITLES,
             access,
         }),
-        getUserRecentRatings(args.sql, args.userId),
+        getUserRecentRatings(args.sql, args.userId, access),
     ]);
     if (watched.length === 0 && rated.length === 0) return [];
 
@@ -228,7 +237,8 @@ async function runJob(job: Job): Promise<void> {
         .set(
             cacheKey(job.userId, job.accessCtx),
             { chips, fingerprint: job.fingerprint, day: today() } satisfies CachedAiChips,
-            CACHE_TTL_SECONDS,
+            CACHE_TTL_MS,
+            String(job.userId),
         );
 }
 

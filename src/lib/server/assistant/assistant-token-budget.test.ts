@@ -115,7 +115,7 @@ const row = (n: number) => ({
     similarity: n / 100,
 });
 vi.mock('$lib/server/database/queries/assistant-rag.queries', () => ({
-    getUserRecentRatings: async (_sql: unknown, _userId: unknown, limit = 20) =>
+    getUserRecentRatings: async (_sql: unknown, _userId: unknown, _access: unknown, limit = 20) =>
         Array.from({ length: Math.min(limit, 60) }, (_, i) => ({
             title: `Rated Title Number ${i}`,
             rating: 8,
@@ -163,6 +163,7 @@ vi.mock('$lib/server/assistant/assistant-dossier/index', async () => {
             args.sharedSurface
                 ? null
                 : { text: renderDossier(heavyFacts(args.size), args.size), ratings: 18 },
+        readDossierSettings: async () => null,
         getRecentPlaysBlock: async () =>
             renderRecentPlays([
                 { title: 'Today Harbour', episode: 'S1E2' },

@@ -44,6 +44,7 @@ import { getChatProvider } from '../assistant-provider/index.js';
 import type { ChatProvider } from '../assistant-provider/types.js';
 import type { DossierFacts } from './facts.js';
 import {
+    applyHiddenToFacts,
     buildNarrativeInput,
     EMPTY_TASTE_LABELS,
     hasNarrativeHistory,
@@ -275,6 +276,8 @@ export interface ScheduleNarrativeArgs {
     settings: {
         disabled: boolean;
         hiddenSections: readonly string[];
+        /** Single deleted lines; left out means none. */
+        hiddenItems?: readonly string[];
         narrative?: string | null;
         narrativeBuiltAt?: Date | null;
         version: number;
@@ -312,13 +315,18 @@ export async function generateNarrative(
 ): Promise<NarrativeOutcome> {
     const { sql, userId } = args;
     try {
-        const labels = await loadTasteLabels(sql, tasteTitleIds(args.facts), args.accessCtx).catch(
+        // The user's deletions apply before anything is counted.
+        const facts = applyHiddenToFacts(args.facts, {
+            sections: args.settings.hiddenSections,
+            items: args.settings.hiddenItems ?? [],
+        });
+        const labels = await loadTasteLabels(sql, tasteTitleIds(facts), args.accessCtx).catch(
             () => EMPTY_TASTE_LABELS,
         );
         const language: NarrativeLanguage = args.locale?.trim().toLowerCase().startsWith('de')
             ? 'de'
             : 'en';
-        const input = buildNarrativeInput(args.facts, labels, language);
+        const input = buildNarrativeInput(facts, labels, language);
         const provider = deps.provider ?? getChatProvider();
         let reason = 'error';
         // One immediate retry on a rejected answer (same input), then give up

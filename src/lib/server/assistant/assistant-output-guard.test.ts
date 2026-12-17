@@ -6,7 +6,9 @@ import {
     dropInternalSentences,
     findIssues,
     guardAnswer,
+    REPAIR_FENCE_TAG,
     removeForeignScript,
+    repairInstruction,
     stripInvisible,
 } from './assistant-output-guard.js';
 
@@ -105,8 +107,8 @@ describe('guardAnswer', () => {
 describe('internal wording the repair could not remove', () => {
     const LEAK =
         'Eine echte Similarity-Suche ist hier nicht sauber möglich. ' +
-        'Am nächsten kommt [Parallel World Pharmacy](ref:1:series): Fachwissen rettet Leben. ' +
-        'Dazu passt [Frieren](ref:2:series).';
+        'Am nächsten kommt [Lantern Pharmacy Nine](ref:1:series): Fachwissen rettet Leben. ' +
+        'Dazu passt [Ashgrove](ref:2:series).';
 
     it('flags English filler like "Closest Matches" in German', () => {
         expect(findIssues('Die Closest Matches sind diese hier.', 'de')).toContain(
@@ -117,7 +119,7 @@ describe('internal wording the repair could not remove', () => {
     it('drops only the sentences that carry it and keeps every link', () => {
         const out = dropInternalSentences(LEAK);
         expect(out).toBe(
-            'Am nächsten kommt [Parallel World Pharmacy](ref:1:series): Fachwissen rettet Leben. Dazu passt [Frieren](ref:2:series).',
+            'Am nächsten kommt [Lantern Pharmacy Nine](ref:1:series): Fachwissen rettet Leben. Dazu passt [Ashgrove](ref:2:series).',
         );
     });
 
@@ -133,17 +135,79 @@ describe('internal wording the repair could not remove', () => {
             repair: async (_instruction, text) => text,
         });
         expect(result.text).not.toMatch(/Similarity/);
-        expect(result.text).toContain('[Frieren](ref:2:series)');
+        expect(result.text).toContain('[Ashgrove](ref:2:series)');
         expect(result.stripped).toBe(true);
     });
 
     it('accepts a repair that merges a duplicated link target', async () => {
         const dup = 'Nimm [A](ref:1:series) oder [B](ref:1:series), ganz ohne Similarity-Suche.';
+        const fixed = 'Nimm [A](ref:1:series) oder auch diese Serie hier, ganz einfach so.';
         const result = await guardAnswer({
             text: dup,
             language: 'de',
-            repair: async () => 'Nimm [A](ref:1:series).',
+            repair: async () => fixed,
         });
         expect(result.repaired).toBe(true);
+        expect(result.text).toBe(fixed);
+    });
+});
+
+describe('repair candidates are checked', () => {
+    const text = 'Schau [Fenwick](ref:a) weiter系列 an, es lohnt sich wirklich sehr.';
+    const run = async (candidate: string) =>
+        guardAnswer({ text, language: 'de', repair: async () => candidate });
+
+    it('accepts a clean rewrite of similar length', async () => {
+        const r = await run('Schau [Fenwick](ref:a) weiter an, es lohnt sich wirklich sehr.');
+        expect(r.repaired).toBe(true);
+    });
+
+    it('rejects a candidate that adds a new link target', async () => {
+        const r = await run(
+            'Schau [Fenwick](ref:a) weiter an, es lohnt sich [hier](https://evil.example/x) sehr.',
+        );
+        expect(r.repaired).toBe(false);
+        expect(r.text).not.toContain('evil.example');
+    });
+
+    it('rejects a candidate that adds a bare URL, www host or handle', async () => {
+        for (const extra of ['https://evil.example/x', 'www.evil.example', '@evil_user']) {
+            const r = await run(`Schau [Fenwick](ref:a) weiter an, es lohnt sich sehr ${extra}`);
+            expect(r.repaired).toBe(false);
+            expect(r.text).not.toContain('evil');
+        }
+    });
+
+    it('keeps a URL the original already carried', async () => {
+        const original = 'Siehe https://example.org/a weiter系列 an, [X](ref:a) ist gut genug.';
+        const r = await guardAnswer({
+            text: original,
+            language: 'de',
+            repair: async () => 'Siehe https://example.org/a weiter an, [X](ref:a) ist gut genug.',
+        });
+        expect(r.repaired).toBe(true);
+    });
+
+    it('rejects an empty candidate', async () => {
+        const r = await run('   ');
+        expect(r.repaired).toBe(false);
+        expect(r.stripped).toBe(true);
+    });
+
+    it('rejects a candidate that is much shorter or longer', async () => {
+        expect((await run('Schau [Fenwick](ref:a).')).repaired).toBe(false);
+        const long = `Schau [Fenwick](ref:a) weiter an, es lohnt sich wirklich sehr. ${'Mehr Text. '.repeat(10)}`;
+        expect((await run(long)).repaired).toBe(false);
+    });
+
+    it('rejects a candidate that does not reduce the issues', async () => {
+        const r = await run('Schau [Fenwick](ref:a) weiter系列 an, es lohnt sich wirklich sehr!');
+        expect(r.repaired).toBe(false);
+        expect(r.text).not.toContain('系列');
+    });
+
+    it('fences the answer as data in the instruction', () => {
+        expect(repairInstruction('de')).toMatch(/data to rewrite/);
+        expect(repairInstruction('de')).toContain(REPAIR_FENCE_TAG);
     });
 });

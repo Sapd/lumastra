@@ -758,10 +758,12 @@ export async function deleteUser(
     // that could throw — so the erasure is always recorded even if revoke fails.
     invalidateUserAdminCache(target.username);
     // The assistant's taste dossier is user-private text cached for 30 minutes:
-    // drop it with the account (entries are stored under the user id).
+    // drop it, and the homepage chips, with the account (entries are stored under the user id).
     try {
         const { cacheManager, CACHE_NAMESPACES } = await import('$lib/server/cache/index.js');
         await cacheManager.for(CACHE_NAMESPACES.assistantDossier).deleteUserCache(target.id);
+        // The homepage chips are derived from the user's history and ratings.
+        await cacheManager.for(CACHE_NAMESPACES.assistantHomeChips).deleteUserCache(target.id);
     } catch (err) {
         logger.warn('Could not drop the assistant dossier cache after erasure', {
             error: String(err),

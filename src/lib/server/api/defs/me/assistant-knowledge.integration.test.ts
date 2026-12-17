@@ -22,6 +22,7 @@ import {
     generateTestUserId,
 } from '../../../../../../tests/integration/fixtures/index.js';
 import { features } from '$lib/server/config.js';
+import { cacheManager, CACHE_NAMESPACES } from '$lib/server/cache/index.js';
 import { toUserId, type UserId } from '$lib/shared/user-id.js';
 import {
     getDossierSettings,
@@ -355,6 +356,17 @@ describe('/me/assistant-knowledge (integration)', () => {
             ).toHaveLength(0);
             expect(await chatCount(alice.id)).toBe(1);
             expect((await view(alice)).enabled).toBe(true);
+        });
+
+        it('drops the cached homepage chips of the caller, and only theirs', async () => {
+            const chips = cacheManager.for(CACHE_NAMESPACES.assistantHomeChips);
+            await chips.set('k-alice', { chips: ['x'] }, undefined, alice.id);
+            await chips.set('k-bob', { chips: ['y'] }, undefined, bob.id);
+            await call('DELETE', alice, { query: { chatHistory: false } });
+            expect(await chips.get('k-alice', alice.id)).toBeNull();
+            expect(await chips.get('k-bob', bob.id)).not.toBeNull();
+            await call('PATCH', bob, { body: { enabled: false } });
+            expect(await chips.get('k-bob', bob.id)).toBeNull();
         });
 
         it('also deletes the chat history of the caller, and only theirs, when asked', async () => {

@@ -9,7 +9,7 @@ import type { SearchAccessContext } from '$lib/server/utils/search-access-contex
 import type { ChatProvider, ChatResult } from './assistant-provider/types.js';
 
 const store = new Map<string, unknown>();
-const cacheSet = vi.fn(async (key: string, value: unknown, _ttl?: number) => {
+const cacheSet = vi.fn(async (key: string, value: unknown, _ttl?: number, _userId?: string) => {
     store.set(key, value);
 });
 const rateLimit = vi.fn();
@@ -18,13 +18,15 @@ const ratings = vi.fn();
 const admit = vi.fn();
 const recordUsage = vi.fn();
 const getProvider = vi.fn();
+const dossierSettings = vi.fn();
 
 vi.mock('$lib/server/cache', () => ({
     CACHE_NAMESPACES: { assistantHomeChips: { name: 'assistant-home-chips' } },
     cacheManager: {
         for: () => ({
             get: async (key: string) => store.get(key) ?? null,
-            set: (key: string, value: unknown, ttl: number) => cacheSet(key, value, ttl),
+            set: (key: string, value: unknown, ttl: number, uid?: string) =>
+                cacheSet(key, value, ttl, uid),
         }),
     },
 }));
@@ -37,6 +39,9 @@ vi.mock('$lib/server/database/queries/user-watch-history.queries.js', () => ({
 vi.mock('$lib/server/database/queries/assistant-rag.queries.js', () => ({
     getUserRecentRatings: (...a: unknown[]) => ratings(...a),
     recordChatTokenUsage: (...a: unknown[]) => recordUsage(...a),
+}));
+vi.mock('$lib/server/database/queries/assistant-dossier.queries.js', () => ({
+    getDossierSettings: (...a: unknown[]) => dossierSettings(...a),
 }));
 vi.mock('./assistant-admission.js', () => ({
     admitAssistantRun: (...a: unknown[]) => admit(...a),
@@ -93,6 +98,7 @@ beforeEach(() => {
     rateLimit.mockReset().mockResolvedValue({ allowed: true });
     watched.mockReset().mockResolvedValue([{ title: 'The Long Harbour', media_type: 'tv' }]);
     ratings.mockReset().mockResolvedValue([{ title: 'Glass Orchard', rating: 9 }]);
+    dossierSettings.mockReset().mockResolvedValue({ disabled: false });
     admit.mockReset();
     recordUsage.mockReset();
     getProvider.mockReset();
@@ -155,6 +161,31 @@ describe('generateAiChips', () => {
         expect(request.tools).toBeUndefined();
     });
 
+    it('sends nothing personal to the model when the user switched the knowledge off', async () => {
+        dossierSettings.mockResolvedValue({ disabled: true });
+        const { provider, createChat } = providerAnswering('["x"]');
+        await expect(generateAiChips(args, { provider })).resolves.toEqual([]);
+        expect(createChat).not.toHaveBeenCalled();
+        expect(watched).not.toHaveBeenCalled();
+        expect(ratings).not.toHaveBeenCalled();
+    });
+
+    it('treats unreadable settings as off', async () => {
+        dossierSettings.mockRejectedValue(new Error('db down'));
+        const { provider, createChat } = providerAnswering('["x"]');
+        await expect(generateAiChips(args, { provider })).resolves.toEqual([]);
+        expect(createChat).not.toHaveBeenCalled();
+    });
+
+    it('reads ratings through the caller access boundary', async () => {
+        const { provider } = providerAnswering('[]');
+        await generateAiChips(args, { provider });
+        expect(ratings).toHaveBeenCalledWith(args.sql, userId, {
+            library: { kind: 'all' },
+            age: { kind: 'any' },
+        });
+    });
+
     it('does not call the model for a user without history', async () => {
         watched.mockResolvedValue([]);
         ratings.mockResolvedValue([]);
@@ -181,7 +212,8 @@ describe('scheduleAiChips', () => {
         await aiChipsIdle();
 
         expect(createChat).toHaveBeenCalledTimes(1);
-        expect(cacheSet.mock.calls[0][2]).toBe(86_400);
+        expect(cacheSet.mock.calls[0][2]).toBe(86_400_000);
+        expect(cacheSet.mock.calls[0][3]).toBe(userId);
         await expect(getCachedAiChips(userId, accessCtx)).resolves.toEqual(['A calm documentary']);
     });
 

@@ -232,14 +232,69 @@ describe('taste narrative (integration)', () => {
         );
     });
 
-    it('a late result never overrides a switch-off or a forget made meanwhile', async () => {
-        const settings = await getDossierSettings(sql, userId);
-        await setDossierDisabled(sql, userId, true);
-        expect(await setDossierNarrative(sql, userId, NOTE, settings.version)).toBe(false);
-        await sql`DELETE FROM user_assistant_dossier WHERE user_id = ${userId}::uuid`;
-        const now = await getDossierSettings(sql, userId);
-        expect(await setDossierNarrative(sql, userId, NOTE, 1_700_000_000_000)).toBe(false);
-        expect(now.narrative).toBeNull();
+    describe('a late result never overrides a change the user made meanwhile', () => {
+        const OLD = 'This viewer seems to like documentaries.';
+
+        /** A stored narrative the late result must not replace. */
+        async function withStoredNarrative(): Promise<number> {
+            await setDossierDisabled(sql, userId, false);
+            const { version } = await getDossierSettings(sql, userId);
+            expect(await setDossierNarrative(sql, userId, OLD, version)).toBe(true);
+            return (await getDossierSettings(sql, userId)).version;
+        }
+        const storedNarrative = async () => (await getDossierSettings(sql, userId)).narrative;
+
+        it('rejects the old version after a switch-off', async () => {
+            const version = await withStoredNarrative();
+            await setDossierDisabled(sql, userId, true);
+            expect(await setDossierNarrative(sql, userId, NOTE, version)).toBe(false);
+            expect(await storedNarrative()).toBe(OLD);
+        });
+
+        it('rejects the old version of an enabled row whose updated_at moved', async () => {
+            const version = await withStoredNarrative();
+            // Still enabled, no deleted section: only the version moved.
+            await sql`UPDATE user_assistant_dossier
+                         SET updated_at = updated_at + interval '5 seconds'
+                       WHERE user_id = ${userId}::uuid`;
+            const moved = await getDossierSettings(sql, userId);
+            expect(moved.disabled).toBe(false);
+            expect(moved.version).not.toBe(version);
+            expect(await setDossierNarrative(sql, userId, NOTE, version)).toBe(false);
+            expect(await storedNarrative()).toBe(OLD);
+            // The current version is still accepted.
+            expect(await setDossierNarrative(sql, userId, NOTE, moved.version)).toBe(true);
+            expect(await storedNarrative()).toBe(NOTE);
+        });
+
+        it('rejects a result after the narrative section was deleted', async () => {
+            const version = await withStoredNarrative();
+            await sql`UPDATE user_assistant_dossier
+                         SET hidden = '{"sections":["narrative"],"items":[]}'::jsonb
+                       WHERE user_id = ${userId}::uuid`;
+            expect(await setDossierNarrative(sql, userId, NOTE, version)).toBe(false);
+            expect(await storedNarrative()).toBe(OLD);
+        });
+
+        it('rejects expectedVersion 0 when a row was created meanwhile', async () => {
+            expect((await getDossierSettings(sql, userId)).version).toBe(0);
+            await setDossierDisabled(sql, userId, false);
+            expect(await setDossierNarrative(sql, userId, NOTE, 0)).toBe(false);
+            expect(await storedNarrative()).toBeNull();
+        });
+
+        it('accepts expectedVersion 0 when there is still no row', async () => {
+            expect(await setDossierNarrative(sql, userId, NOTE, 0)).toBe(true);
+            expect(await storedNarrative()).toBe(NOTE);
+        });
+
+        it('rejects a result after "forget everything"', async () => {
+            const version = await withStoredNarrative();
+            await sql`DELETE FROM user_assistant_dossier WHERE user_id = ${userId}::uuid`;
+            expect(await setDossierNarrative(sql, userId, NOTE, version)).toBe(false);
+            expect(await setDossierNarrative(sql, userId, NOTE, 1_700_000_000_000)).toBe(false);
+            expect(await storedNarrative()).toBeNull();
+        });
     });
 
     it('writes nothing for a user with no history', async () => {

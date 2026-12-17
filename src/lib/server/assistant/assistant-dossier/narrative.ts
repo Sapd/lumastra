@@ -25,6 +25,11 @@
 import { fenceUntrusted, untrustedInline } from '../assistant-tools/untrusted-text.js';
 import { DOSSIER_WINDOW_DAYS, type DossierFacts, type DossierTitle } from './facts.js';
 import { friendlyDeviceKind } from './device-kind.js';
+import {
+    buildEnglishWordMatcher,
+    ENGLISH_FUNCTION_WORDS,
+    NARRATIVE_ENGLISH_EXTRAS,
+} from '../german-language-guard.js';
 
 export type NarrativeLanguage = 'en' | 'de';
 
@@ -89,6 +94,86 @@ export const isContentTag = (label: string): boolean =>
     /^\p{L}[\p{L}\p{N} '-]{1,28}$/u.test(label) && !NON_CONTENT_TAG.test(label);
 
 export const EMPTY_TASTE_LABELS: TasteLabels = { genres: [], tags: [], titles: 0 };
+
+/** What the user deleted on the knowledge page (sections and `<section>:<id>` lines). */
+export interface NarrativeHidden {
+    sections: readonly string[];
+    items: readonly string[];
+}
+
+function hiddenHabits(
+    habits: DossierFacts['habits'],
+    items: ReadonlySet<string>,
+): DossierFacts['habits'] {
+    if (!habits || items.has('profile:activity')) return null;
+    return {
+        ...habits,
+        devices: items.has('profile:devices') ? [] : habits.devices,
+        weekdayMinutes: items.has('profile:longest')
+            ? habits.weekdayMinutes.map(() => 0)
+            : habits.weekdayMinutes,
+        daypartSessions: items.has('profile:time')
+            ? { morning: 0, afternoon: 0, evening: 0, night: 0 }
+            : habits.daypartSessions,
+    };
+}
+
+/**
+ * The facts with everything the user deleted taken out, so the counts the
+ * narrative is written from (and the titles its genre labels are computed
+ * over) never include a deleted line or section. Pure.
+ */
+export function applyHiddenToFacts(facts: DossierFacts, hidden: NarrativeHidden): DossierFacts {
+    const sections = new Set(hidden.sections);
+    const items = new Set(hidden.items);
+    if (sections.size === 0 && items.size === 0) return facts;
+    const keep = <T extends { id: string }>(section: string, list: readonly T[]): T[] =>
+        sections.has(section) ? [] : list.filter((t) => !items.has(`${section}:${t.id}`));
+    const out: DossierFacts = {
+        ...facts,
+        likes: sections.has('likes') ? [] : facts.likes.filter((t) => !items.has(`likes:${t.id}`)),
+        dislikes: sections.has('likes')
+            ? []
+            : facts.dislikes.filter((t) => !items.has(`dislikes:${t.id}`)),
+        openSeries: keep('open_series', facts.openSeries),
+        recentlyFinished: keep('recently_finished', facts.recentlyFinished),
+        dropped: keep('dropped', facts.dropped),
+        rewatches: keep('rewatches', facts.rewatches),
+        movies: keep('movies', facts.movies),
+        favourites: keep('favourites', facts.favourites),
+        watchlist: keep('watchlist', facts.watchlist),
+    };
+    if (sections.has('profile')) {
+        out.habits = null;
+        out.preferences = null;
+    } else {
+        if (facts.preferences) {
+            const prefs = { ...facts.preferences };
+            if (items.has('profile:audio')) {
+                prefs.audioLanguage = null;
+                prefs.preferOriginalAudio = null;
+            }
+            if (items.has('profile:subtitles')) prefs.subtitlesEnabled = null;
+            out.preferences = prefs;
+        }
+        out.habits = hiddenHabits(facts.habits, items);
+    }
+    if (sections.has('music')) {
+        out.music = null;
+    } else if (facts.music) {
+        out.music = {
+            ...facts.music,
+            artists: facts.music.artists.filter((a) => !items.has(`music:artist:${a.id}`)),
+            skips: items.has('music:skips') ? 0 : facts.music.skips,
+        };
+    }
+    if (sections.has('live_tv')) {
+        out.liveTv = null;
+    } else if (facts.liveTv) {
+        out.liveTv = facts.liveTv.filter((c) => !items.has(`live_tv:${c.id}`));
+    }
+    return out;
+}
 
 /** Ids whose genres and tags describe the user's taste (liked, rewatched, finished, open). */
 export function tasteTitleIds(facts: DossierFacts, max = 150): string[] {
@@ -282,8 +367,9 @@ const INSTRUCTION = word(
 );
 const SECOND_PERSON = word('you|your|yours|yourself|du|dein\\p{L}*|dich|dir|euch');
 /** Common English words: in a German narrative they mean the model mixed languages. */
-const ENGLISH_IN_GERMAN = word(
-    'seems?|seemt|seemed|appears?|tends?|noticeable|the|and|with|without|while|often|their|they|subtitles|is|are|be|being|highly|to',
+const ENGLISH_IN_GERMAN = buildEnglishWordMatcher(
+    [ENGLISH_FUNCTION_WORDS, NARRATIVE_ENGLISH_EXTRAS],
+    { boundary: 'letters-digits', ignoreCase: true },
 );
 const DIRECTIVE = word(
     'recommend\\p{L}*|suggests?|should|must|prefer to be shown|wants the assistant|expects?|empfiehl\\p{L}*|empfehl\\p{L}*|schlag\\p{L}* vor|soll\\p{L}*|muss\\p{L}*|möchte,? dass|verlangt|erwartet',

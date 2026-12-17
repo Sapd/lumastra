@@ -62,12 +62,17 @@ export async function findNeighboursOfStoredVector(
 ): Promise<StoredVectorNeighbours> {
     const { sourceMediaId, userId, access, mediaTypes, limit } = params;
     if (deniesEverything(access)) return { hasVector: false, rows: [] };
+    // The vector is loaded first and passed as a parameter. With the source
+    // vector coming from a CTE or join, the planner cannot use it as a constant
+    // in `ORDER BY me.embedding <=> ...`, so the HNSW index is not used.
+    const [source] = await sql<{ vec: string }[]>`
+        SELECT embedding::text AS vec FROM media_embeddings
+        WHERE media_id = ${sourceMediaId}::uuid AND source = ${EMBEDDING_SOURCE.LIBRARY}
+        LIMIT 1
+    `;
+    if (!source?.vec) return { hasVector: false, rows: [] };
+    const vec = source.vec;
     const rows = await sql<AssistantMovieSimilarityRow[]>`
-        WITH src AS (
-            SELECT embedding FROM media_embeddings
-            WHERE media_id = ${sourceMediaId}::uuid AND source = ${EMBEDDING_SOURCE.LIBRARY}
-            LIMIT 1
-        )
         SELECT
             mi.id AS media_id,
             primary_ext.external_id AS primary_ext_id,
@@ -84,9 +89,8 @@ export async function findNeighboursOfStoredVector(
             ${canRequestExpr(sql)} AS can_request,
             ur.rating AS user_rating,
             COALESCE((SELECT uws.is_watched FROM user_media_state uws WHERE uws.media_id = mi.id AND uws.user_id = ${userId}::uuid), false) AS watched,
-            (me.embedding <=> src.embedding) AS similarity
-        FROM src
-        CROSS JOIN media_items mi
+            (me.embedding <=> ${vec}::vector) AS similarity
+        FROM media_items mi
         JOIN media_embeddings me ON me.media_id = mi.id AND me.source = ${EMBEDDING_SOURCE.LIBRARY}
         JOIN external_ids primary_ext ON primary_ext.media_id = mi.id
             AND primary_ext.provider = ${getPrimaryExternalIdProvider()}
@@ -99,18 +103,11 @@ export async function findNeighboursOfStoredVector(
             AND mi.media_type IN ${sql(mediaTypes)}
             ${buildLibraryAccessFilter(sql, access.library)}
             ${buildAgeRatingFilter(sql, access.age)}
-        ORDER BY me.embedding <=> src.embedding
+        ORDER BY me.embedding <=> ${vec}::vector
         LIMIT ${limit}
     `;
-    if (rows.length > 0) return { hasVector: true, rows };
-    // Nothing came back: either the source has no vector or nothing else is visible.
-    const [has] = await sql<{ ok: boolean }[]>`
-        SELECT EXISTS (
-            SELECT 1 FROM media_embeddings
-            WHERE media_id = ${sourceMediaId}::uuid AND source = ${EMBEDDING_SOURCE.LIBRARY}
-        ) AS ok
-    `;
-    return { hasVector: Boolean(has?.ok), rows: [] };
+    // The source has a vector; no rows means nothing else is visible.
+    return { hasVector: true, rows };
 }
 
 /** One spelling per label, matching `normalizeTag` in the dossier. */

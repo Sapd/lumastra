@@ -16,6 +16,7 @@
 
 import type postgres from 'postgres';
 import { searchMediaByTitle } from '../database/queries/assistant-rag.queries.js';
+import { matchReadTitle } from './assistant-tools/resolve-title.js';
 import type { MediaAccessBoundary } from '../database/queries/builders/media-access-boundary.js';
 
 // The whole message must be the question: a title-shaped tail after the cue.
@@ -46,15 +47,6 @@ const NOT_A_TITLE =
     /^(?:it|that|this|them|one|es|das|dem|dort|there|here|to watch|to see|on tv|on tonight|(?:the )?tv(?: tonight| today)?|tonight|today|tomorrow|heute|abend|heute abend|morgen|for me|for us|fuer mich|für mich|for dinner|im tv|im fernsehen|auf tv|on netflix|zum schauen|zum anschauen|der liste|my list|my watchlist|meiner liste|meiner watchlist|the list|watching|schauen)$/;
 
 const MAX_TITLE_CHARS = 60;
-
-function normalise(text: string): string {
-    return text
-        .toLowerCase()
-        .normalize('NFKD')
-        .replace(/\p{M}/gu, '')
-        .replace(/[^\p{L}\p{N}]+/gu, ' ')
-        .trim();
-}
 
 /**
  * The series title a progress question asks about, or null when the message is
@@ -87,8 +79,8 @@ export function detectProgressQuestionTitle(message: string): string | null {
 
 /**
  * The one accessible series a progress question names, or null. "Unambiguous"
- * means exactly one series matches, or exactly one of several has a title equal
- * to the asked one.
+ * means exactly one series matches the asked title (the read-path rule of
+ * `resolveTitleForRead`), or exactly one of several has a title equal to it.
  */
 export async function resolveProgressPrefetchSeries(
     sql: postgres.Sql,
@@ -101,13 +93,14 @@ export async function resolveProgressPrefetchSeries(
         await searchMediaByTitle(sql, { title: asked, mediaTypes: ['tv'], limit: 5, access })
     ).filter((row) => row.media_type === 'tv' && row.media_id);
     if (rows.length === 0) return null;
-    const wanted = normalise(asked);
-    const exact = rows.filter((row) =>
-        [row.title, row.original_title, row.english_title].some(
-            (name) => typeof name === 'string' && normalise(name) === wanted,
-        ),
-    );
-    const pick = rows.length === 1 ? rows[0] : exact.length === 1 ? exact[0] : null;
+    const matched = rows.filter((row) => matchReadTitle(row, asked) !== null);
+    const exact = matched.filter((row) => matchReadTitle(row, asked) === 'exact');
+    const pick =
+        exact.length === 1
+            ? exact[0]
+            : exact.length === 0 && matched.length === 1
+              ? matched[0]
+              : null;
     if (!pick?.media_id) return null;
     return { seriesId: pick.media_id, title: pick.title };
 }

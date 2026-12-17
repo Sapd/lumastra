@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, it, expect } from 'vitest';
-import { CHIP_MAX_CHARS, validateChipText, validateChips } from './chip-validation.js';
+import {
+    CHIP_MAX_CHARS,
+    sanitizeChipPart,
+    validateChipText,
+    validateChips,
+} from './chip-validation.js';
 
 describe('validateChipText', () => {
     it('keeps a plain question', () => {
@@ -110,5 +115,16 @@ describe('content rules', () => {
             'Was ist neu in der Bibliothek?',
         );
         expect(validateChipText('Ähnlich wie "the long harbour"', 'de')).not.toBeNull();
+    });
+});
+
+describe('sanitizeChipPart', () => {
+    it('applies the structural checks but not the content filters', () => {
+        expect(sanitizeChipPart('Netflix Reviews Fuer Trivia')).toBe('Netflix Reviews Fuer Trivia');
+        expect(validateChipText('Netflix Reviews Fuer Trivia')).toBeNull();
+        expect(sanitizeChipPart('see https://evil.example')).toBeNull();
+        expect(sanitizeChipPart('<b>x</b>')).toBeNull();
+        expect(sanitizeChipPart('a'.repeat(CHIP_MAX_CHARS + 1))).toBeNull();
+        expect(sanitizeChipPart(5)).toBeNull();
     });
 });

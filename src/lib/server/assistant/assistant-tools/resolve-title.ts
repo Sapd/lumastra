@@ -104,6 +104,31 @@ function readKey(title: string): string {
     return normalizeTitle(title).replace(LEADING_ARTICLE, '');
 }
 
+/** The title fields a read match looks at. */
+export interface ReadTitleFields {
+    title: string;
+    original_title?: string | null;
+    english_title?: string | null;
+}
+
+/**
+ * How a row's titles match a typed query on the read path: `exact` (equal
+ * ignoring case, punctuation and a leading article), `contained` (the query,
+ * 8+ characters, sits inside a title) or null. Pure.
+ */
+export function matchReadTitle(row: ReadTitleFields, query: string): 'exact' | 'contained' | null {
+    const wanted = readKey(query);
+    if (!wanted) return null;
+    const keys = [row.title, row.original_title, row.english_title]
+        .filter((t): t is string => typeof t === 'string' && t.length > 0)
+        .map(readKey);
+    if (keys.includes(wanted)) return 'exact';
+    if (wanted.length >= MIN_CONTAINED_LENGTH && keys.some((key) => key.includes(wanted))) {
+        return 'contained';
+    }
+    return null;
+}
+
 /**
  * Resolve a title for a READ (similar_to): the access-scoped title search,
  * then the first row whose title matches ignoring a leading article, or whose
@@ -122,22 +147,9 @@ export async function resolveTitleForRead(
         limit: CANDIDATE_LIMIT,
         access: searchAccessBoundary(ctx.accessCtx),
     });
-    const wanted = readKey(args.title);
-    if (!wanted) return { kind: 'not_found' };
-    const keys = (row: AssistantMovieRow): string[] =>
-        [row.title, row.original_title, row.english_title]
-            .filter((t): t is string => typeof t === 'string' && t.length > 0)
-            .map(readKey);
-    const matches = rows.filter(
-        (row) =>
-            row.media_id &&
-            keys(row).some(
-                (key) =>
-                    key === wanted ||
-                    (wanted.length >= MIN_CONTAINED_LENGTH && key.includes(wanted)),
-            ),
-    );
-    const exact = matches.filter((row) => keys(row).includes(wanted));
+    const kinds = rows.map((row) => (row.media_id ? matchReadTitle(row, args.title) : null));
+    const matches = rows.filter((_, i) => kinds[i] !== null);
+    const exact = rows.filter((_, i) => kinds[i] === 'exact');
     const pool = exact.length > 0 ? exact : matches;
     const row =
         (args.mediaType ? pool.find((r) => r.media_type === args.mediaType) : undefined) ?? pool[0];

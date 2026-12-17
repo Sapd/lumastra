@@ -25,6 +25,7 @@ vi.mock('$lib/server/cache/index.js', () => ({
     },
 }));
 const deleted: string[] = [];
+const settingsReads = { count: 0 };
 const settingsState = {
     value: {
         disabled: false,
@@ -38,6 +39,7 @@ const settingsState = {
 };
 vi.mock('$lib/server/database/queries/assistant-dossier.queries.js', () => ({
     getDossierSettings: async () => {
+        settingsReads.count++;
         if (settingsState.fail) throw new Error('db down');
         return settingsState.value;
     },
@@ -56,8 +58,13 @@ vi.mock('./facts.js', async (importOriginal) => ({
     ],
 }));
 
-const { getDossierText, getRecentPlaysBlock, getDossierView, invalidateDossierCache } =
-    await import('./index.js');
+const {
+    getDossierText,
+    getRecentPlaysBlock,
+    getDossierView,
+    invalidateDossierCache,
+    readDossierSettings,
+} = await import('./index.js');
 const { emptyDossierFacts } = await import('./facts.js');
 const { heavyFacts, id } = await import('./dossier.test-support.js');
 
@@ -81,6 +88,7 @@ beforeEach(() => {
     computeDossierFacts.mockReset();
     maybeScheduleNarrative.mockReset();
     deleted.length = 0;
+    settingsReads.count = 0;
     settingsState.fail = false;
     settingsState.value = {
         disabled: false,
@@ -156,6 +164,30 @@ describe('getRecentPlaysBlock', () => {
         const b = await getRecentPlaysBlock(base);
         expect(b).toBe(a);
         expect(sets).toHaveLength(1);
+    });
+});
+
+describe('settings passed in by the caller', () => {
+    it('are used by both calls without another read', async () => {
+        computeDossierFacts.mockResolvedValue(emptyDossierFacts('compact'));
+        const settings = await readDossierSettings(base.sql, base.userId);
+        expect(settingsReads.count).toBe(1);
+        await getDossierText({ ...base, settings });
+        await getRecentPlaysBlock({ ...base, settings });
+        expect(settingsReads.count).toBe(1);
+    });
+
+    it('null (unreadable) means off for both calls', async () => {
+        expect(await getDossierText({ ...base, settings: null })).toMatchObject({
+            disabled: true,
+        });
+        expect(await getRecentPlaysBlock({ ...base, settings: null })).toBe('');
+        expect(settingsReads.count).toBe(0);
+    });
+
+    it('readDossierSettings gives null when the read fails', async () => {
+        settingsState.fail = true;
+        expect(await readDossierSettings(base.sql, base.userId)).toBeNull();
     });
 });
 

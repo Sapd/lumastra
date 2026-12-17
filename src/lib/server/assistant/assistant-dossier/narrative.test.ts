@@ -8,7 +8,9 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
+    applyHiddenToFacts,
     buildNarrativeInput,
+    tasteTitleIds,
     hasNarrativeHistory,
     isContentTag,
     rankTagsByLift,
@@ -218,9 +220,12 @@ describe('friendly devices', () => {
         ['Living Room TV', null],
     ])('%s -> %s', (raw, kind) => expect(friendlyDeviceKind(raw)).toBe(kind));
 
-    it('never shows a raw user agent, but keeps a name the user gave', () => {
+    it('never shows a raw user agent or a name the user gave', () => {
         expect(deviceLabel('okhttp/4.9 (Foo; Bar)')).toBe('other device');
-        expect(deviceLabel('Living Room TV')).toBe('Living Room TV');
+        // An unknown name is never passed on: it may be a hostname or a person's name.
+        expect(deviceLabel('Living Room TV')).toBe('other device');
+        expect(deviceLabel('Anna-Laptop-7')).toBe('other device');
+        expect(deviceLabel('Lumastra tvOS')).toBe('Lumastra tvOS app');
     });
 });
 
@@ -289,5 +294,72 @@ describe('buildNarrativeInput', () => {
     it('detects a user with no history', () => {
         expect(hasNarrativeHistory(emptyDossierFacts('large'))).toBe(false);
         expect(hasNarrativeHistory(heavyFacts('large'))).toBe(true);
+    });
+});
+
+describe('applyHiddenToFacts', () => {
+    it('is the same facts when nothing is deleted', () => {
+        const facts = heavyFacts('large');
+        expect(applyHiddenToFacts(facts, { sections: [], items: [] })).toBe(facts);
+    });
+
+    it('takes deleted lines out before the counts are built, and out of the taste titles', () => {
+        const facts = heavyFacts('large');
+        const likeId = facts.likes[0].id;
+        const before = buildNarrativeInput(facts, LABELS, 'en').user;
+        const filtered = applyHiddenToFacts(facts, {
+            sections: [],
+            items: [`likes:${likeId}`, `open_series:${facts.openSeries[0].id}`],
+        });
+        expect(filtered.likes).toHaveLength(facts.likes.length - 1);
+        expect(filtered.openSeries).toHaveLength(facts.openSeries.length - 1);
+        const after = buildNarrativeInput(filtered, LABELS, 'en').user;
+        expect(after).toContain(`${facts.likes.length - 1} rated high`);
+        expect(before).toContain(`${facts.likes.length} rated high`);
+        // The input facts are not changed.
+        expect(facts.likes[0].id).toBe(likeId);
+    });
+
+    it('keeps a deleted title out of the ids its genre labels are computed over', () => {
+        const facts = emptyDossierFacts('large');
+        facts.likes = [
+            { id: id(1), title: 'One', mediaType: 'movie', rating: 9 },
+            { id: id(2), title: 'Two', mediaType: 'movie', rating: 9 },
+        ];
+        const filtered = applyHiddenToFacts(facts, { sections: [], items: [`likes:${id(1)}`] });
+        expect(tasteTitleIds(facts)).toContain(id(1));
+        expect(tasteTitleIds(filtered)).toEqual([id(2)]);
+    });
+
+    it('a deleted section counts as nothing', () => {
+        const facts = heavyFacts('large');
+        const filtered = applyHiddenToFacts(facts, {
+            sections: ['likes', 'music', 'live_tv', 'profile'],
+            items: [],
+        });
+        expect(filtered.likes).toEqual([]);
+        expect(filtered.dislikes).toEqual([]);
+        expect(filtered.music).toBeNull();
+        expect(filtered.liveTv).toBeNull();
+        expect(filtered.habits).toBeNull();
+        const { user } = buildNarrativeInput(filtered, LABELS, 'en');
+        expect(user).toContain('0 rated high, 0 rated low');
+        expect(user).not.toContain('music:');
+        expect(user).not.toContain('sessions');
+    });
+
+    it('drops single music and activity lines', () => {
+        const facts = heavyFacts('large');
+        const filtered = applyHiddenToFacts(facts, {
+            sections: [],
+            items: [
+                'profile:activity',
+                `music:artist:${facts.music!.artists[0].id}`,
+                'music:skips',
+            ],
+        });
+        expect(filtered.habits).toBeNull();
+        expect(filtered.music!.skips).toBe(0);
+        expect(filtered.music!.artists).toHaveLength(facts.music!.artists.length - 1);
     });
 });

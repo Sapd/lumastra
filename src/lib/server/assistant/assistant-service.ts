@@ -61,9 +61,9 @@ import {
     languageDirective,
     resolveAnswerLanguage,
 } from './assistant-language.js';
-import { guardAnswer } from './assistant-output-guard.js';
+import { guardAnswer, REPAIR_FENCE_TAG } from './assistant-output-guard.js';
 import { resolveProgressPrefetchSeries } from './progress-prefetch.js';
-import { filterCardsByText, withFilteredCards } from './assistant-card-filter.js';
+import { cardKey, filterCardsByText, withFilteredCards } from './assistant-card-filter.js';
 import { assistantContextLimits } from './assistant-context-size.js';
 import { isTrivialAssistantInput } from '$lib/server/assistant/assistant-tools/trivial-input.js';
 import { buildAssistantTools } from '$lib/server/assistant/assistant-tools/registry.js';
@@ -374,11 +374,7 @@ export function buildRecommendedMovies(rows: AssistantMovieRow[]): RecommendedMo
 function dedupeCards(cards: RecommendedMovie[]): RecommendedMovie[] {
     const seen = new Set<string>();
     return cards.filter((card) => {
-        const ids = card.externalIds as Record<string, string | undefined>;
-        // Episode cards share their series' internal id: tell them apart by the
-        // episode they play.
-        const episodeOf = card.actionUrl?.startsWith('/watch/') ? card.actionUrl : '';
-        const key = `${ids.internal ?? JSON.stringify(ids)}:${card.mediaType}:${episodeOf}`;
+        const key = cardKey(card);
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
@@ -1025,8 +1021,10 @@ async function runAdmittedAssistant(
         if (ai.assistantDossier === true && !sharedSurface) {
             // Imported lazily: the module reaches the release calendar and the
             // series-progress queries, which no run with the switch off needs.
-            const { getDossierText, getRecentPlaysBlock } =
+            const { getDossierText, getRecentPlaysBlock, readDossierSettings } =
                 await import('./assistant-dossier/index.js');
+            // Read once for both calls below.
+            const dossierSettings = await readDossierSettings(sql, userId);
             const [dossier, recent] = await Promise.all([
                 getDossierText({
                     sql,
@@ -1036,8 +1034,9 @@ async function runAdmittedAssistant(
                     sharedSurface,
                     locale: input.locale,
                     isAdmin: userIsAdmin,
+                    settings: dossierSettings,
                 }),
-                getRecentPlaysBlock({ sql, userId, accessCtx }),
+                getRecentPlaysBlock({ sql, userId, accessCtx, settings: dossierSettings }),
             ]);
             knowledgeOff = dossier?.disabled === true;
             dossierText = knowledgeOff ? null : (dossier?.text ?? null);
@@ -1048,7 +1047,12 @@ async function runAdmittedAssistant(
         let recentWatched: Awaited<ReturnType<typeof getRecentWatchedWithTitles.all>> = [];
         if (!sharedSurface && dossierText === null && !knowledgeOff) {
             [tasteRatings, recentWatched] = await Promise.all([
-                getUserRecentRatings(sql, userId, contextLimits.ratings),
+                getUserRecentRatings(
+                    sql,
+                    userId,
+                    searchAccessBoundary(accessCtx),
+                    contextLimits.ratings,
+                ),
                 getRecentWatchedWithTitles.all(sql, {
                     userId,
                     // Resent with every model round, so short unless the
@@ -1342,7 +1346,9 @@ What is data:
             .sort((a, b) => a.similarity - b.similarity)
             .slice(0, 15);
 
-        const userRatings = sharedSurface ? [] : await getUserRecentRatings(sql, userId);
+        const userRatings = sharedSurface
+            ? []
+            : await getUserRecentRatings(sql, userId, searchAccessBoundary(accessCtx));
         userRatingsCount = userRatings.length;
         moviesUsedCount = relevantMovies.length;
 
@@ -1486,7 +1492,9 @@ Guidance:
                 const r = await provider.createChat(
                     {
                         system: instruction,
-                        messages: [{ role: 'user', content: text }],
+                        messages: [
+                            { role: 'user', content: fenceUntrusted(REPAIR_FENCE_TAG, text) },
+                        ],
                         maxOutputTokens: 1500,
                         toolChoice: 'none',
                         suppressThinking: true,
@@ -1494,7 +1502,7 @@ Guidance:
                     signal ? { signal } : undefined,
                 );
                 guardTokens += r.usage.inputTokens + r.usage.outputTokens;
-                return r.text;
+                return r.text.replace(new RegExp(`</?${REPAIR_FENCE_TAG}>`, 'gi'), '');
             },
         });
         if (guarded.issues.length > 0) {

@@ -44,13 +44,11 @@ export function friendlyDeviceKind(raw: string): string | null {
     return null;
 }
 
-/** A raw user-agent-like string that must never be shown as a name. */
-export const looksLikeUserAgent = (raw: string): boolean =>
-    /mozilla\/|applewebkit|\bgecko\b|\bokhttp\b|\(.*;.*\)/i.test(raw);
-
-/** The label the dossier shows: the friendly kind, else the name the user gave it, else a plain word. */
+/**
+ * The label the dossier shows: the friendly kind, else "other device". The raw
+ * device name is never sent (it can be a user agent, a hostname or a person's
+ * name for a device).
+ */
 export function deviceLabel(raw: string): string {
-    const kind = friendlyDeviceKind(raw);
-    if (kind) return kind;
-    return looksLikeUserAgent(raw) ? 'other device' : raw;
+    return friendlyDeviceKind(raw) ?? 'other device';
 }

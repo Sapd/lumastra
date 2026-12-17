@@ -112,7 +112,7 @@ describe('Assistant RAG Queries', () => {
 
     describe('getUserRecentRatings', () => {
         it('returns empty array when user has no ratings', async () => {
-            const result = await getUserRecentRatings(sql, userId);
+            const result = await getUserRecentRatings(sql, userId, unrestrictedAccess());
             expect(result).toEqual([]);
         });
 
@@ -122,7 +122,7 @@ describe('Assistant RAG Queries', () => {
             await insertTestMediaItem(sql, media);
             await insertTestRating(sql, createTestRating(userId, media.id, 8));
 
-            const result = await getUserRecentRatings(sql, userId);
+            const result = await getUserRecentRatings(sql, userId, unrestrictedAccess());
             expect(result.length).toBe(1);
             expect(result[0].rating).toBe(8);
             expect(result[0].title).toBe(media.title);
@@ -459,6 +459,20 @@ describe('assistant-rag — access boundary', () => {
                 userId: boundaryUserId,
                 access,
             }),
+        );
+    });
+
+    it('getUserRecentRatings: a title the user rated in a denied library or above the age cap never comes back', async () => {
+        const fx = await seedAxisFixture();
+        for (const row of [fx.visible, fx.deniedLibrary, fx.deniedAge]) {
+            await insertTestRating(sql, createTestRating(boundaryUserId, row.id, 9));
+        }
+        await expectDifferential(fx, async (access) =>
+            (await getUserRecentRatings(sql, boundaryUserId, access)).map((r) => ({
+                media_id: [fx.visible, fx.deniedLibrary, fx.deniedAge].find(
+                    (f) => f.title === r.title,
+                )?.id,
+            })),
         );
     });
 

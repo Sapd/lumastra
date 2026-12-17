@@ -179,7 +179,7 @@ describe('loadHomeAssistant: chips', () => {
                 chips: [{ kind: 'history', template: 'continue', title: 'The Long Harbour' }],
                 fingerprint: 'series-1',
             },
-            900,
+            900_000,
         );
 
         const second = await loadHomeAssistant({ user, sql });

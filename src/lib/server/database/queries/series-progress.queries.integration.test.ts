@@ -407,6 +407,55 @@ describe('series-progress queries (integration)', () => {
         expect(await resolve(adult.seriesId)).not.toBeNull();
     });
 
+    it('answers null for a series UUID in a denied group, and for an age-capped or unrated one, each on its own', async () => {
+        const make = async (title: string, ageRating: number | null) => {
+            const s = await seedSeries(
+                title,
+                [
+                    { season: 1, episode: 1 },
+                    { season: 1, episode: 2 },
+                ],
+                { ageRating },
+            );
+            await watched(s.ids.get('1-1')!, 10);
+            return s;
+        };
+        const groupId = crypto.randomUUID();
+        const grouped = await make('Grouped Harbour', 6);
+        await placeInGroup([grouped.ids.get('1-1')!, grouped.ids.get('1-2')!], groupId);
+        const capped = await make('Capped Harbour', 18);
+        const unrated = await make('Unrated Harbour', null);
+
+        const groupDenied = restrictedAccess({
+            deniedGroupIds: [groupId],
+            maxAgeRating: null,
+            allowUnrated: true,
+        });
+        const ageCapped = restrictedAccess({
+            deniedGroupIds: [],
+            maxAgeRating: 12,
+            allowUnrated: false,
+        });
+        // Denied group: only the grouped series disappears.
+        expect(await resolve(grouped.seriesId, groupDenied)).toBeNull();
+        expect(await resolve(capped.seriesId, groupDenied)).not.toBeNull();
+        expect(await resolve(unrated.seriesId, groupDenied)).not.toBeNull();
+        // Age cap with unrated not allowed: the 18 and the unrated series go, the 6 stays.
+        expect(await resolve(capped.seriesId, ageCapped)).toBeNull();
+        expect(await resolve(unrated.seriesId, ageCapped)).toBeNull();
+        expect(await resolve(grouped.seriesId, ageCapped)).not.toBeNull();
+        // Both limits at once.
+        const both = restrictedAccess({
+            deniedGroupIds: [groupId],
+            maxAgeRating: 12,
+            allowUnrated: false,
+        });
+        for (const series of [grouped, capped, unrated]) {
+            expect(await resolve(series.seriesId, both)).toBeNull();
+        }
+        await sql`DELETE FROM library_groups WHERE id = ${groupId}::uuid`;
+    });
+
     it('lists the series in progress, most recently watched first, and not a finished one', async () => {
         const a = await seedSeries('Older Harbour', [
             { season: 1, episode: 1 },

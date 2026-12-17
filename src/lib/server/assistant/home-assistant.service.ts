@@ -39,7 +39,8 @@ import { buildHistoryChips, lastFinishedSeriesKey, mixChips } from './home-chips
 
 const logger = Logger.for('HomeAssistant');
 
-const HISTORY_CHIPS_TTL_SECONDS = 15 * 60;
+/** Milliseconds: the cache takes its TTL in ms. */
+const HISTORY_CHIPS_TTL_MS = 15 * 60 * 1000;
 
 interface CachedHistoryChips {
     chips: HomeChip[];
@@ -78,7 +79,8 @@ function refreshHistoryChips(
                 .set(
                     key,
                     { chips, fingerprint } satisfies CachedHistoryChips,
-                    HISTORY_CHIPS_TTL_SECONDS,
+                    HISTORY_CHIPS_TTL_MS,
+                    String(args.user.userId),
                 );
         } catch (err) {
             logger.debug('History chips could not be rebuilt', {
@@ -116,7 +118,7 @@ export async function loadHomeAssistant(
         const key = scopedCacheKey(`v2:history-chips:${user.userId}:${locale}`, accessCtx);
         const cached = await cacheManager
             .for(CACHE_NAMESPACES.assistantHomeChips)
-            .get<CachedHistoryChips>(key)
+            .get<CachedHistoryChips>(key, String(user.userId))
             .catch(() => null);
         if (!cached) refreshHistoryChips(key, { sql, user, accessCtx, locale });
 
