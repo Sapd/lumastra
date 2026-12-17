@@ -89,8 +89,8 @@
     }
     let { data, onopensearch }: Props = $props();
 
-    /** Follow-ups send at most this many earlier turns (three exchanges). */
-    const HISTORY_TURNS = 6;
+    /** Follow-ups send at most this many earlier turns (three exchanges) unless the server says more. */
+    const DEFAULT_HISTORY_TURNS = 6;
     const MAX_MESSAGE_LENGTH = 5000;
     const PANEL_ID = 'home-assistant-panel';
     const SLOT_INPUT_ID = 'home-assistant-input';
@@ -309,7 +309,10 @@
         if (!question || waiting || question.length > MAX_MESSAGE_LENGTH) return;
         await openPanel();
 
-        const history = aiApi.assistantHistoryToSend(messages, HISTORY_TURNS);
+        const history = aiApi.assistantHistoryToSend(
+            messages,
+            data.historyTurns ?? DEFAULT_HISTORY_TURNS,
+        );
         messages = [...messages, { role: 'user', content: question, timestamp: new Date() }];
         draft = '';
         errorText = '';

@@ -506,6 +506,7 @@ export async function findMediaByConstraints(
 export async function getUserRecentRatings(
     sql: postgres.Sql,
     userId: UserId,
+    limit = 20,
 ): Promise<UserRatingContextRow[]> {
     return sql<UserRatingContextRow[]>`
         SELECT
@@ -518,7 +519,7 @@ export async function getUserRecentRatings(
         ${buildOverrideAwareMetadataLateralJoinFragment(sql)}
         WHERE ur.user_id = ${userId}::uuid
         ORDER BY ur.created_at DESC
-        LIMIT 20
+        LIMIT ${limit}
     `;
 }
 

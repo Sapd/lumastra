@@ -998,6 +998,15 @@ export const config = {
     get ASSISTANT_HISTORY_MAX_CHARS(): number {
         return getNumber('ASSISTANT_HISTORY_MAX_CHARS', env.ASSISTANT_HISTORY_MAX_CHARS, 24000);
     },
+    // How much the assistant reads per question (see assistant-context-size.ts).
+    get ASSISTANT_CONTEXT_SIZE(): 'compact' | 'large' {
+        return getEnum(
+            'ASSISTANT_CONTEXT_SIZE',
+            env.ASSISTANT_CONTEXT_SIZE,
+            ['compact', 'large'],
+            'compact',
+        );
+    },
     // How dropped turns are handled: 'truncate' (drop oldest) or 'summarize'
     // (one cheap LLM call condenses them into a synthetic summary turn).
     get ASSISTANT_HISTORY_COMPACTION(): 'truncate' | 'summarize' {

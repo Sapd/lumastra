@@ -216,4 +216,6 @@ export type HomeChip =
 export interface HomeAssistantData {
     chatbotName: string;
     chips: HomeChip[];
+    /** Earlier turns a follow-up sends (the operator's context size); absent: 6. */
+    historyTurns?: number;
 }

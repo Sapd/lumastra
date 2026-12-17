@@ -5906,6 +5906,22 @@ export const configSchema: SettingDefinition[] = [
         dependsOn: 'FEATURE_AI_ASSISTANT',
         uiHints: { advanced: true },
     },
+    {
+        key: 'ASSISTANT_CONTEXT_SIZE',
+        type: 'select',
+        label: 'Context Size',
+        description:
+            'How much the assistant reads with every question. "Compact" keeps each question small and cheap: the last 12 watched titles, 15 ratings, 6 earlier turns in the homepage box, a short rule set. "Large" sends about 50 watched titles and ratings, 12 earlier turns, at least 40 results per tool call and the full rule set: better personal answers, roughly twice the input tokens. Choose "Large" for a free or self-hosted model with a big context window; keep "Compact" when you pay per token.',
+        defaultValue: 'compact',
+        section: 'ai-assistant',
+        validation: {
+            options: [
+                { value: 'compact', label: 'Compact (fewer tokens)' },
+                { value: 'large', label: 'Large (more context, better answers)' },
+            ],
+        },
+        dependsOn: 'FEATURE_AI_ASSISTANT',
+    },
 
     // =========================================================================
     // Browse & Search

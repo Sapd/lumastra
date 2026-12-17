@@ -57,6 +57,8 @@ export interface AiConfig {
     readonly assistantHistoryMaxChars: number;
     /** How dropped history turns are handled ('truncate' | 'summarize'). */
     readonly assistantHistoryCompaction: 'truncate' | 'summarize';
+    /** How much the assistant reads per question ('compact' | 'large'). */
+    readonly assistantContextSize: 'compact' | 'large';
 
     // Derived availability flags
     readonly hasOpenai: boolean;
@@ -125,6 +127,7 @@ export function getAiConfig(): AiConfig {
         assistantHistoryMaxTurns: config.ASSISTANT_HISTORY_MAX_TURNS,
         assistantHistoryMaxChars: config.ASSISTANT_HISTORY_MAX_CHARS,
         assistantHistoryCompaction: config.ASSISTANT_HISTORY_COMPACTION,
+        assistantContextSize: config.ASSISTANT_CONTEXT_SIZE,
 
         hasOpenai: !!config.OPENAI_API_KEY,
         hasVoyage: !!config.VOYAGE_API_KEY,

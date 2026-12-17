@@ -48,6 +48,7 @@ vi.mock('$lib/server/config', async (importOriginal) => {
         features: overlay(actual.features, featureOverrides),
     };
 });
+const { aiOverrides } = vi.hoisted(() => ({ aiOverrides: {} as Record<string, unknown> }));
 vi.mock('$lib/server/config/domains/ai', () => ({
     getAiConfig: () => ({
         assistantName: 'Assistant',
@@ -61,6 +62,7 @@ vi.mock('$lib/server/config/domains/ai', () => ({
         assistantHistoryCompaction: 'truncate',
         assistantRequestsPerMinute: 10,
         assistantMaxConcurrent: 2,
+        ...aiOverrides,
     }),
 }));
 vi.mock('$lib/server/middleware/valkey-rate-limit', () => ({
@@ -113,8 +115,11 @@ const row = (n: number) => ({
     similarity: n / 100,
 });
 vi.mock('$lib/server/database/queries/assistant-rag.queries', () => ({
-    getUserRecentRatings: async () =>
-        Array.from({ length: 15 }, (_, i) => ({ title: `Rated Title Number ${i}`, rating: 8 })),
+    getUserRecentRatings: async (_sql: unknown, _userId: unknown, limit = 20) =>
+        Array.from({ length: Math.min(limit, 60) }, (_, i) => ({
+            title: `Rated Title Number ${i}`,
+            rating: 8,
+        })),
     getDailyTokenUsage: async () => 0,
     recordChatTokenUsage: async () => undefined,
     searchMediaByTitle: async () => [row(1)],
@@ -548,6 +553,39 @@ describe('answer language and fallback', () => {
                 );
             }
             expect(storedMessages).toEqual([]);
+        },
+    );
+});
+
+describe('context size', () => {
+    it.runIf(MERGED)(
+        'large sends more taste data and the full rule set; compact stays as measured',
+        async () => {
+            const size = (calls: ChatCall[]) =>
+                tokens(calls[0].system.length + JSON.stringify(calls[0].messages).length);
+            const compact = await run({ message: 'find Interstellar' }, FIND_TITLE);
+            aiOverrides.assistantContextSize = 'large';
+            try {
+                const large = await run({ message: 'find Interstellar' }, FIND_TITLE);
+                expect(large[0].system).toContain('exactNameMatch: false means');
+                expect(compact[0].system).not.toContain('exactNameMatch: false means');
+                const context = JSON.stringify(large[0].messages);
+                expect(context).toContain('Watched Title Number 49');
+                expect(context).toContain('Rated Title Number 49');
+                expect(JSON.stringify(compact[0].messages)).not.toContain(
+                    'Watched Title Number 12',
+                );
+                // More, but bounded: the large first round stays under twice the compact one.
+                expect(size(large)).toBeGreaterThan(size(compact));
+                expect(size(large)).toBeLessThan(size(compact) * 2);
+                if (process.env.TOKEN_BUDGET_DETAIL) {
+                    console.log(
+                        `[token-budget] first round compact=${size(compact)} large=${size(large)}`,
+                    );
+                }
+            } finally {
+                delete aiOverrides.assistantContextSize;
+            }
         },
     );
 });

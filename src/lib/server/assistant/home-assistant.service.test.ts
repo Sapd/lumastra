@@ -160,6 +160,8 @@ describe('loadHomeAssistant: chips', () => {
         // The load returned while the history queries are still running.
         expect(first).toEqual({
             chatbotName: 'Lumi',
+            // Compact context (the setting's default): six earlier turns.
+            historyTurns: 6,
             chips: [
                 { kind: 'fixed', key: 'tv_tonight' },
                 { kind: 'fixed', key: 'what_to_watch' },
