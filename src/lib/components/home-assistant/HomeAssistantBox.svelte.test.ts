@@ -848,7 +848,7 @@ describe('search while typing', () => {
         ]);
         expect(searchLibrary).toHaveBeenCalledWith(
             'The Long Harbour',
-            expect.objectContaining({ limit: 8 }),
+            expect.objectContaining({ limit: 16, types: undefined }),
         );
         expect(sent).toHaveLength(0);
     });
@@ -969,5 +969,56 @@ describe('search while typing', () => {
         await fireEvent.keyDown(input, { key: 'Enter' });
         await waitFor(() => expect(sent).toHaveLength(1));
         expect(openHandler).not.toHaveBeenCalled();
+    });
+
+    it('narrows to one kind with a filter, and keeps the text', async () => {
+        searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+        const input = await typeInPanel('Quillon');
+        const filters = await screen.findByTestId('home-assistant-filters');
+        const episodes = [...filters.querySelectorAll('button')].find(
+            (b) => b.textContent?.trim() === 'Episodes',
+        )!;
+        await fireEvent.click(episodes);
+        await waitFor(() =>
+            expect(searchLibrary).toHaveBeenLastCalledWith(
+                'Quillon',
+                expect.objectContaining({ types: 'episode', limit: 20 }),
+            ),
+        );
+        expect(episodes.getAttribute('aria-pressed')).toBe('true');
+        expect(input.value).toBe('Quillon');
+    });
+
+    it('picks the filter from the text ("Folge 3" → episodes)', async () => {
+        await typeInPanel('Quillon Folge 3');
+        await waitFor(() =>
+            expect(searchLibrary).toHaveBeenLastCalledWith(
+                'Quillon Folge 3',
+                expect.objectContaining({ types: 'episode' }),
+            ),
+        );
+    });
+
+    it('shows at most two episodes per series under All, and links the rest', async () => {
+        const episode = (n: number) =>
+            result(`Quillon ${n}`, 'episode', {
+                context: { series: { id: 's1', title: 'Quillon' } },
+            });
+        searchLibrary.mockResolvedValue({
+            data: { items: [result('Quillon'), episode(1), episode(2), episode(3), episode(4)] },
+            error: null,
+        });
+        await typeInPanel('Quillon');
+        const list = await screen.findByTestId('home-assistant-results');
+        expect(list.querySelectorAll('[role="option"]')).toHaveLength(3);
+        const more = screen.getByTestId('home-assistant-more-episodes');
+        expect(more.textContent).toContain('2');
+        await fireEvent.click(more);
+        await waitFor(() =>
+            expect(searchLibrary).toHaveBeenLastCalledWith(
+                'Quillon',
+                expect.objectContaining({ types: 'episode' }),
+            ),
+        );
     });
 });

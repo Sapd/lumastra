@@ -23,7 +23,7 @@
         resolveMovieByRef,
     } from '$lib/utils/assistant-utils';
     import { sanitizeAssistantHtml } from '$lib/components/ai-assistant/assistant-sanitize';
-    import type { QuickState } from './box-search';
+    import type { QuickState, SearchFilter } from './box-search';
 
     interface Props {
         query: string;
@@ -33,6 +33,11 @@
         loading: boolean;
         /** The results on screen are those of `query` (not the previous text's). */
         settled: boolean;
+        filter: SearchFilter;
+        filters: readonly SearchFilter[];
+        /** Episodes left out under "All" (more than two of one series). */
+        hiddenEpisodes: number;
+        onfilter: (filter: SearchFilter) => void;
         quick: QuickState;
         questions: readonly string[];
         activeIndex: number;
@@ -52,6 +57,10 @@
         programs,
         loading,
         settled,
+        filter,
+        filters,
+        hiddenEpisodes,
+        onfilter,
         quick,
         questions,
         activeIndex,
@@ -81,6 +90,23 @@
             return { item, image: ui.image, subtitle: buildSubtitle(item) };
         }),
     );
+
+    function filterLabel(value: SearchFilter): string {
+        switch (value) {
+            case 'all':
+                return m.home_search_filter_all();
+            case 'series':
+                return m.search_series();
+            case 'episode':
+                return m.search_episodes();
+            case 'movie':
+                return m.search_movies();
+            case 'music':
+                return m.search_music();
+            case 'tv':
+                return m.home_search_guide();
+        }
+    }
 
     function onAnswerClick(event: MouseEvent): void {
         const link = (event.target as HTMLElement).closest(
@@ -158,6 +184,23 @@
         </div>
     {/if}
 
+    <div
+        class="filters"
+        role="group"
+        aria-label={m.home_search_filters()}
+        data-testid="home-assistant-filters">
+        {#each filters as value (value)}
+            <button
+                type="button"
+                class="filter"
+                class:on={value === filter}
+                aria-pressed={value === filter}
+                onclick={() => onfilter(value)}>
+                {filterLabel(value)}
+            </button>
+        {/each}
+    </div>
+
     {#if rows.length > 0}
         <h3 class="heading">{m.home_search_results()}</h3>
         <ul
@@ -192,6 +235,15 @@
                 </li>
             {/each}
         </ul>
+        {#if hiddenEpisodes > 0}
+            <button
+                type="button"
+                class="more-episodes"
+                data-testid="home-assistant-more-episodes"
+                onclick={() => onfilter('episode')}>
+                {m.home_search_more_episodes({ count: hiddenEpisodes })}
+            </button>
+        {/if}
     {:else if settled && !loading && programs.length === 0}
         <p class="text-surface-400 text-sm" data-testid="home-assistant-no-results">
             {m.home_search_none({ name: chatbotName })}
@@ -261,6 +313,40 @@
 
     .question:hover {
         border-color: var(--color-primary-500);
+    }
+
+    .filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.25rem;
+    }
+
+    .filter {
+        height: 1.75rem;
+        padding: 0 0.625rem;
+        border-radius: 0.5rem;
+        font-size: 0.8125rem;
+        color: var(--color-surface-300);
+    }
+
+    .filter:hover {
+        background: rgb(255 255 255 / 0.06);
+    }
+
+    .filter.on {
+        background: rgb(var(--color-primary-500-rgb, 99 102 241) / 0.2);
+        color: var(--color-primary-200);
+    }
+
+    .more-episodes {
+        align-self: flex-start;
+        font-size: 0.8125rem;
+        color: var(--color-primary-300);
+        padding-left: 0.5rem;
+    }
+
+    .more-episodes:hover {
+        text-decoration: underline;
     }
 
     .heading {

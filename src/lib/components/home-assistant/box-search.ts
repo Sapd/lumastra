@@ -32,8 +32,16 @@ export const QUICK_PAUSE_AFTER_ABORT_MS = 2000;
  * as real questions (10 a minute by default), so most of it stays for Enter.
  */
 export const QUICK_PASSES_PER_MINUTE = 3;
-/** Results shown in the box; the ⌘F overlay has the rest. */
+/** Results shown in the box under "All"; the ⌘F overlay has the rest. */
 export const SEARCH_RESULT_LIMIT = 8;
+/** Fetched under "All", so grouping episodes still leaves a full list. */
+export const SEARCH_FETCH_LIMIT = 16;
+/** Results fetched and shown under one filter (the list scrolls). */
+export const FILTERED_RESULT_LIMIT = 20;
+/** Episodes of one series shown under "All"; the rest are one click away. */
+export const EPISODES_PER_SERIES = 2;
+/** Guide entries under the TV filter. */
+export const PROGRAM_FILTER_LIMIT = 12;
 /** Guide entries shown in the box. */
 export const PROGRAM_RESULT_LIMIT = 4;
 /** Below this the box does not search at all (the endpoint answers empty). */
@@ -228,4 +236,65 @@ export class QuickPassBudget {
         this.#starts.push(now);
         return true;
     }
+}
+
+/** What the box's results are narrowed to. */
+export type SearchFilter = 'all' | 'series' | 'episode' | 'movie' | 'music' | 'tv';
+
+/** The `types` the search endpoint takes for each library filter. */
+export const FILTER_TYPES: Readonly<Record<'series' | 'episode' | 'movie' | 'music', string>> = {
+    series: 'series',
+    episode: 'episode',
+    movie: 'movie',
+    music: 'track,album,artist',
+};
+
+const FILTER_HINTS: ReadonlyArray<readonly [Exclude<SearchFilter, 'all'>, RegExp]> = [
+    // "S2E4", "s02e04", "Folge 3", "Staffel 2", "episode 5": an episode.
+    [
+        'episode',
+        /\b(s\d{1,2}\s*e\d{1,3}|folgen?|episoden?|episodes?|staffel\s*\d+|season\s*\d+)\b/iu,
+    ],
+    ['movie', /\b(film|filme|movie|movies)\b/iu],
+    ['music', /\b(song|songs|lied|lieder|album|alben|albums|musik|music|playlist)\b/iu],
+    ['tv', /\b(im tv|on tv|live|sender|channel|programm|tv guide|fernsehen)\b/iu],
+];
+
+/**
+ * The filter the text itself asks for ("Folge 3 von X" → episodes, "Film mit
+ * Y" → movies), or null. Only a suggestion: a filter the user picked wins.
+ */
+export function filterFromText(text: string, liveTv: boolean): SearchFilter | null {
+    for (const [filter, pattern] of FILTER_HINTS) {
+        if (filter === 'tv' && !liveTv) continue;
+        if (pattern.test(text)) return filter;
+    }
+    return null;
+}
+
+/**
+ * Under "All", a series must not be buried under its own episodes: keep at
+ * most {@link EPISODES_PER_SERIES} per series and count the rest.
+ */
+export function groupEpisodes(
+    items: readonly SearchResultItem[],
+    limit: number,
+): { items: SearchResultItem[]; hiddenEpisodes: number } {
+    const perSeries = new Map<string, number>();
+    const kept: SearchResultItem[] = [];
+    let hiddenEpisodes = 0;
+    for (const item of items) {
+        if (item.type === 'episode') {
+            const series = item.context?.series?.id ?? item.context?.series?.title ?? item.title;
+            const seen = perSeries.get(series) ?? 0;
+            if (seen >= EPISODES_PER_SERIES) {
+                hiddenEpisodes++;
+                continue;
+            }
+            perSeries.set(series, seen + 1);
+        }
+        if (kept.length < limit) kept.push(item);
+        else if (item.type === 'episode') hiddenEpisodes++;
+    }
+    return { items: kept, hiddenEpisodes };
 }

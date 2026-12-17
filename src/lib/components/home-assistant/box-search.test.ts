@@ -8,6 +8,8 @@ import {
     QUICK_PASSES_PER_MINUTE,
     QuickAnswerCache,
     QuickPassBudget,
+    filterFromText,
+    groupEpisodes,
     hasTitleMatch,
     instantQuestions,
     looksLikeQuestion,
@@ -135,5 +137,53 @@ describe('QuickPassBudget', () => {
         expect(budget.take()).toBe(false);
         now = 60_000;
         expect(budget.take()).toBe(true);
+    });
+});
+
+describe('filterFromText', () => {
+    it.each([
+        ['Quillon S2E4', 'episode'],
+        ['Folge 3 von Quillon', 'episode'],
+        ['welche Staffel 2', 'episode'],
+        ['ein Film mit Ada Vale', 'movie'],
+        ['das neue Album von Orb', 'music'],
+        ['was läuft live', 'tv'],
+    ])('%s → %s', (text, filter) => {
+        expect(filterFromText(text, true)).toBe(filter);
+    });
+
+    it('asks for no filter for a plain title', () => {
+        expect(filterFromText('Quillon Harbour', true)).toBeNull();
+    });
+
+    it('never picks TV without Live TV', () => {
+        expect(filterFromText('was läuft live', false)).toBeNull();
+    });
+});
+
+describe('groupEpisodes', () => {
+    const episode = (series: string, n: number) =>
+        ({
+            ...item(`${series} ${n}`, 'episode'),
+            context: { series: { id: series, title: series } },
+        }) as SearchResultItem;
+
+    it('keeps two episodes per series and counts the rest', () => {
+        const items = [item('Quillon'), ...[1, 2, 3, 4].map((n) => episode('Quillon', n))];
+        const grouped = groupEpisodes(items, 8);
+        expect(grouped.items.map((i) => i.title)).toEqual(['Quillon', 'Quillon 1', 'Quillon 2']);
+        expect(grouped.hiddenEpisodes).toBe(2);
+    });
+
+    it('lets other titles take the freed places, up to the limit', () => {
+        const items = [
+            ...[1, 2, 3].map((n) => episode('Quillon', n)),
+            item('Harbour Lights', 'movie'),
+        ];
+        expect(groupEpisodes(items, 3).items.map((i) => i.title)).toEqual([
+            'Quillon 1',
+            'Quillon 2',
+            'Harbour Lights',
+        ]);
     });
 });

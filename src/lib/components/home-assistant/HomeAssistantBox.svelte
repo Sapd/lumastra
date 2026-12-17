@@ -64,17 +64,24 @@
     import { getItemOpenHandler } from '$lib/utils/search/item-open-handlers';
     import BoxSearch from './BoxSearch.svelte';
     import {
+        FILTER_TYPES,
+        FILTERED_RESULT_LIMIT,
         MIN_SEARCH_LENGTH,
+        PROGRAM_FILTER_LIMIT,
         PROGRAM_RESULT_LIMIT,
+        SEARCH_FETCH_LIMIT,
         QUICK_PAUSE_AFTER_ABORT_MS,
         QUICK_PAUSE_MS,
         QuickAnswerCache,
         QuickPassBudget,
         SEARCH_DEBOUNCE_MS,
         SEARCH_RESULT_LIMIT,
+        filterFromText,
+        groupEpisodes,
         instantQuestions,
         shouldAutoAsk,
         type QuickState,
+        type SearchFilter,
     } from './box-search';
     import {
         chipLabel,
@@ -139,6 +146,8 @@
     /** The text `searchResults` belong to. */
     let resultsFor = $state('');
     let programResults = $state<GroupedProgramSearchResult[]>([]);
+    /** The filter the user clicked; null follows the text (see filterFromText). */
+    let chosenFilter = $state<SearchFilter | null>(null);
     let searchLoading = $state(false);
     /** The result the arrow keys picked; -1 is none (Enter asks the assistant). */
     let activeResult = $state(-1);
@@ -181,8 +190,33 @@
      */
     const searchText = $derived(open && messages.length === 0 && !waiting ? draft.trim() : '');
     const searching = $derived(searchText.length >= MIN_SEARCH_LENGTH);
-    /** On screen: the last results, kept while the next ones load (no flicker). */
-    const shownResults = $derived(searching ? searchResults : null);
+    const activeFilter = $derived<SearchFilter>(
+        chosenFilter ?? filterFromText(searchText, hasLiveTv) ?? 'all',
+    );
+    /**
+     * On screen: the last results, kept while the next ones load (no flicker).
+     * Under "All" a series is not buried under its own episodes.
+     */
+    const grouped = $derived(
+        searching && searchResults
+            ? activeFilter === 'all'
+                ? groupEpisodes(searchResults, SEARCH_RESULT_LIMIT)
+                : { items: searchResults, hiddenEpisodes: 0 }
+            : null,
+    );
+    const shownResults = $derived(grouped?.items ?? null);
+    /** What `resultsFor` reads when the results on screen are those of this text and filter. */
+    const resultsKey = $derived(
+        activeFilter === 'all' ? searchText : `${activeFilter}:${searchText}`,
+    );
+    const filters = $derived<SearchFilter[]>([
+        'all',
+        'series',
+        'episode',
+        'movie',
+        'music',
+        ...(hasLiveTv ? (['tv'] as const) : []),
+    ]);
     /** The results of exactly this text: what the quick pass decides on. */
     const exactResults = $derived(searching && resultsFor === searchText ? searchResults : null);
     const questions = $derived(instantQuestions(shownResults ?? []));
@@ -238,6 +272,7 @@
             liveBlocks = [];
             errorText = '';
         }
+        chosenFilter = null;
         placePanel();
         open = true;
         await tick();
@@ -448,7 +483,7 @@
                 event.key === 'Enter' &&
                 !event.shiftKey &&
                 activeResult >= 0 &&
-                resultsFor === searchText
+                resultsFor === resultsKey
             ) {
                 event.preventDefault();
                 const item = results[activeResult];
@@ -621,15 +656,23 @@
             searchLoading = false;
             return;
         }
-        const withGuide = hasLiveTv;
+        const filter = activeFilter;
+        const withLibrary = filter !== 'tv';
+        const withGuide = hasLiveTv && (filter === 'all' || filter === 'tv');
         const controller = new AbortController();
         const timer = setTimeout(async () => {
             searchLoading = true;
             const [library, guide] = await Promise.all([
-                contentApi
-                    .search(text, { limit: SEARCH_RESULT_LIMIT, signal: controller.signal })
-                    .catch(() => null),
-                withGuide ? searchPrograms(text, 12).catch(() => null) : Promise.resolve(null),
+                withLibrary
+                    ? contentApi
+                          .search(text, {
+                              limit: filter === 'all' ? SEARCH_FETCH_LIMIT : FILTERED_RESULT_LIMIT,
+                              types: filter === 'all' ? undefined : FILTER_TYPES[filter],
+                              signal: controller.signal,
+                          })
+                          .catch(() => null)
+                    : Promise.resolve({ data: { items: [] } }),
+                withGuide ? searchPrograms(text, 30).catch(() => null) : Promise.resolve(null),
             ]);
             if (controller.signal.aborted) return;
             activeResult = -1;
@@ -637,9 +680,13 @@
             searchResults = items ?? [];
             // A failed search is not "nothing matches": leave it undecided, so
             // the quick pass does not take it for a title missing from the library.
-            resultsFor = items ? text : '';
+            // A narrowed list says nothing about the rest of the library either.
+            resultsFor = items && filter === 'all' ? text : items ? `${filter}:${text}` : '';
             programResults = guide?.data
-                ? groupProgramAirings(guide.data.items).slice(0, PROGRAM_RESULT_LIMIT)
+                ? groupProgramAirings(guide.data.items).slice(
+                      0,
+                      filter === 'tv' ? PROGRAM_FILTER_LIMIT : PROGRAM_RESULT_LIMIT,
+                  )
                 : [];
             searchLoading = false;
         }, SEARCH_DEBOUNCE_MS);
@@ -830,7 +877,14 @@
                         results={shownResults}
                         programs={programResults}
                         loading={searchLoading}
-                        settled={resultsFor === searchText}
+                        settled={resultsFor === resultsKey}
+                        filter={activeFilter}
+                        {filters}
+                        hiddenEpisodes={grouped?.hiddenEpisodes ?? 0}
+                        onfilter={(next) => {
+                            chosenFilter = next;
+                            panelInputEl?.focus();
+                        }}
                         {quick}
                         {questions}
                         activeIndex={activeResult}
