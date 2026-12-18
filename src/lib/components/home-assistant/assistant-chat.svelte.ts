@@ -104,7 +104,7 @@ export interface ChatHost {
 export class AssistantChat {
     messages = $state<BoxMessage[]>([]);
     /**
-     * A conversation set aside after a quiet gap (see conversation-gap.ts):
+     * A conversation set aside when the modal opened again (see conversation-gap.ts):
      * "Continue earlier conversation" brings it back. Null when there is none
      * or it is older than a day.
      */
@@ -127,7 +127,7 @@ export class AssistantChat {
     announcement = $state('');
 
     /**
-     * Set when a quiet gap started a fresh conversation. The first question
+     * Set when an open started a fresh conversation. The first question
      * then sets the history cutoff, so a reload shows only the new one.
      */
     private freshStart = false;
@@ -223,7 +223,7 @@ export class AssistantChat {
         clearTimeout(timer);
     }
 
-    /** The first turn after a quiet gap starts the new conversation for good. */
+    /** The first turn after a fresh open starts the new conversation for good. */
     applyFreshStart(): void {
         if (!this.freshStart) return;
         this.freshStart = false;
@@ -241,7 +241,7 @@ export class AssistantChat {
     }
 
     /**
-     * After a quiet gap the conversation is set aside (kept for "Continue
+     * On every open the conversation is set aside (kept for "Continue
      * earlier conversation" for a day) and an empty one is returned; else the
      * list as it was.
      */

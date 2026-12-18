@@ -5,7 +5,7 @@
 
 <!--
   The panel before anything is typed or asked: "Continue earlier conversation"
-  (after a quiet gap), the hint, the slot's chips again (they sit under the
+  (the last conversation, set aside when the modal opened), the hint, the slot's chips again (they sit under the
   panel) and the recent searches the ⌘F overlay keeps too. It renders into the
   panel's scroll column without a wrapper of its own.
 -->
@@ -22,7 +22,7 @@
         chips: readonly HomeChip[];
         /** A time-aware greeting above the hint; empty: just the hint. */
         greeting?: string;
-        /** A conversation set aside after a quiet gap can be brought back. */
+        /** The conversation set aside when the modal opened can be brought back. */
         canContinue: boolean;
         recentSearches: readonly string[];
         oncontinue: () => void;

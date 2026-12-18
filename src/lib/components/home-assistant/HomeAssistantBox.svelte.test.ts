@@ -364,7 +364,7 @@ describe('asking', () => {
         expect(last[0]).toEqual({ role: 'user', content: 'Question 1' });
     });
 
-    it('keeps the conversation when the modal is closed and opened again', async () => {
+    it('starts fresh when the modal is closed and opened again; Continue brings the earlier answer back', async () => {
         render(HomeAssistantBox, { data });
         await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
         await waitFor(() => expect(sent).toHaveLength(1));
@@ -374,7 +374,11 @@ describe('asking', () => {
 
         await fireEvent.click(slotInput());
         await waitFor(() => expect(layer()).not.toBeNull());
+        // The reopened modal is empty; the earlier answer waits behind the button.
+        expect(screen.getByRole('dialog').textContent).not.toContain('An earlier answer');
+        await fireEvent.click(await screen.findByTestId('home-assistant-continue-earlier'));
         expect(screen.getByRole('dialog').textContent).toContain('An earlier answer');
+        expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
         // A follow-up carries it as history.
         const input = screen.getByRole('dialog').querySelector('textarea')!;
         await fireEvent.input(input, { target: { value: 'And another?' } });
@@ -1498,7 +1502,7 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
             error: null,
         };
     }
-    // Still going: restored as it is.
+    // Ten minutes old: every open still starts fresh, with this one behind Continue.
     const HISTORY = historyFrom(10);
 
     it('has no "Open full chat" link', async () => {
@@ -1555,11 +1559,12 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
         await waitFor(() => expect(layer()).toBeNull());
     });
 
-    it('restores the last turns on the first open, as text, without entrance motion', async () => {
+    it('the first open after a reload waits behind Continue; Continue restores the last turns as text, without entrance motion', async () => {
         getAssistantHistory.mockResolvedValue(HISTORY);
         render(HomeAssistantBox, { data });
         await fireEvent.click(slotInput());
         const dialog = await screen.findByRole('dialog');
+        await fireEvent.click(await screen.findByTestId('home-assistant-continue-earlier'));
         await waitFor(() => expect(dialog.textContent).toContain('Try The Long Harbour.'));
         expect(dialog.textContent).toContain('Something cosy?');
         expect(getAssistantHistory).toHaveBeenCalledWith(50, undefined);
@@ -1578,8 +1583,8 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
         expect(getAssistantHistory).toHaveBeenCalledTimes(1);
     });
 
-    describe('after a quiet gap', () => {
-        it('opens empty after two quiet hours, and Continue brings the earlier talk back', async () => {
+    describe('starting fresh on every open', () => {
+        it('opens empty after three hours, and Continue brings the earlier talk back', async () => {
             getAssistantHistory.mockResolvedValue(historyFrom(3 * 60));
             render(HomeAssistantBox, { data });
             await fireEvent.click(slotInput());
@@ -1612,7 +1617,7 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
             content: string,
         ) => stored.push({ role, content, createdAt: new Date(Date.now() + 1000).toISOString() });
 
-        it('the first new question leaves the earlier talk out, now and after a reload', async () => {
+        it('the first new question leaves the earlier talk out, now and after a reload, where the new talk waits behind Continue', async () => {
             const stored = [...historyFrom(3 * 60).data.messages];
             serverWith(stored);
             render(HomeAssistantBox, { data });
@@ -1641,13 +1646,15 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
             render(HomeAssistantBox, { data });
             await fireEvent.click(slotInput());
             const dialog = await screen.findByRole('dialog');
+            // The cutoff hides the old talk; the new one is set aside on open, behind Continue.
+            await fireEvent.click(await screen.findByTestId('home-assistant-continue-earlier'));
             await waitFor(() => expect(dialog.textContent).toContain('Here is one.'));
             expect(dialog.textContent).not.toContain('Try The Long Harbour.');
             expect(dialog.textContent).not.toContain('Something cosy?');
             expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
         });
 
-        it('a question sent as the first action waits for the history, then starts fresh after a quiet gap', async () => {
+        it('a question sent as the first action waits for the history, then starts fresh; after a reload its talk waits behind Continue', async () => {
             const stored = [...historyFrom(3 * 60).data.messages];
             serverWith(stored);
             const { component } = render(HomeAssistantBox, { data });
@@ -1670,25 +1677,26 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
             render(HomeAssistantBox, { data });
             await fireEvent.click(slotInput());
             const again = await screen.findByRole('dialog');
+            // The reloaded talk is set aside on open, behind Continue.
+            await fireEvent.click(await screen.findByTestId('home-assistant-continue-earlier'));
             await waitFor(() => expect(again.textContent).toContain('Quillon at 20:15.'));
             expect(again.textContent).not.toContain('Try The Long Harbour.');
             expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
         });
 
-        it('a chip sent as the first action continues a conversation that is still going', async () => {
+        it('a chip sent as the first action starts fresh, even when the earlier talk is minutes old', async () => {
             getAssistantHistory.mockResolvedValue(historyFrom(10));
             render(HomeAssistantBox, { data });
             await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
             await waitFor(() => expect(sent).toHaveLength(1));
-            expect(sent[0].payload.history).toEqual([
-                { role: 'user', content: 'Something cosy?' },
-                { role: 'assistant', content: 'Try The Long Harbour.' },
-            ]);
-            expect(screen.getByRole('dialog').textContent).toContain('Try The Long Harbour.');
-            expect(localStorage.getItem(CUTOFF_KEY)).toBeNull();
+            // No earlier turns go to the model; the old talk is not offered any more.
+            expect(sent[0].payload.history).toEqual([]);
+            expect(screen.getByRole('dialog').textContent).not.toContain('Try The Long Harbour.');
+            expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
+            expect(localStorage.getItem(CUTOFF_KEY)).not.toBeNull();
         });
 
-        it('an answered chip clicked first also starts fresh after a quiet gap', async () => {
+        it('an answered chip clicked first also starts fresh', async () => {
             getAssistantHistory.mockResolvedValue(historyFrom(3 * 60));
             const resolved: HomeAssistantData = {
                 chatbotName: 'Lumi',
@@ -1741,13 +1749,13 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
             expect(dialog.textContent).not.toContain('Try The Long Harbour.');
         });
 
-        it('keeps a conversation that is still going', async () => {
+        it('a conversation from an hour ago also starts fresh, with Continue behind it', async () => {
             getAssistantHistory.mockResolvedValue(historyFrom(90));
             render(HomeAssistantBox, { data });
             await fireEvent.click(slotInput());
             const dialog = await screen.findByRole('dialog');
+            await fireEvent.click(await screen.findByTestId('home-assistant-continue-earlier'));
             await waitFor(() => expect(dialog.textContent).toContain('Try The Long Harbour.'));
-            expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
         });
     });
 
@@ -1770,6 +1778,10 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
         expect(screen.queryByTestId('home-assistant-panel-chips')).toBeNull();
 
         resolveHistory(HISTORY);
+        // Once the history is in, the empty state shows with Continue; the old talk stays behind it.
+        await screen.findByTestId('home-assistant-continue-earlier');
+        expect(dialog.textContent).not.toContain('Try The Long Harbour.');
+        await fireEvent.click(screen.getByTestId('home-assistant-continue-earlier'));
         await waitFor(() => expect(dialog.textContent).toContain('Try The Long Harbour.'));
         expect(dialog.textContent).not.toContain('Ask a question, or pick a suggestion below.');
     });

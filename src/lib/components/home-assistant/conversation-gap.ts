@@ -2,14 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * When the assistant starts a fresh conversation by itself. After a quiet gap
- * the modal opens empty instead of showing yesterday's talk (and sending it to
- * the model as context). Nothing is deleted: for a while the earlier
- * conversation can be brought back with one click.
+ * Every open of the modal starts a fresh conversation: it opens empty instead
+ * of showing the last talk (and sending it to the model as context). Nothing
+ * is deleted: for a day the earlier conversation can be brought back with one
+ * click ("Continue earlier conversation").
  */
-
-/** No message for this long: the next open starts fresh. */
-export const FRESH_AFTER_MS = 2 * 60 * 60 * 1000;
 /** The earlier conversation can be brought back for this long after its last message. */
 export const RESUMABLE_FOR_MS = 24 * 60 * 60 * 1000;
 
@@ -28,7 +25,5 @@ export function lastMessageAt(messages: ReadonlyArray<{ timestamp?: Date }>): nu
 
 export function gapDecision(lastAt: number | null, now: number): GapDecision {
     if (lastAt === null) return 'continue';
-    const quiet = now - lastAt;
-    if (quiet < FRESH_AFTER_MS) return 'continue';
-    return quiet < RESUMABLE_FOR_MS ? 'fresh-resumable' : 'fresh';
+    return now - lastAt < RESUMABLE_FOR_MS ? 'fresh-resumable' : 'fresh';
 }

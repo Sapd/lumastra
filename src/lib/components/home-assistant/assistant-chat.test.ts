@@ -85,7 +85,7 @@ describe('pure helpers', () => {
 });
 
 describe('history', () => {
-    it('restores the last turns, passing the stored cutoff, and scrolls to the end', async () => {
+    it('sets the restored turns aside in earlier, passing the stored cutoff; continueEarlier puts them on screen and scrolls to the end', async () => {
         const cutoff = '2026-12-01T10:00:00.000Z';
         localStorage.setItem(historyCutoffKey({ userId: 'u-1' }), cutoff);
         getAssistantHistory.mockResolvedValue({
@@ -101,10 +101,18 @@ describe('history', () => {
         const chat = new AssistantChat(host);
         await chat.restoreHistory();
         expect(getAssistantHistory.mock.calls[0][1]).toBe(cutoff);
+        // Every open starts fresh: the restored turns wait behind "Continue earlier conversation".
+        expect(chat.messages).toEqual([]);
+        expect(chat.earlier?.map((message) => message.content)).toEqual(['hi', 'hello']);
+        expect(chat.earlier?.every((message) => message.restored)).toBe(true);
+        expect(chat.emptyReady).toBe(true);
+
+        vi.mocked(host.scrollToEnd).mockClear();
+        await chat.continueEarlier();
         expect(chat.messages.map((message) => message.content)).toEqual(['hi', 'hello']);
         expect(chat.messages.every((message) => message.restored)).toBe(true);
+        expect(chat.earlier).toBeNull();
         expect(host.scrollToEnd).toHaveBeenCalled();
-        expect(chat.emptyReady).toBe(true);
     });
 
     it('sets a quiet conversation aside and starts fresh with a cutoff on the first turn', async () => {

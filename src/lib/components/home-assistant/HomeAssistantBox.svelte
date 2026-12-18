@@ -17,10 +17,11 @@
     scroll position. It is THE assistant: there is no separate chat page.
     `/assistant` redirects to the homepage, which calls `openAssistant`.
 
-  The conversation is kept while the page lives (closing and reopening shows
-  it again) and across reloads: the first open restores the last turns from
-  the server (text only), minus anything cleared with "New conversation",
-  which stores a cutoff time that stays hidden. A follow-up sends at most the
+  Every open starts a new conversation (conversation-gap.ts): the last one is
+  set aside behind "Continue earlier conversation" for a day, whether it is
+  still on the page or restored from the server after a reload (text only,
+  minus anything cleared with "New conversation", which stores a cutoff time
+  that stays hidden). A follow-up sends at most the
   last six turns to the model: an old conversation would be paid for again
   with every round of every question.
 
@@ -222,7 +223,6 @@
     async function openPanel(fromSlot = false): Promise<void> {
         recentSearches = getRecentSearches();
         if (open) return;
-        // The conversation stays: reopening shows it again.
         search.chosenFilter = null;
         confirmingNew = false;
         const active = document.activeElement;
@@ -230,7 +230,8 @@
         openedFromSlot = fromSlot;
         motionSlot = fromSlot && slotInView() ? slotEl : null;
         placePanel();
-        // A page left open for hours: the conversation on screen is set aside too.
+        // Every open starts a new conversation; the last one waits behind
+        // "Continue earlier conversation". One still being answered stays.
         if (
             chat.messages.length > 0 &&
             !chat.waiting &&

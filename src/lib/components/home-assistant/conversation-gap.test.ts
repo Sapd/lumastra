@@ -2,19 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, expect, it } from 'vitest';
-import { FRESH_AFTER_MS, RESUMABLE_FOR_MS, gapDecision, lastMessageAt } from './conversation-gap';
+import { RESUMABLE_FOR_MS, gapDecision, lastMessageAt } from './conversation-gap';
 
 const NOW = Date.parse('2026-12-17T20:00:00Z');
 const HOUR = 60 * 60 * 1000;
 
 describe('gapDecision', () => {
-    it('continues a conversation that is still going', () => {
-        expect(gapDecision(NOW - 5 * 60 * 1000, NOW)).toBe('continue');
-        expect(gapDecision(NOW - FRESH_AFTER_MS + 1, NOW)).toBe('continue');
-    });
-
-    it('starts fresh after two quiet hours, with the earlier talk one click away for a day', () => {
-        expect(gapDecision(NOW - FRESH_AFTER_MS, NOW)).toBe('fresh-resumable');
+    it('starts fresh on every open, with the earlier talk one click away for a day', () => {
+        expect(gapDecision(NOW, NOW)).toBe('fresh-resumable');
+        expect(gapDecision(NOW - 5 * 60 * 1000, NOW)).toBe('fresh-resumable');
         expect(gapDecision(NOW - 5 * HOUR, NOW)).toBe('fresh-resumable');
         expect(gapDecision(NOW - RESUMABLE_FOR_MS + 1, NOW)).toBe('fresh-resumable');
     });
