@@ -379,6 +379,21 @@ export function groupEpisodes(
     return { items: kept, hiddenEpisodes };
 }
 
+/** A title the library lacks (catalog-only, shown when the install allows it). */
+export function isMissingFromLibrary(item: SearchResultItem): boolean {
+    return item.availability?.isAvailable === false;
+}
+
+/**
+ * Titles the library has first, then the ones it lacks, each in search order,
+ * so the list can show them under two headings and the keyboard order matches.
+ */
+export function libraryFirst(items: readonly SearchResultItem[]): SearchResultItem[] {
+    const missing = items.filter(isMissingFromLibrary);
+    if (missing.length === 0) return [...items];
+    return [...items.filter((item) => !isMissingFromLibrary(item)), ...missing];
+}
+
 /** What is sent to the search: the text without the filter's hint words. */
 export interface ParsedSearch {
     readonly query: string;

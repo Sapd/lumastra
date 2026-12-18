@@ -27,7 +27,7 @@
     import BoxResultRow from './BoxResultRow.svelte';
     import BoxAnswer from './BoxAnswer.svelte';
     import { plainAnswerText } from './box-answer';
-    import type { QuickState, SearchFilter } from './box-search';
+    import { isMissingFromLibrary, type QuickState, type SearchFilter } from './box-search';
 
     interface Props {
         query: string;
@@ -83,6 +83,10 @@
     }: Props = $props();
 
     const rows = $derived(results ?? []);
+    // The state orders library titles first, so the missing ones are the tail
+    // and the keyboard index of a row is its position in `rows`.
+    const libraryRows = $derived(rows.filter((item) => !isMissingFromLibrary(item)));
+    const missingRows = $derived(rows.filter(isMissingFromLibrary));
 
     const answerHtml = $derived(
         quick.status === 'done'
@@ -212,24 +216,54 @@
     </div>
 
     {#if rows.length > 0}
-        <h3 class="heading">{m.home_search_results()}</h3>
-        <ul
+        <!-- One listbox (the input's aria-controls), the titles the library
+             lacks in their own labelled group after the ones it has. -->
+        <div
             id={listboxId}
-            class="results"
+            class="result-groups"
             role="listbox"
             aria-label={m.home_search_results()}
             data-testid="home-assistant-results">
-            {#each rows as item, index (item.type + item.id)}
-                <BoxResultRow
-                    {item}
-                    {query}
-                    id={optionId(index)}
-                    active={index === activeIndex}
-                    {onopen}
-                    {onplay}
-                    {ondrill} />
-            {/each}
-        </ul>
+            {#if libraryRows.length > 0}
+                <div role="group" aria-labelledby="{listboxId}-library">
+                    <h3 id="{listboxId}-library" class="heading">{m.home_search_results()}</h3>
+                    <ul class="results" role="presentation">
+                        {#each libraryRows as item, index (item.type + item.id)}
+                            <BoxResultRow
+                                {item}
+                                {query}
+                                id={optionId(index)}
+                                active={index === activeIndex}
+                                {onopen}
+                                {onplay}
+                                {ondrill} />
+                        {/each}
+                    </ul>
+                </div>
+            {/if}
+            {#if missingRows.length > 0}
+                <div
+                    role="group"
+                    aria-labelledby="{listboxId}-missing"
+                    data-testid="home-assistant-results-missing">
+                    <h3 id="{listboxId}-missing" class="heading">
+                        {m.home_search_results_missing()}
+                    </h3>
+                    <ul class="results" role="presentation">
+                        {#each missingRows as item, index (item.type + item.id)}
+                            <BoxResultRow
+                                {item}
+                                {query}
+                                id={optionId(libraryRows.length + index)}
+                                active={libraryRows.length + index === activeIndex}
+                                {onopen}
+                                {onplay}
+                                {ondrill} />
+                        {/each}
+                    </ul>
+                </div>
+            {/if}
+        </div>
         {#if hiddenEpisodes > 0}
             <button
                 type="button"
@@ -356,6 +390,13 @@
         font-weight: 500;
         color: var(--color-surface-300);
         margin-bottom: -0.25rem;
+    }
+
+    .result-groups,
+    .result-groups > div {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
     }
 
     .results {

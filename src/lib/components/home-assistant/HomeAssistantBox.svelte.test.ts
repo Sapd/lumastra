@@ -1095,6 +1095,38 @@ describe('search while typing', () => {
         expect(sent[0].payload).toMatchObject({ origin: 'chip', surface: 'home' });
     });
 
+    it('lists titles the library lacks under their own heading, after the ones it has', async () => {
+        searchLibrary.mockResolvedValue({
+            data: {
+                items: [
+                    result('Quillon Lost', 'movie', { availability: { isAvailable: false } }),
+                    result('Quillon', 'movie', {
+                        availability: { isAvailable: true, hasFile: true },
+                    }),
+                ],
+            },
+            error: null,
+        });
+        const input = await typeInPanel('Quillon');
+        const missing = await screen.findByTestId('home-assistant-results-missing');
+        expect(missing.textContent).toContain('Not in your library');
+        expect(missing.textContent).toContain('Quillon Lost');
+        const options = screen.getAllByRole('option');
+        expect(options.map((option) => option.textContent)).toEqual([
+            expect.stringContaining('Quillon'),
+            expect.stringContaining('Quillon Lost'),
+        ]);
+        expect(options[0].textContent).not.toContain('Quillon Lost');
+        await fireEvent.keyDown(input, { key: 'ArrowDown' });
+        await fireEvent.keyDown(input, { key: 'ArrowDown' });
+        expect(input.getAttribute('aria-activedescendant')).toBe(options[1].id);
+        await fireEvent.keyDown(input, { key: 'Enter' });
+        expect(openHandler).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'Quillon Lost' }),
+            expect.anything(),
+        );
+    });
+
     it('picks a result with the arrow keys and opens it with Enter', async () => {
         searchLibrary.mockResolvedValue({
             data: { items: [result('Quillon'), result('Quillon Two', 'movie')] },

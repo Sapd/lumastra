@@ -44,6 +44,7 @@ import {
     shouldAutoAsk,
     type QuickState,
     type SearchFilter,
+    libraryFirst,
 } from './box-search';
 
 export const RESULTS_ID = 'home-assistant-results';
@@ -146,7 +147,8 @@ export class BoxSearchState {
                 : { items: this.searchResults, hiddenEpisodes: 0 }
             : null,
     );
-    readonly shownResults = $derived(this.grouped?.items ?? null);
+    /** Library titles first, titles it lacks last (their own heading in the list). */
+    readonly shownResults = $derived(this.grouped ? libraryFirst(this.grouped.items) : null);
     /** What `resultsFor` reads when the results on screen are those of this text and filter. */
     readonly resultsKey = $derived(
         this.activeFilter === 'all' ? this.searchText : `${this.activeFilter}:${this.searchText}`,

@@ -10,6 +10,7 @@ import {
     QuickPassBudget,
     filterFromText,
     groupEpisodes,
+    libraryFirst,
     episodeLabel,
     parseSearchText,
     rankNumberedEpisodes,
@@ -335,5 +336,21 @@ describe('rowSubtitle', () => {
         } as SearchResultItem;
         expect(rowSubtitle(episode)).toBe('Long Harbour');
         expect(episodeLabel(episode)).toBe('S2 E8');
+    });
+});
+
+describe('libraryFirst', () => {
+    const lacking = (title: string): SearchResultItem =>
+        ({ ...item(title, 'movie'), availability: { isAvailable: false } }) as SearchResultItem;
+    const having = (title: string): SearchResultItem =>
+        ({ ...item(title, 'movie'), availability: { isAvailable: true } }) as SearchResultItem;
+
+    it('puts titles the library lacks after the others, each in search order', () => {
+        const out = libraryFirst([lacking('A'), having('B'), item('C'), lacking('D'), having('E')]);
+        expect(out.map((row) => row.title)).toEqual(['B', 'C', 'E', 'A', 'D']);
+    });
+
+    it('keeps the order when nothing is missing', () => {
+        expect(libraryFirst([having('B'), item('C')]).map((row) => row.title)).toEqual(['B', 'C']);
     });
 });
