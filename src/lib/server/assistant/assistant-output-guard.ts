@@ -290,6 +290,10 @@ function isWholeText(text: string): boolean {
     return !/^[\p{Ll}),.;:!?\]”“"»«–-]/u.test(text);
 }
 
+/** "Sag einfach Bescheid.", "Just let me know.": a closer with nothing of its own to say. */
+const BARE_CLOSER =
+    /^(?:(?:sag|gib|meld)e?(?:\s+mir)?(?:\s+einfach)?(?:\s+kurz)?\s+bescheid|(?:just\s+)?let\s+me\s+know)\s*[.!]*$/iu;
+
 /**
  * Drop the sentences `unwanted` flags, as long as the answer keeps at least one
  * sentence, all of its links, and no cut-off fragment. Returns null when nothing
@@ -310,6 +314,18 @@ function dropSentencesWhere(
         return shorter && !unwanted(maskExempt(shorter)) ? [shorter] : [];
     });
     if (!changed) return null;
+    // A bare "let me know" closer refers to the offer that was just cut.
+    while (kept.length > 1) {
+        const last = kept.length - 1;
+        if (kept[last].trim() === '') {
+            kept.pop();
+        } else if (
+            BARE_CLOSER.test(kept[last].trim()) &&
+            kept.slice(0, last).some((k) => k.trim())
+        ) {
+            kept.pop();
+        } else break;
+    }
     const out = kept
         .join('')
         .replace(/^\s+/, '')

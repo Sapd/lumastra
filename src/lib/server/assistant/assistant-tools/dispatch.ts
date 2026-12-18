@@ -85,37 +85,111 @@ const REF_SHAPE =
  * Exported for unit testing.
  */
 export function repairRefLinks(text: string, surfaced: ReadonlyMap<string, unknown>): string {
-    return text.replace(/\[([^\]\n]+)\]\(([^)\n]*)\)/g, (match, title: string, raw: string) => {
-        const target = raw.trim();
-        const hasPrefix = /^ref(?::|$)/i.test(target);
-        // An ordinary link the client renders stays as written.
-        if (!hasPrefix && isRenderedLinkTarget(target)) return match;
-        // A target with spaces is only ours when it says ref: ("ref:Solo
-        // Leveling", Qwen 2026-12-17); anything else is plain text.
-        if (/\s/.test(target) && !hasPrefix) return title;
-        const ref = hasPrefix ? target.replace(/^ref:?/i, '') : target;
-        const known = surfaced.has(ref) ? ref : refFromOddForm(ref, surfaced);
-        if (known !== null) {
-            const row = surfaced.get(known);
-            const fits = known.startsWith('episode:')
-                ? episodeLinkFits(title, row)
-                : linkTitleFits(title, row);
-            if (fits) return `[${title}](ref:${known})`;
-            // The id belongs to another title (the model reused one): the
-            // link text decides which result it meant.
-            const other = known.startsWith('episode:')
-                ? (episodeRefByLink(title, surfaced) ?? refByTitle(title, surfaced))
-                : refByTitle(title, surfaced);
-            return other !== null ? `[${title}](ref:${other})` : title;
-        }
-        if (hasPrefix || REF_SHAPE.test(ref) || ODD_REF_SHAPE.test(ref)) {
-            const other = refByTitle(title, surfaced);
-            return other !== null ? `[${title}](ref:${other})` : title;
-        }
-        // Any other target (jellyfin:, tmdb:, imdb:, a bare id, mailto:) is not a link the
-        // client can open: the link text stays, the target goes.
-        return title;
+    return text.replace(
+        /\[([^\]\n]+)\]\(([^)\n]*)\)/g,
+        (match, title: string, raw: string, offset: number) => {
+            const target = raw.trim();
+            const hasPrefix = /^ref(?::|$)/i.test(target);
+            // An ordinary link the client renders stays as written.
+            if (!hasPrefix && isRenderedLinkTarget(target)) return match;
+            // A target with spaces is only ours when it says ref: ("ref:Solo
+            // Leveling", Qwen 2026-12-17); anything else is plain text.
+            if (/\s/.test(target) && !hasPrefix) return title;
+            const ref = hasPrefix ? target.replace(/^ref:?/i, '') : target;
+            const known = surfaced.has(ref) ? ref : refFromOddForm(ref, surfaced);
+            if (known !== null) {
+                const row = surfaced.get(known);
+                const fits = known.startsWith('episode:')
+                    ? episodeLinkFits(title, row)
+                    : linkTitleFits(title, row);
+                if (fits && known.startsWith('episode:')) {
+                    const named = namedEpisodeAfterLink(title, text.slice(offset + match.length));
+                    if (named && !namesEpisode(named, row)) {
+                        const fixed = episodeRefByName(named, row, surfaced);
+                        if (fixed !== null) return `[${title}](ref:${fixed})`;
+                        const series = refByTitle(
+                            String((row as EpisodeRowShape).title ?? ''),
+                            surfaced,
+                        );
+                        return series !== null ? `[${title}](ref:${series})` : title;
+                    }
+                }
+                if (fits) return `[${title}](ref:${known})`;
+                // The id belongs to another title (the model reused one): the
+                // link text decides which result it meant.
+                const other = known.startsWith('episode:')
+                    ? (episodeRefByLink(title, surfaced) ?? refByTitle(title, surfaced))
+                    : refByTitle(title, surfaced);
+                return other !== null ? `[${title}](ref:${other})` : title;
+            }
+            if (hasPrefix || REF_SHAPE.test(ref) || ODD_REF_SHAPE.test(ref)) {
+                const other = refByTitle(title, surfaced);
+                return other !== null ? `[${title}](ref:${other})` : title;
+            }
+            // Any other target (jellyfin:, tmdb:, imdb:, a bare id, mailto:) is not a link the
+            // client can open: the link text stays, the target goes.
+            return title;
+        },
+    );
+}
+
+interface NamedAfterLink {
+    season?: number;
+    episode?: number;
+    title?: string;
+}
+
+/**
+ * The episode a link names beyond its series: a code (`S04E10`, `4x10`) or a
+ * quoted title, inside the link text or directly after the link. Null when it
+ * names none.
+ */
+function namedEpisodeAfterLink(linkText: string, after: string): NamedAfterLink | null {
+    const code = /(?<![\p{L}\p{N}])(?:s(\d{1,3})\s*e(\d{1,3})|(\d{1,2})x(\d{1,3}))(?![\p{N}])/iu;
+    const quoted = /["„“«‚‘]([^"”“»’\n]{1,80})["”“»’]/u;
+    const out: NamedAfterLink = {};
+    const inLink = code.exec(linkText);
+    const tail = /^[\s,:;–—-]*(?:\(|\[)?\s*/u.exec(after)?.[0].length ?? 0;
+    const rest = after.slice(tail);
+    const lead = code.exec(rest);
+    const m = inLink ?? (lead && lead.index === 0 ? lead : null);
+    if (m) {
+        out.season = Number(m[1] ?? m[3]);
+        out.episode = Number(m[2] ?? m[4]);
+    }
+    const afterCode = m && m === lead ? rest.slice(m[0].length).replace(/^[\s,:;–—-]+/u, '') : rest;
+    const q = quoted.exec(inLink ? rest : afterCode);
+    const qi = quoted.exec(linkText);
+    const chosen = qi ?? (q && q.index === 0 ? q : null);
+    if (chosen) out.title = chosen[1].trim();
+    return out.season === undefined && out.title === undefined ? null : out;
+}
+
+/** True when the code or title the text names is this episode's. */
+function namesEpisode(named: NamedAfterLink, row: unknown): boolean {
+    const ep = (row as EpisodeRowShape | null | undefined)?.episode;
+    if (!ep) return true;
+    if (named.season !== undefined) {
+        return ep.seasonNumber === named.season && ep.episodeNumber === named.episode;
+    }
+    return typeof ep.title !== 'string' || !named.title || sameName(named.title, ep.title);
+}
+
+/** The one surfaced episode of the same series that the named code or title fits, or null. */
+function episodeRefByName(
+    named: NamedAfterLink,
+    row: unknown,
+    surfaced: ReadonlyMap<string, unknown>,
+): string | null {
+    const series = String((row as EpisodeRowShape).title ?? '');
+    const hits = [...surfaced.entries()].filter(([ref, other]) => {
+        if (!ref.startsWith('episode:')) return false;
+        const o = other as EpisodeRowShape;
+        return (
+            typeof o.title === 'string' && sameName(o.title, series) && namesEpisode(named, other)
+        );
     });
+    return hits.length === 1 ? hits[0][0] : null;
 }
 
 /**

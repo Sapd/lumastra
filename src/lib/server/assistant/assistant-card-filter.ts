@@ -83,6 +83,21 @@ export function episodePosition(text: string, ep: NamedEpisode): number {
 }
 
 /**
+ * True when the text puts a different episode code right after the episode's
+ * series name ("Moonlit Harbour S04E10"): the card is for another episode
+ * than the one the text means, however it came to be chosen.
+ */
+export function contradictedByText(text: string, ep: NamedEpisode & { series: string }): boolean {
+    const code = /^\W{0,6}(?:s(\d{1,3})\s*e(\d{1,3})|(\d{1,2})x(\d{1,3}))(?![\p{N}])/iu;
+    for (const [, end] of titleSpans(text, ep.series)) {
+        const m = code.exec(text.slice(end).replace(/^\]\(ref:[^)]*\)/, ''));
+        if (!m) continue;
+        if (Number(m[1] ?? m[3]) !== ep.season || Number(m[2] ?? m[4]) !== ep.episode) return true;
+    }
+    return false;
+}
+
+/**
  * The items an answer names, in text order: by a `[Title](ref:...)` link, or,
  * when the model wrote the title without a link (**Title**), by the title
  * itself. A link whose text is `subject` (the title the user asked
@@ -216,6 +231,33 @@ export function likeSubject(message: string): string | null {
 }
 
 /**
+ * The title a "like X" request names, as written ("Ein Anime wie Hunter x
+ * Hunter, den ich noch nicht kenne" -> "Hunter x Hunter"), or null. The title
+ * must start with a capital or a digit, so "wie viele Folgen" and "like
+ * something funny" name nothing. A relative clause or filter after it is cut.
+ */
+export function likeTitle(message: string): string | null {
+    const match =
+        /(?<![\p{L}])(?:so wie|wie|like|similar to|ähnlich(?:e[rsmn]?)? (?:wie|zu)|in der art von|more like)\s+((?:the |der |die |das )?[\p{Lu}\p{N}][^,;?!.\n]*)/u.exec(
+            message,
+        );
+    if (!match || match.index === 0) return null;
+    const cut = match[1].split(
+        /\s+(?=(?:den|die|das|der|dem|aber|but|which|that|who|and|und|mit|with|ohne|without|nur|only|from|aus|bei|for|für|ich|i|that's|das)\s)/u,
+    )[0];
+    const title = cut.trim();
+    return title.length >= 2 ? title : null;
+}
+
+/** A per-request hint that sends "like X" requests to similar_to, or null. */
+export function similarToHint(message: string): string | null {
+    const title = likeTitle(message);
+    return title
+        ? `The user asks for titles like "${title}": call similar_to with that title first, not search_media. Filter its result to what they asked for.`
+        : null;
+}
+
+/**
  * `cards` reduced to the titles `text` names (linked, or written out), in text
  * order. With none named, up to three movie or series cards stay (tool order),
  * except the title the user asked "something like" about.
@@ -266,7 +308,14 @@ export function filterCardsByText(
     // The subject is dropped AFTER picking: its own name in the text ("Silo itself
     // is watched") picks it, and a pick list that holds only the subject must
     // fall through to "none named", not to "no cards".
-    const named = withoutSubject(picked);
+    const wrongEpisode = (card: RecommendedMovie): boolean =>
+        card.episode !== undefined &&
+        contradictedByText(text, {
+            series: card.episode.seriesTitle,
+            season: card.episode.seasonNumber,
+            episode: card.episode.episodeNumber,
+        });
+    const named = withoutSubject(picked).filter((card) => !wrongEpisode(card));
     if (named.length > 0) return named;
     // The text names none of the cards ("the three I've shown"): the cards the
     // tools surfaced still go under it, but a wall of them does not. Movies and
@@ -274,7 +323,9 @@ export function filterCardsByText(
     // where the caller keeps unnamed episodes, as before.
     let titles = 0;
     return withoutSubject(cards).filter((card) => {
-        if (card.episode) return options.unnamedEpisodes !== 'drop';
+        if (card.episode) {
+            return !wrongEpisode(card) && options.unnamedEpisodes !== 'drop';
+        }
         return titles++ < UNNAMED_TITLE_CARDS_MAX;
     });
 }

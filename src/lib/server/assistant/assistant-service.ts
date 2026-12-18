@@ -63,7 +63,12 @@ import {
 } from './assistant-language.js';
 import { guardAnswer, REPAIR_FENCE_TAG } from './assistant-output-guard.js';
 import { resolveProgressPrefetchSeries } from './progress-prefetch.js';
-import { cardKey, filterCardsByText, withFilteredCards } from './assistant-card-filter.js';
+import {
+    cardKey,
+    filterCardsByText,
+    similarToHint,
+    withFilteredCards,
+} from './assistant-card-filter.js';
 import { assistantContextLimits } from './assistant-context-size.js';
 import { isTrivialAssistantInput } from '$lib/server/assistant/assistant-tools/trivial-input.js';
 import { buildAssistantTools } from '$lib/server/assistant/assistant-tools/registry.js';
@@ -1186,6 +1191,7 @@ Actions (edit_watchlist, mark_watched, set_rating, play${requestWritesEnabled ? 
             todayLine,
             answerLanguage ? languageDirective(answerLanguage) : '',
             systemHint ? `Additional context for this request: ${systemHint}` : '',
+            similarToHint(message) ?? '',
             tasteSnippet.trim(),
             recentPlaysBlock,
         ]

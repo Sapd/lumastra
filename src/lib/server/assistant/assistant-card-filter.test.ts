@@ -8,6 +8,8 @@ import type { AssistantUiBlock } from '$lib/schemas/assistant-ui.js';
 import {
     filterCardsByText,
     likeSubject,
+    likeTitle,
+    similarToHint,
     refsInText,
     withFilteredCards,
 } from './assistant-card-filter.js';
@@ -158,6 +160,29 @@ describe('filterCardsByText', () => {
         expect(filterCardsByText([silo], '[Lamp Keepers](ref:44:movie)', '', [lamp])).toEqual([
             lamp,
         ]);
+    });
+
+    it('drops an episode card the text contradicts with another code after the series name', () => {
+        const ep = {
+            ...card('Moonlit Harbour', '55'),
+            actionUrl: '/watch/ep-9',
+            episode: {
+                seriesTitle: 'Moonlit Harbour',
+                seasonNumber: 4,
+                episodeNumber: 9,
+                title: 'Lost at Sea',
+            },
+        } as RecommendedMovie;
+        const text = '[Moonlit Harbour](ref:episode:ep-9) S04E10 "Exit Row" airs today.';
+        expect(filterCardsByText([ep], text)).toEqual([]);
+        expect(
+            filterCardsByText([ep], 'Moonlit Harbour S04E10 airs today.', '', [], {
+                unnamedEpisodes: 'keep',
+            }),
+        ).toEqual([]);
+        expect(filterCardsByText([ep], '[Moonlit Harbour](ref:episode:ep-9) S04E09 airs.')).toEqual(
+            [ep],
+        );
     });
 
     it('matches an episode card by its episode ref', () => {
@@ -375,5 +400,23 @@ describe('filterCardsByText: a short title inside a longer mentioned title', () 
     it('counts the shorter title when it is also written on its own', () => {
         const text = 'Fullmetal Alchemist: Brotherhood is better than Fullmetal Alchemist.';
         expect(filterCardsByText([plain, brotherhood], text)).toEqual([brotherhood, plain]);
+    });
+});
+
+describe('likeTitle', () => {
+    it('finds the title after wie / like and cuts a following clause', () => {
+        expect(likeTitle('Ein Anime wie Hunter x Hunter, den ich noch nicht kenne')).toBe(
+            'Hunter x Hunter',
+        );
+        expect(likeTitle('Something like Quiet Silo that I have not seen')).toBe('Quiet Silo');
+        expect(likeTitle('Ein Film wie Lamp Keepers den ich nicht kenne')).toBe('Lamp Keepers');
+        expect(likeTitle('Serien ähnlich wie Paw Pals?')).toBe('Paw Pals');
+    });
+    it('names nothing for ordinary questions', () => {
+        expect(likeTitle('Wie viele Folgen hat Paw Pals?')).toBeNull();
+        expect(likeTitle('Wie ist das Wetter')).toBeNull();
+        expect(likeTitle('Something like a funny comedy')).toBeNull();
+        expect(similarToHint('What is new?')).toBeNull();
+        expect(similarToHint('Anime like Paw Pals')).toContain('similar_to');
     });
 });

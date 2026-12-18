@@ -159,5 +159,66 @@ describe('repairRefLinks: links whose ref belongs to another title', () => {
         it('unlinks a link that fits no result', () => {
             expect(repairRefLinks(`[Tulsa Reign](ref:${EP})`, episodes)).toBe('Tulsa Reign');
         });
+
+        describe('code or title after the link names another episode', () => {
+            const EP3 = 'episode:6c2493b8-2222-4ad4-9b6b-607f2c183759';
+            const base = new Map<string, unknown>([
+                [
+                    EP,
+                    {
+                        title: 'Moonlit Harbour',
+                        episode: { seasonNumber: 2, episodeNumber: 5, title: 'Lost at Sea' },
+                    },
+                ],
+            ]);
+            const withSibling = new Map(base).set(EP3, {
+                title: 'Moonlit Harbour',
+                episode: { seasonNumber: 2, episodeNumber: 6, title: 'Salt Wind' },
+            });
+
+            it('keeps the ref when the code and title match', () => {
+                const t = `[Moonlit Harbour](ref:${EP}) S02E05 "Lost at Sea" airs today`;
+                expect(repairRefLinks(t, base)).toBe(t);
+            });
+
+            it('re-points to the surfaced episode the code names', () => {
+                expect(
+                    repairRefLinks(
+                        `[Moonlit Harbour](ref:${EP}) S02E06 "Salt Wind" airs`,
+                        withSibling,
+                    ),
+                ).toBe(`[Moonlit Harbour](ref:${EP3}) S02E06 "Salt Wind" airs`);
+            });
+
+            it('re-points by the quoted title alone', () => {
+                expect(
+                    repairRefLinks(`[Moonlit Harbour](ref:${EP}): "Salt Wind" airs`, withSibling),
+                ).toBe(`[Moonlit Harbour](ref:${EP3}): "Salt Wind" airs`);
+            });
+
+            it('falls back to the series ref when the named episode is not surfaced', () => {
+                const rows = new Map(base).set('700:series', { title: 'Moonlit Harbour' });
+                expect(
+                    repairRefLinks(`[Moonlit Harbour](ref:${EP}) S02E09 "Exit Row" airs`, rows),
+                ).toBe('[Moonlit Harbour](ref:700:series) S02E09 "Exit Row" airs');
+            });
+
+            it('unlinks when neither the episode nor the series is surfaced', () => {
+                expect(
+                    repairRefLinks(`[Moonlit Harbour](ref:${EP}) S02E09 "Exit Row" airs`, base),
+                ).toBe('Moonlit Harbour S02E09 "Exit Row" airs');
+            });
+
+            it('reads a code inside the link text', () => {
+                expect(repairRefLinks(`[Moonlit Harbour S02E09](ref:${EP})`, base)).toBe(
+                    'Moonlit Harbour S02E09',
+                );
+            });
+
+            it('ignores a code that is further on in the sentence', () => {
+                const t = `[Moonlit Harbour](ref:${EP}) is back, and Other Show S02E09 too`;
+                expect(repairRefLinks(t, base)).toBe(t);
+            });
+        });
     });
 });

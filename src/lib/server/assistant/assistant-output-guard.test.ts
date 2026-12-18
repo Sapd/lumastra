@@ -230,6 +230,25 @@ describe('an English fragment the repair could not fix', () => {
         );
     });
 
+    it('drops a bare closer left behind by the cut offer', () => {
+        for (const closer of [
+            'Sag einfach Bescheid.',
+            'Sag Bescheid.',
+            'Just let me know.',
+            'Let me know.',
+        ]) {
+            expect(
+                dropEnglishSentences(
+                    `Es gibt nichts Passendes.\n\nContinue with Quiet Harbour, the vibe is dark. ${closer}`,
+                ),
+            ).toBe('Es gibt nichts Passendes.');
+        }
+    });
+
+    it('keeps a closer when nothing was dropped before it', () => {
+        expect(dropEnglishSentences('Es gibt nichts Passendes. Sag einfach Bescheid.')).toBeNull();
+    });
+
     it('keeps the text when the English sentence carries the only link', () => {
         expect(dropEnglishSentences('Continue with [Lamp Keepers](ref:1:series).')).toBeNull();
     });
