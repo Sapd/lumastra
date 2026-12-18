@@ -485,6 +485,28 @@ export async function listSeriesInProgress(
     return rows.map((r) => r.series_id);
 }
 
+/**
+ * Titles of the series the user has EPISODE-level progress in (see
+ * `listSeriesInProgress`), most recently watched first. A series that only has
+ * a series-level "watched" row (the January 2026 migration stamped some) has no
+ * episode progress and is not listed.
+ */
+export async function listSeriesInProgressTitles(
+    sql: postgres.Sql,
+    args: ListSeriesInProgressArgs,
+): Promise<string[]> {
+    const ids = await listSeriesInProgress(sql, args);
+    if (ids.length === 0) return [];
+    const rows = await sql<{ id: string; title: string }[]>`
+        SELECT id, title FROM media_items WHERE id IN ${sql(ids)}
+    `;
+    const byId = new Map(rows.map((r) => [r.id, r.title]));
+    return ids.flatMap((id) => {
+        const title = byId.get(id);
+        return title ? [title] : [];
+    });
+}
+
 export interface ListNextAiringArgs {
     userId: UserId;
     access: MediaAccessBoundary;

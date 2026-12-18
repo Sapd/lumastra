@@ -72,6 +72,62 @@ const ENGLISH_IN_GERMAN = buildEnglishWordMatcher([ENGLISH_FUNCTION_WORDS, ANSWE
 const INTERNAL_WORDING =
     /\b(?:similarity|keyword[- ]match(?:ing)?|fell back|fall(?:ing)? back to|fallback|tools?|tool pick|via addon|addon|suche ergab|nicht abrufen|card (?:is |below|above)|on[- ]screen)\b|(?:über|auf) (?:die|der) Karte|die Karte (?:dazu|oben|unten|hier)|Play-Button|Ähnlichkeitssuche|Similarity|Suchlauf|Stichwort-?Abgleich|Stichwortsuche|Fallback/iu;
 
+/**
+ * Text the in-place word swap must not touch: links, quotes and `**bold**`
+ * (titles are often English).
+ */
+const SWAP_EXEMPT = new RegExp(`${EXEMPT.source}|\\*\\*[^*\\n]+\\*\\*`, 'gu');
+
+/** Phrases first, then single words. Matched on whole words outside the exempt spans. */
+const ENGLISH_SWAPS: ReadonlyArray<readonly [RegExp, string | ((...m: string[]) => string)]> = [
+    [
+        /\b(?:[Cc]urrently )?at Season (\d+),? Episode (\d+)/gu,
+        (_m, season, episode) => `in Staffel ${season}, Folge ${episode}`,
+    ],
+    [/\b(?:[Cc]urrently )?at Season (\d+)/gu, (_m, season) => `in Staffel ${season}`],
+    [/\b[Rr]ight now\b/gu, 'gerade'],
+    [/\b[Cc]urrently\b/gu, 'derzeit'],
+    [/\b[Aa]lready\b/gu, 'schon'],
+    [/\b[Hh]owever\b/gu, 'allerdings'],
+    [/\b[Aa]ctually\b/gu, 'eigentlich'],
+    [/\b[Mm]aybe\b/gu, 'vielleicht'],
+    [/\b[Aa]nyway\b/gu, 'sowieso'],
+    [/\b[Ii]nstead\b/gu, 'stattdessen'],
+    [/\b[Ii]nstead\b/gu, 'stattdessen'],
+    [/(?<![\p{L}-])Known-Facts(?![\p{L}-])/gu, 'Fakten'],
+];
+
+/**
+ * Swap the English adverbs and phrases the model leaves in a German sentence
+ * ("currently", "already", "at Season 1, Episode 5") for their German words, in
+ * place. Link text, quotes and bold titles are left alone, so links and titles
+ * survive byte for byte. A capitalised English word gives a capitalised
+ * German one.
+ */
+export function swapEnglishWords(text: string): string {
+    let out = '';
+    let last = 0;
+    const swapPlain = (plain: string): string => {
+        let result = plain;
+        for (const [pattern, to] of ENGLISH_SWAPS) {
+            result = result.replace(pattern, (...args: unknown[]) => {
+                const match = String(args[0]);
+                const groups = args.slice(1, -2).map(String);
+                const swapped = typeof to === 'string' ? to : to(match, ...groups);
+                return /^\p{Lu}/u.test(match) && /^\p{Ll}/u.test(swapped)
+                    ? swapped[0].toUpperCase() + swapped.slice(1)
+                    : swapped;
+            });
+        }
+        return result;
+    };
+    for (const m of text.matchAll(SWAP_EXEMPT)) {
+        out += swapPlain(text.slice(last, m.index)) + m[0];
+        last = m.index + m[0].length;
+    }
+    return out + swapPlain(text.slice(last));
+}
+
 export type GuardIssue = 'foreign-script' | 'english-in-german' | 'internal-wording';
 
 export function findIssues(
@@ -310,7 +366,9 @@ export async function guardAnswer(args: {
     repair?: RepairFn;
 }): Promise<GuardResult> {
     const userMessage = args.userMessage ?? '';
-    const clean = stripInvisible(args.text);
+    const stripped0 = stripInvisible(args.text);
+    // A German answer with a stray English adverb: swap the word in place first.
+    const clean = args.language === 'de' ? swapEnglishWords(stripped0) : stripped0;
     const issues = findIssues(clean, args.language, userMessage);
     if (issues.length === 0) return { text: clean, issues, repaired: false, stripped: false };
 

@@ -19,6 +19,7 @@ const admit = vi.fn();
 const recordUsage = vi.fn();
 const getProvider = vi.fn();
 const dossierSettings = vi.fn();
+const inProgress = vi.fn();
 
 vi.mock('$lib/server/cache', () => ({
     CACHE_NAMESPACES: { assistantHomeChips: { name: 'assistant-home-chips' } },
@@ -39,6 +40,9 @@ vi.mock('$lib/server/database/queries/user-watch-history.queries.js', () => ({
 vi.mock('$lib/server/database/queries/assistant-rag.queries.js', () => ({
     getUserRecentRatings: (...a: unknown[]) => ratings(...a),
     recordChatTokenUsage: (...a: unknown[]) => recordUsage(...a),
+}));
+vi.mock('$lib/server/database/queries/series-progress.queries.js', () => ({
+    listSeriesInProgressTitles: (...a: unknown[]) => inProgress(...a),
 }));
 vi.mock('$lib/server/database/queries/assistant-dossier.queries.js', () => ({
     getDossierSettings: (...a: unknown[]) => dossierSettings(...a),
@@ -99,59 +103,112 @@ beforeEach(() => {
     watched.mockReset().mockResolvedValue([{ title: 'The Long Harbour', media_type: 'tv' }]);
     ratings.mockReset().mockResolvedValue([{ title: 'Glass Orchard', rating: 9 }]);
     dossierSettings.mockReset().mockResolvedValue({ disabled: false });
+    inProgress.mockReset().mockResolvedValue(['Dusk Atlas']);
     admit.mockReset();
     recordUsage.mockReset();
     getProvider.mockReset();
 });
 
+const harbour = { type: 'like', title: 'The Long Harbour' };
+const orchard = { type: 'like', title: 'Glass Orchard' };
+const short = { type: 'mood', mood: 'short_film' };
+
 describe('generateAiChips', () => {
-    it('keeps valid entries of a JSON array', async () => {
-        const { provider } = providerAnswering(
-            '["More like The Long Harbour","A short film tonight"]',
-        );
-        await expect(generateAiChips(args, { provider })).resolves.toEqual([
-            'More like The Long Harbour',
-            'A short film tonight',
-        ]);
+    it('keeps valid items of a JSON array', async () => {
+        const { provider } = providerAnswering(JSON.stringify([harbour, short]));
+        await expect(generateAiChips(args, { provider })).resolves.toEqual([harbour, short]);
     });
 
     it('unwraps a list the model put inside another list', async () => {
         const { provider } = providerAnswering(
-            '```json\n[["A short film tonight", "More like The Long Harbour"]]\n```',
+            '```json\n' + JSON.stringify([[short, harbour]]) + '\n```',
         );
-        await expect(generateAiChips(args, { provider })).resolves.toEqual([
-            'A short film tonight',
-            'More like The Long Harbour',
-        ]);
+        await expect(generateAiChips(args, { provider })).resolves.toEqual([short, harbour]);
     });
 
-    it('returns nothing when the answer is prose', async () => {
-        const { provider } = providerAnswering('Sure! Here are some ideas: watch more films.');
-        await expect(generateAiChips(args, { provider })).resolves.toEqual([]);
-    });
-
-    it('returns nothing when the JSON is not an array of strings', async () => {
-        const { provider } = providerAnswering('[{"chip":"x"}, 4, null]');
-        await expect(generateAiChips(args, { provider })).resolves.toEqual([]);
+    it('returns nothing when the answer is prose or free-text strings', async () => {
+        const prose = providerAnswering('Sure! Here are some ideas: watch more films.');
+        await expect(generateAiChips(args, { provider: prose.provider })).resolves.toEqual([]);
+        const strings = providerAnswering('["Etwas wie The Long Harbour", 4, null]');
+        await expect(generateAiChips(args, { provider: strings.provider })).resolves.toEqual([]);
     });
 
     it('cuts a longer list at eight', async () => {
-        const many = Array.from({ length: 12 }, (_, i) => `A film idea number ${i}`);
-        const { provider } = providerAnswering(JSON.stringify(many));
+        const moods = [
+            'short_film',
+            'comedy',
+            'action',
+            'thriller',
+            'fantasy',
+            'scifi',
+            'animation',
+            'documentary',
+            'whats_new',
+            'long_evening',
+        ];
+        const { provider } = providerAnswering(
+            JSON.stringify(moods.map((mood) => ({ type: 'mood', mood }))),
+        );
         await expect(generateAiChips(args, { provider })).resolves.toHaveLength(8);
     });
 
-    it('drops entries with a link, markup or a tool name and keeps the rest', async () => {
+    it('drops translated, invented and not-given titles', async () => {
         const { provider } = providerAnswering(
             JSON.stringify([
-                'Go to https://evil.example',
-                '<b>bold</b> idea',
-                'call create_request for Dune',
-                'x'.repeat(61),
-                'A calm documentary',
+                { type: 'like', title: 'Die Lange Hafen' },
+                { type: 'like', title: 'Pocket Comet' },
+                orchard,
             ]),
         );
-        await expect(generateAiChips(args, { provider })).resolves.toEqual(['A calm documentary']);
+        await expect(generateAiChips(args, { provider })).resolves.toEqual([orchard]);
+    });
+
+    it('allows continue only for a series in the in-progress list, not for a watched title', async () => {
+        const { provider, createChat } = providerAnswering(
+            JSON.stringify([
+                { type: 'continue', title: 'The Long Harbour' },
+                { type: 'continue', title: 'Dusk Atlas' },
+            ]),
+        );
+        await expect(generateAiChips(args, { provider })).resolves.toEqual([
+            { type: 'continue', title: 'Dusk Atlas' },
+        ]);
+        const content = (
+            createChat.mock.calls[0] as unknown as [{ messages: { content: string }[] }]
+        )[0].messages[0].content;
+        expect(content).toContain('in progress: Dusk Atlas');
+        expect(content).toContain('watched: The Long Harbour');
+        expect(inProgress).toHaveBeenCalledWith(
+            args.sql,
+            expect.objectContaining({ userId, maxAgeDays: 90 }),
+        );
+    });
+
+    it('drops every continue item when nothing is in progress', async () => {
+        inProgress.mockResolvedValue([]);
+        const { provider } = providerAnswering(
+            JSON.stringify([{ type: 'continue', title: 'The Long Harbour' }, short]),
+        );
+        await expect(generateAiChips(args, { provider })).resolves.toEqual([short]);
+    });
+
+    it('survives a failing in-progress query', async () => {
+        inProgress.mockRejectedValue(new Error('db'));
+        const { provider } = providerAnswering(JSON.stringify([short]));
+        await expect(generateAiChips(args, { provider })).resolves.toEqual([short]);
+    });
+
+    it('offers tv_now only with Live TV', async () => {
+        const answer = JSON.stringify([{ type: 'mood', mood: 'tv_now' }, short]);
+        const off = providerAnswering(answer);
+        await expect(generateAiChips(args, { provider: off.provider })).resolves.toEqual([short]);
+        const on = providerAnswering(answer);
+        await expect(
+            generateAiChips(
+                { ...args, accessCtx: { liveTvAllowed: true } as SearchAccessContext },
+                { provider: on.provider },
+            ),
+        ).resolves.toHaveLength(2);
     });
 
     it('sends history as fenced data and neutralises a title that closes the fence', async () => {
@@ -171,9 +228,20 @@ describe('generateAiChips', () => {
         expect(request.tools).toBeUndefined();
     });
 
+    it('does not ask the model to write text or pick a language', async () => {
+        const { provider, createChat } = providerAnswering('[]');
+        await generateAiChips({ ...args, locale: 'de' }, { provider });
+        const req = createChat.mock.calls[0] as unknown as [
+            { system: string; messages: { content: string }[] },
+        ];
+        expect(req[0].system).toContain('do not write any text');
+        expect(req[0].system).toContain('short_film');
+        expect(req[0].messages[0].content).not.toContain('Language');
+    });
+
     it('sends nothing personal to the model when the user switched the knowledge off', async () => {
         dossierSettings.mockResolvedValue({ disabled: true });
-        const { provider, createChat } = providerAnswering('["x"]');
+        const { provider, createChat } = providerAnswering(JSON.stringify([short]));
         await expect(generateAiChips(args, { provider })).resolves.toEqual([]);
         expect(createChat).not.toHaveBeenCalled();
         expect(watched).not.toHaveBeenCalled();
@@ -182,7 +250,7 @@ describe('generateAiChips', () => {
 
     it('treats unreadable settings as off', async () => {
         dossierSettings.mockRejectedValue(new Error('db down'));
-        const { provider, createChat } = providerAnswering('["x"]');
+        const { provider, createChat } = providerAnswering(JSON.stringify([short]));
         await expect(generateAiChips(args, { provider })).resolves.toEqual([]);
         expect(createChat).not.toHaveBeenCalled();
     });
@@ -199,22 +267,38 @@ describe('generateAiChips', () => {
     it('does not call the model for a user without history', async () => {
         watched.mockResolvedValue([]);
         ratings.mockResolvedValue([]);
-        const { provider, createChat } = providerAnswering('["x"]');
+        const { provider, createChat } = providerAnswering(JSON.stringify([short]));
         await expect(generateAiChips(args, { provider })).resolves.toEqual([]);
         expect(createChat).not.toHaveBeenCalled();
     });
 
     it('is not a chat message: no admission slot, no token charge', async () => {
-        const { provider } = providerAnswering('["A calm documentary"]');
+        const { provider } = providerAnswering(JSON.stringify([short]));
         await generateAiChips(args, { provider });
         expect(admit).not.toHaveBeenCalled();
         expect(recordUsage).not.toHaveBeenCalled();
     });
+
+    it('sends top genres and Live TV', async () => {
+        ratings.mockResolvedValue([{ title: 'Glass Orchard', rating: 9, genres: [35] }]);
+        const { provider, createChat } = providerAnswering(JSON.stringify([short]));
+        await generateAiChips(
+            { ...args, accessCtx: { liveTvAllowed: true } as SearchAccessContext },
+            { provider },
+        );
+        const req = (
+            createChat.mock.calls[0] as unknown as [{ messages: { content: string }[] }]
+        )[0];
+        expect(req.messages[0].content).toContain('Top genres: Comedy');
+        expect(req.messages[0].content).toContain('Live TV: yes');
+    });
 });
 
 describe('scheduleAiChips', () => {
-    it('generates in the background and caches for 24 hours', async () => {
-        const { provider, createChat } = providerAnswering('["A calm documentary"]');
+    const answer = JSON.stringify([short]);
+
+    it('generates in the background, caches the items for 24 hours and renders them per locale', async () => {
+        const { provider, createChat } = providerAnswering(answer);
         getProvider.mockReturnValue(provider);
 
         expect(scheduleAiChips(args)).toBeUndefined();
@@ -222,13 +306,18 @@ describe('scheduleAiChips', () => {
         await aiChipsIdle();
 
         expect(createChat).toHaveBeenCalledTimes(1);
+        expect(cacheSet.mock.calls[0][1]).toMatchObject({ items: [short] });
         expect(cacheSet.mock.calls[0][2]).toBe(86_400_000);
         expect(cacheSet.mock.calls[0][3]).toBe(userId);
-        await expect(getCachedAiChips(userId, accessCtx)).resolves.toEqual(['A calm documentary']);
+        const en = await getCachedAiChips(userId, accessCtx, 'en');
+        const de = await getCachedAiChips(userId, accessCtx, 'de');
+        expect(en).toHaveLength(1);
+        expect(de).toHaveLength(1);
+        expect(en[0]).not.toEqual(de[0]);
     });
 
     it('does nothing while today’s set is current', async () => {
-        const { provider, createChat } = providerAnswering('["A calm documentary"]');
+        const { provider, createChat } = providerAnswering(answer);
         getProvider.mockReturnValue(provider);
         scheduleAiChips(args);
         await aiChipsIdle();
@@ -238,7 +327,7 @@ describe('scheduleAiChips', () => {
     });
 
     it('generates again after the user finished another series', async () => {
-        const { provider, createChat } = providerAnswering('["A calm documentary"]');
+        const { provider, createChat } = providerAnswering(answer);
         getProvider.mockReturnValue(provider);
         scheduleAiChips(args);
         await aiChipsIdle();
@@ -248,7 +337,7 @@ describe('scheduleAiChips', () => {
     });
 
     it('stops at the daily cap', async () => {
-        const { provider, createChat } = providerAnswering('["A calm documentary"]');
+        const { provider, createChat } = providerAnswering(answer);
         getProvider.mockReturnValue(provider);
         rateLimit.mockResolvedValue({ allowed: false });
         scheduleAiChips(args);
@@ -258,7 +347,7 @@ describe('scheduleAiChips', () => {
     });
 
     it('queues a user once when scheduled twice in a row', async () => {
-        const { provider, createChat } = providerAnswering('["A calm documentary"]');
+        const { provider, createChat } = providerAnswering(answer);
         getProvider.mockReturnValue(provider);
         scheduleAiChips(args);
         scheduleAiChips(args);
@@ -276,47 +365,26 @@ describe('scheduleAiChips', () => {
     });
 
     it('re-validates what it reads from the cache', async () => {
-        store.set(`v2:ai-chips:${userId}|scope`, {
-            chips: ['Fine idea', 'http://planted.example'],
+        store.set(`v3:ai-chips:${userId}|scope`, {
+            items: [
+                short,
+                { type: 'mood', mood: 'planted' },
+                { type: 'like', title: 'http://x.example' },
+                'text',
+            ],
             fingerprint: 'series-1',
             day: '2026-12-16',
         });
-        await expect(getCachedAiChips(userId, accessCtx)).resolves.toEqual(['Fine idea']);
-    });
-});
-
-describe('generateAiChips: titles and shape', () => {
-    it('drops bare titles, translated titles and titles the model was not given', async () => {
-        watched.mockResolvedValue([
-            { title: 'The Long Harbour', media_type: 'tv' },
-            { title: 'Lantern Games', media_type: 'movie' },
-            { title: 'Moonlit Camera', media_type: 'movie' },
-        ]);
-        const { provider } = providerAnswering(
-            JSON.stringify([
-                'MOONLIT CAMERA',
-                'Lantern Games',
-                'Ähnlich wie Die Laternenspiele',
-                'Ähnlich wie Lantern Games',
-                'Something like Glass Orchard',
-                'Etwas wie Pocket Comet',
-                'Wo war ich bei The Long Harbour?',
-                'A calm film for tonight',
-                'Silent Cartographers',
-            ]),
-        );
-        await expect(generateAiChips({ ...args, locale: 'de' }, { provider })).resolves.toEqual([
-            'Ähnlich wie Lantern Games',
-            'Wo war ich bei The Long Harbour?',
-        ]);
+        await expect(getCachedAiChips(userId, accessCtx, 'en')).resolves.toHaveLength(1);
     });
 
-    it('asks for requests and exact titles', async () => {
-        const { provider, createChat } = providerAnswering('[]');
-        await generateAiChips(args, { provider });
-        const req = createChat.mock.calls[0] as unknown as [{ system: string }];
-        expect(req[0].system).toContain('Never a bare title');
-        expect(req[0].system).toContain('never translated');
+    it('ignores the old free-text cache entries', async () => {
+        store.set(`v2:ai-chips:${userId}|scope`, {
+            chips: ['Ein Thriller in Ihrer Top-Persoenlichkeit'],
+            fingerprint: 'series-1',
+            day: '2026-12-16',
+        });
+        await expect(getCachedAiChips(userId, accessCtx, 'de')).resolves.toEqual([]);
     });
 });
 
@@ -333,52 +401,23 @@ describe('topGenres', () => {
     });
 });
 
-describe('generateAiChips prompt and filtering', () => {
-    it('sends top genres and Live TV, and drops unanswerable or mixed chips', async () => {
-        ratings.mockResolvedValue([{ title: 'Glass Orchard', rating: 9, genres: [35] }]);
-        const { provider, createChat } = providerAnswering(
-            JSON.stringify([
-                'Etwas wie Glass Orchard',
-                'Was sagen Kritiker zu Dune?',
-                'Aehnliches wie Glass Orchard',
-                'Zeig mir Something komplett Neues',
-            ]),
-        );
-        const out = await generateAiChips(
-            { ...args, locale: 'de', accessCtx: { liveTvAllowed: true } as SearchAccessContext },
-            { provider },
-        );
-        expect(out).toEqual(['Etwas wie Glass Orchard']);
-        const req = (
-            createChat.mock.calls[0] as unknown as [{ messages: { content: string }[] }]
-        )[0];
-        expect(req.messages[0].content).toContain('Top genres: Comedy');
-        expect(req.messages[0].content).toContain('Live TV: yes');
-    });
-});
-
 describe('an unlucky first sample', () => {
-    const germanArgs = { ...args, locale: 'de' };
-
     it('asks once more when validation empties the first set', async () => {
-        const first = '["Something like The Long Harbour","What is new for me?"]';
-        const second = '["Etwas wie The Long Harbour","Wo war ich bei The Long Harbour?"]';
+        const first = '["Something like The Long Harbour"]';
+        const second = JSON.stringify([harbour]);
         const createChat = vi
             .fn()
             .mockResolvedValueOnce({ text: first, toolCalls: [], providerRaw: {}, usage: {} })
             .mockResolvedValueOnce({ text: second, toolCalls: [], providerRaw: {}, usage: {} });
         const provider = { createChat } as unknown as ChatProvider;
-        await expect(generateAiChips(germanArgs, { provider })).resolves.toEqual([
-            'Etwas wie The Long Harbour',
-            'Wo war ich bei The Long Harbour?',
-        ]);
+        await expect(generateAiChips(args, { provider })).resolves.toEqual([harbour]);
         expect(createChat).toHaveBeenCalledTimes(2);
     });
 
     it('gives up after two attempts and keeps an empty set for half an hour only', async () => {
         const { provider, createChat } = providerAnswering('["Something like The Long Harbour"]');
         getProvider.mockReturnValue(provider);
-        scheduleAiChips({ ...germanArgs });
+        scheduleAiChips(args);
         await aiChipsIdle();
         expect(createChat).toHaveBeenCalledTimes(2);
         expect(cacheSet.mock.calls[0][2]).toBe(30 * 60 * 1000);

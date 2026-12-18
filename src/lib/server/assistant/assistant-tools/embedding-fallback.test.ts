@@ -133,6 +133,23 @@ describe('similar_to without embeddings', () => {
         expect(d.keywordFallbackNote).toContain('not ranked by similarity');
     });
 
+    it('says the source title IS in the library and whether the user has seen it', async () => {
+        vi.mocked(searchMediaByTitle).mockResolvedValue([row('1', 'Fenwick', { watched: true })]);
+        vi.mocked(findMetadataCandidates).mockResolvedValue([
+            row('3', 'Quill', { genre_names: ['drama'], tag_names: ['heist'] }),
+        ] as never);
+        const d = JSON.parse(
+            (await similarToTool.execute({ title: 'Fenwick' }, ctx())).summaryForModel,
+        );
+        expect(d.similarTo).toBe('Fenwick');
+        expect(d.similarToInLibrary).toBe(true);
+        expect(d.similarToWatched).toBe(true);
+        // The user's own state is read with the title.
+        expect(vi.mocked(searchMediaByTitle).mock.calls.at(-1)?.[1]).toMatchObject({
+            userId: 'a1ce0000-0000-4000-a000-000000000000',
+        });
+    });
+
     it('lists well reviewed titles only when nothing shares anything, and says they are NOT similar', async () => {
         vi.mocked(searchMediaByTitle).mockResolvedValue([row('1', 'Fenwick')]);
         vi.mocked(findMetadataCandidates).mockResolvedValue([]);

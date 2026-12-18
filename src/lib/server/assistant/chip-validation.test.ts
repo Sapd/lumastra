@@ -4,9 +4,9 @@
 import { describe, it, expect } from 'vitest';
 import {
     CHIP_MAX_CHARS,
-    chipsAboutKnownTitles,
     sanitizeChipPart,
     validateChipText,
+    validateChipItems,
     validateChips,
 } from './chip-validation.js';
 
@@ -134,61 +134,125 @@ describe('sanitizeChipPart', () => {
     });
 });
 
-describe('chipsAboutKnownTitles', () => {
-    const titles = ['Quiet Silo', "Cooper's Camera", 'Haiyu!!', 'The Long Harbour'];
+describe('validateChipItems', () => {
+    const sources = {
+        likeTitles: ['Quiet Silo', "Cooper's Camera", 'Haiyu!!', 'The Long Harbour'],
+        continueTitles: ['Dusk Atlas'],
+        liveTv: false,
+    };
 
-    it('keeps requests that name a given title exactly, ignoring case and punctuation', () => {
+    it('keeps items that name a given title, ignoring case and punctuation, and uses the given spelling', () => {
         expect(
-            chipsAboutKnownTitles(
+            validateChipItems(
                 [
-                    'Something like Quiet Silo',
-                    'Wo war ich bei Haiyu??',
-                    'More like the long harbour',
+                    { type: 'like', title: 'quiet silo' },
+                    { type: 'like', title: 'Haiyu' },
+                    { type: 'continue', title: 'DUSK ATLAS' },
                 ],
-                titles,
+                8,
+                sources,
             ),
         ).toEqual([
-            'Something like Quiet Silo',
-            'Wo war ich bei Haiyu??',
-            'More like the long harbour',
+            { type: 'like', title: 'Quiet Silo' },
+            { type: 'like', title: 'Haiyu!!' },
+            { type: 'continue', title: 'Dusk Atlas' },
         ]);
     });
 
-    it('keeps a title followed by more words', () => {
-        expect(chipsAboutKnownTitles(['Something like Quiet Silo, but lighter'], titles)).toEqual([
-            'Something like Quiet Silo, but lighter',
-        ]);
-    });
-
-    it('drops a bare title, also in capitals', () => {
+    it('drops a translated, shortened or invented title', () => {
         expect(
-            chipsAboutKnownTitles(["Cooper's Camera", 'QUIET SILO', 'Dusk Atlas'], titles),
-        ).toEqual([]);
-    });
-
-    it('drops a translated, shortened or invented title in the title slot', () => {
-        expect(
-            chipsAboutKnownTitles(
-                ['Ähnlich wie Die Stille Silo', 'Something like Silo', 'Etwas wie Pocket Comet'],
-                titles,
+            validateChipItems(
+                [
+                    { type: 'like', title: 'Die Stille Silo' },
+                    { type: 'like', title: 'Silo' },
+                    { type: 'like', title: 'Pocket Comet' },
+                ],
+                8,
+                sources,
             ),
         ).toEqual([]);
     });
 
-    it('drops a continue chip for a title that is not exactly one of the given', () => {
+    it('allows continue only for a series with episode progress', () => {
         expect(
-            chipsAboutKnownTitles(['Continue Quiet Silo 3?', 'Continue Quiet Silo'], titles),
-        ).toEqual(['Continue Quiet Silo']);
+            validateChipItems(
+                [
+                    { type: 'continue', title: 'The Long Harbour' },
+                    { type: 'continue', title: 'Dusk Atlas' },
+                ],
+                8,
+                sources,
+            ),
+        ).toEqual([{ type: 'continue', title: 'Dusk Atlas' }]);
+        expect(
+            validateChipItems([{ type: 'continue', title: 'Dusk Atlas' }], 8, {
+                ...sources,
+                continueTitles: [],
+            }),
+        ).toEqual([]);
     });
 
-    it('keeps generic requests and questions', () => {
-        const chips = ['What is new in the library?', 'A film for two hours', 'Wie viel ist neu?'];
-        expect(chipsAboutKnownTitles(chips, titles)).toEqual(chips);
+    it('accepts moods from the fixed set and tv_now only with Live TV', () => {
+        const items = [
+            { type: 'mood', mood: 'short_film' },
+            { type: 'mood', mood: 'tv_now' },
+            { type: 'mood', mood: 'horror_gore' },
+            { type: 'mood' },
+        ];
+        expect(validateChipItems(items, 8, sources)).toEqual([
+            { type: 'mood', mood: 'short_film' },
+        ]);
+        expect(validateChipItems(items, 8, { ...sources, liveTv: true })).toEqual([
+            { type: 'mood', mood: 'short_film' },
+            { type: 'mood', mood: 'tv_now' },
+        ]);
     });
 
-    it('drops text that is neither a question nor a request', () => {
-        expect(chipsAboutKnownTitles(['Fantasy-Empfehlung aus der Bibliothek'], titles)).toEqual(
-            [],
+    it('drops free text, unknown types and non-objects', () => {
+        expect(
+            validateChipItems(
+                ['Etwas wie Quiet Silo', 4, null, ['x'], { type: 'text', title: 'Quiet Silo' }],
+                8,
+                sources,
+            ),
+        ).toEqual([]);
+        expect(validateChipItems('nope', 8, sources)).toEqual([]);
+    });
+
+    it('drops repeats, caps likes at three and the list at max', () => {
+        const likeItems = ['Quiet Silo', "Cooper's Camera", 'Haiyu', 'The Long Harbour'].map(
+            (title) => ({ type: 'like', title }),
         );
+        expect(
+            validateChipItems(
+                [
+                    { type: 'like', title: 'Quiet Silo' },
+                    { type: 'like', title: 'QUIET SILO' },
+                ],
+                8,
+                sources,
+            ),
+        ).toHaveLength(1);
+        expect(validateChipItems(likeItems, 8, sources)).toHaveLength(3);
+        expect(
+            validateChipItems(
+                [
+                    { type: 'mood', mood: 'comedy' },
+                    { type: 'mood', mood: 'action' },
+                    { type: 'mood', mood: 'thriller' },
+                ],
+                2,
+                sources,
+            ),
+        ).toHaveLength(2);
+    });
+
+    it('drops a title the chip cannot carry', () => {
+        expect(
+            validateChipItems([{ type: 'like', title: 'x'.repeat(80) }], 8, {
+                ...sources,
+                likeTitles: ['x'.repeat(80), 'See https://evil.example'],
+            }),
+        ).toEqual([]);
     });
 });

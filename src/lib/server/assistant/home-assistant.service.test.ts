@@ -227,6 +227,8 @@ describe('loadHomeAssistant: chips', () => {
             expect.objectContaining({ userId: user.userId, fingerprint: 'series-7', locale: 'de' }),
         );
         expect(buildHistoryChips).not.toHaveBeenCalled();
+        // The cached set is locale free; it is written in the request locale on the way out.
+        expect(getCachedAiChips).toHaveBeenCalledWith(user.userId, expect.anything(), 'de');
     });
 
     it('neither reads nor schedules AI chips unless ASSISTANT_AI_CHIPS is on', async () => {

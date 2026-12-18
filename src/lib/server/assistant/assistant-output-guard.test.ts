@@ -11,6 +11,7 @@ import {
     removeForeignScript,
     repairInstruction,
     stripInvisible,
+    swapEnglishWords,
 } from './assistant-output-guard.js';
 
 describe('stripInvisible', () => {
@@ -27,6 +28,11 @@ describe('findIssues', () => {
         ['Das ist ungewatchte, yet nicht gesehen.', 'english-in-german'],
         ['Das wäre much gezielter.', 'english-in-german'],
         ['Es seems passend.', 'english-in-german'],
+        ['Weitere Folgen gibt es currently nicht.', 'english-in-german'],
+        ['Du bist schon already da.', 'english-in-german'],
+        ['Das läuft right now im Fernsehen.', 'english-in-german'],
+        ['Du bist bei Dusk Atlas at Season 1, Episode 5.', 'english-in-german'],
+        ['Das geht über diese Known-Facts hinaus.', 'english-in-german'],
         ['Der Similarity-Suchlauf lief hier über gemeinsame Genres.', 'internal-wording'],
         ['Die Similarity-Suche fiel auf Stichwortsuche zurück.', 'internal-wording'],
         [
@@ -308,5 +314,70 @@ describe('pointing at the card or button', () => {
         );
         const en = 'Next is S4E1 "Lamp Keepers", 24 min, and the card for it is on screen.';
         expect(dropInternalSentences(en)).toBe('Next is S4E1 "Lamp Keepers", 24 min.');
+    });
+});
+
+describe('swapEnglishWords', () => {
+    it.each([
+        ['Weitere Folgen gibt es currently nicht.', 'Weitere Folgen gibt es derzeit nicht.'],
+        ['Currently läuft nichts Neues.', 'Derzeit läuft nichts Neues.'],
+        ['Das hast du already gesehen.', 'Das hast du schon gesehen.'],
+        ['Für Mystery instead: Cut Off.', 'Für Mystery stattdessen: Cut Off.'],
+        ['Für Mystery instead: Cut Off.', 'Für Mystery stattdessen: Cut Off.'],
+        ['Es läuft right now im TV.', 'Es läuft gerade im TV.'],
+        [
+            'Du bist bei Dusk Atlas currently at Season 1, Episode 5 stehen geblieben.',
+            'Du bist bei Dusk Atlas in Staffel 1, Folge 5 stehen geblieben.',
+        ],
+        ['Du bist at Season 2 stehen geblieben.', 'Du bist in Staffel 2 stehen geblieben.'],
+        ['Mehr gibt es, however, nicht.', 'Mehr gibt es, allerdings, nicht.'],
+        [
+            'Ich kann nichts nennen, das über diese Known-Facts hinausgeht.',
+            'Ich kann nichts nennen, das über diese Fakten hinausgeht.',
+        ],
+    ])('swaps %s', (from, to) => {
+        expect(swapEnglishWords(from)).toBe(to);
+    });
+
+    it('never touches link text, quotes or bold titles', () => {
+        const text =
+            'Ich empfehle [Currently Already](ref:series:1), „Right now at Season 2“, "currently" und **Maybe Anyway** currently.';
+        expect(swapEnglishWords(text)).toBe(
+            'Ich empfehle [Currently Already](ref:series:1), „Right now at Season 2“, "currently" und **Maybe Anyway** derzeit.',
+        );
+    });
+
+    it('does not touch words that are only part of a longer word', () => {
+        const text = 'Der Alreadyville-Marathon läuft.';
+        expect(swapEnglishWords(text)).toBe(text);
+    });
+});
+
+describe('guardAnswer swaps single English words without a repair call', () => {
+    it('fixes "currently" in place, keeping links and titles', async () => {
+        const repair = vi.fn();
+        const text =
+            'Bei [Dusk Atlas](ref:episode:a1) gibt es currently nichts Neues, aber **Quiet Silo** läuft.';
+        const r = await guardAnswer({ text, language: 'de', repair });
+        expect(r.text).toBe(
+            'Bei [Dusk Atlas](ref:episode:a1) gibt es derzeit nichts Neues, aber **Quiet Silo** läuft.',
+        );
+        expect(repair).not.toHaveBeenCalled();
+        expect(findIssues(r.text, 'de')).toEqual([]);
+    });
+
+    it('turns "currently at Season 1, Episode 5" into German', async () => {
+        const r = await guardAnswer({
+            text: 'Du bist bei [Dusk Atlas](ref:series:a1) currently at Season 1, Episode 5, „The Road“ stehen geblieben.',
+            language: 'de',
+        });
+        expect(r.text).toBe(
+            'Du bist bei [Dusk Atlas](ref:series:a1) in Staffel 1, Folge 5, „The Road“ stehen geblieben.',
+        );
+    });
+
+    it('leaves an English answer alone', async () => {
+        const text = 'You are currently at Season 1, Episode 5.';
+        expect((await guardAnswer({ text, language: 'en' })).text).toBe(text);
     });
 });

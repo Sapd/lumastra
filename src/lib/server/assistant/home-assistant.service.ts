@@ -126,7 +126,9 @@ export async function loadHomeAssistant(
         // AI-written chips are an opt-in of their own: they cost model calls
         // that no user budget accounts for.
         const aiChipsEnabled = config.ASSISTANT_AI_CHIPS === true;
-        const aiChips = aiChipsEnabled ? await getCachedAiChips(user.userId, accessCtx) : [];
+        const aiChips = aiChipsEnabled
+            ? await getCachedAiChips(user.userId, accessCtx, locale)
+            : [];
         if (aiChipsEnabled && cached) {
             // Only once the fingerprint is known: scheduling with a guess would
             // spend a generation on a set that is thrown away a moment later.

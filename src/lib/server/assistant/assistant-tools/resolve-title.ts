@@ -146,6 +146,8 @@ export async function resolveTitleForRead(
         year: args.year,
         limit: CANDIDATE_LIMIT,
         access: searchAccessBoundary(ctx.accessCtx),
+        // The row carries the caller's watched state: a read can say "you have seen it".
+        userId: ctx.userId,
     });
     const kinds = rows.map((row) => (row.media_id ? matchReadTitle(row, args.title) : null));
     const matches = rows.filter((_, i) => kinds[i] !== null);

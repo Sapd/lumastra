@@ -98,6 +98,46 @@ describe('search_media: exactNameMatch', () => {
     });
 });
 
+describe('search_media: the named title a filter removed', () => {
+    it('says a watched title IS in the library when watched:false removed it', async () => {
+        vi.mocked(searchLibraryTool.execute).mockResolvedValue(
+            found(row('Harrow Hunt', { watched: true }), row('Quill Hunt', { watched: false })),
+        );
+        const result = await searchMediaTool.execute(
+            { query: 'Harrow Hunt', watched: false },
+            assistantTestCtx(),
+        );
+        const d = JSON.parse(result.summaryForModel);
+        expect(d.results.map((r: { title: string }) => r.title)).toEqual(['Quill Hunt']);
+        expect(d.namedTitleInLibrary).toEqual([
+            { title: 'Harrow Hunt', mediaType: 'series', watched: true },
+        ]);
+        expect(d.namedTitleNote).toContain('IS in the library');
+        expect(d.exactNameMatch).toBeUndefined();
+    });
+
+    it('does not call an emptied result "no matching titles in the library"', async () => {
+        vi.mocked(searchLibraryTool.execute).mockResolvedValue(
+            found(row('Harrow Hunt', { watched: true })),
+        );
+        const result = await searchMediaTool.execute(
+            { query: 'Harrow Hunt', watched: false },
+            assistantTestCtx(),
+        );
+        const d = JSON.parse(result.summaryForModel);
+        expect(d.results).toEqual([]);
+        expect(d.note).toContain('removed by them');
+        expect(d.note).not.toContain('No matching titles in the accessible library');
+        expect(d.namedTitleInLibrary).toHaveLength(1);
+    });
+
+    it('adds nothing when no filter removed the named title', async () => {
+        vi.mocked(searchLibraryTool.execute).mockResolvedValue(found(row('Harrow Hunt')));
+        const result = await searchMediaTool.execute({ query: 'Harrow Hunt' }, assistantTestCtx());
+        expect(JSON.parse(result.summaryForModel).namedTitleInLibrary).toBeUndefined();
+    });
+});
+
 describe('check_availability: exactNameMatch', () => {
     it('flags an empty lookup as not in the library', async () => {
         vi.mocked(searchMediaByTitle).mockResolvedValue([]);

@@ -140,11 +140,11 @@ export function validateChips(raw: unknown, max: number, language?: AnswerLangua
 }
 
 // ---------------------------------------------------------------------------
-// Chips written by the model about the user's own titles
+// Chips picked by the model as structured items
 // ---------------------------------------------------------------------------
 
 /** Lower case, no accents or punctuation: "Hunger Games!" and "hunger games" are one name. */
-function foldName(text: string): string {
+export function foldName(text: string): string {
     return text
         .normalize('NFKD')
         .replace(/\p{M}+/gu, '')
@@ -153,69 +153,100 @@ function foldName(text: string): string {
         .trim();
 }
 
-/**
- * First words of a request or question, English and German. A chip that does
- * not end in "?" must open with one of them: "Cooper's Camera" is a title,
- * not something to click.
- */
-const REQUEST_STARTERS = new Set(
-    // Folded like the chip's first word ("ähnlich" is "ahnlich" there).
-    (
-        'something anything a an any some more another what whats where which who whom how is are do does ' +
-        'can could show find pick give play recommend suggest surprise new short quick continue resume ' +
-        'whats similar like tonight movies films series shows episodes ' +
-        'etwas ein eine einen einem irgendwas was wo welche welcher welches wer wie ist sind gibt gibts ' +
-        'kann zeig zeige finde such suche empfiehl empfehle überrasch ueberrasch neues neue neu mehr ' +
-        'weiter kurz kurze kurzer ähnlich ähnliches aehnlich noch spiel filme serien folgen'
-    )
-        .split(' ')
-        .map(foldName),
-);
+/** The fixed set of moods the model may pick; the wording lives in the message files. */
+export const AI_CHIP_MOODS = [
+    'short_film',
+    'comedy',
+    'action',
+    'thriller',
+    'fantasy',
+    'scifi',
+    'animation',
+    'documentary',
+    'whats_new',
+    'tv_now',
+    'long_evening',
+] as const;
+export type AiChipMood = (typeof AI_CHIP_MOODS)[number];
 
 /**
- * Chip wording that is followed by a title. The tail must be one of the
- * user's titles: the model translates and invents ("Ähnlich wie Die Hungrigen
- * und die Schar" for The Hunger Games).
+ * What the model picks. The text of the chip is never the model's: it is
+ * rendered from a template in the reader's locale, so one cached set serves
+ * every locale and no sentence can be broken German.
  */
-const TITLE_FRAMES: readonly RegExp[] = [
-    /(?:^|\s)(?:like|similar to)\s+(.+)$/iu,
-    /\s(?:wie|ähnlich wie|ähnliches wie|aehnlich wie|im stil von|aus der welt von)\s+(.+)$/iu,
-    /(?:^|\s)where was i (?:in|with|on)\s+(.+)$/iu,
-    /(?:^|\s)wo war ich (?:bei|in)\s+(.+)$/iu,
-    /^(?:continue|resume|weiter mit)\s+(.+)$/iu,
-];
+export type AiChipItem =
+    | { type: 'like'; title: string }
+    | { type: 'continue'; title: string }
+    | { type: 'mood'; mood: AiChipMood };
+
+const LIKE_MAX = 3;
+const CONTINUE_MAX = 2;
+
+export interface AiChipItemSources {
+    /** Titles the user watched or rated: the only titles a `like` may name. */
+    likeTitles: readonly string[];
+    /** Series with episode-level progress: the only titles a `continue` may name. */
+    continueTitles: readonly string[];
+    liveTv: boolean;
+}
 
 /**
- * The text starts with the folded name, on a word edge. A number right after
- * it makes it another title ("Quiet Silo 3" is not "Quiet Silo").
+ * The valid items of a model answer, in order, at most `max`. Dropped, never
+ * repaired:
+ * - an unknown type or mood, `tv_now` without Live TV,
+ * - a title that is not exactly (folded) one of the given titles of its list,
+ * - a title the chip text cannot carry (control characters, links, too long),
+ * - repeats; at most three `like` and two `continue`.
+ * The title of a kept item is the given one, not the model's spelling.
  */
-const startsWithName = (folded: string, name: string): boolean =>
-    folded === name ||
-    (folded.startsWith(`${name} `) && !/^\d/.test(folded.slice(name.length + 1)));
-
-/**
- * The chips that are requests or questions and name only titles from `titles`
- * (the exact titles the model was given). Dropped, never repaired:
- * - a bare title ("Cooper's Camera", or any text that is not a request),
- * - a chip whose title slot holds a translated, shortened or invented title.
- * Order is kept.
- */
-export function chipsAboutKnownTitles(
-    chips: readonly string[],
-    titles: readonly string[],
-): string[] {
-    const names = titles.map(foldName).filter((name) => name.length > 0);
-    return chips.filter((chip) => {
-        const folded = foldName(chip);
-        if (names.includes(folded)) return false;
-        const first = folded.split(' ')[0] ?? '';
-        if (!chip.trim().endsWith('?') && !REQUEST_STARTERS.has(first)) return false;
-        for (const frame of TITLE_FRAMES) {
-            const tail = frame.exec(chip.trim().replace(/[?!.]+$/u, ''))?.[1];
-            if (tail === undefined) continue;
-            const foldedTail = foldName(tail);
-            return names.some((name) => startsWithName(foldedTail, name));
+export function validateChipItems(
+    raw: unknown,
+    max: number,
+    sources: AiChipItemSources,
+): AiChipItem[] {
+    if (!Array.isArray(raw)) return [];
+    const canonical = (list: readonly string[]): Map<string, string> => {
+        const map = new Map<string, string>();
+        for (const title of list) {
+            const part = sanitizeChipPart(title);
+            const key = foldName(title);
+            if (part && key && !map.has(key)) map.set(key, part);
         }
-        return true;
-    });
+        return map;
+    };
+    const likes = canonical(sources.likeTitles);
+    const continues = canonical(sources.continueTitles);
+    const out: AiChipItem[] = [];
+    const seen = new Set<string>();
+    let likeCount = 0;
+    let continueCount = 0;
+    for (const entry of raw) {
+        if (out.length >= max) break;
+        if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue;
+        const { type, title, mood } = entry as Record<string, unknown>;
+        let item: AiChipItem | null = null;
+        if (type === 'like' && typeof title === 'string' && likeCount < LIKE_MAX) {
+            const known = likes.get(foldName(title));
+            if (known) item = { type, title: known };
+        } else if (
+            type === 'continue' &&
+            typeof title === 'string' &&
+            continueCount < CONTINUE_MAX
+        ) {
+            const known = continues.get(foldName(title));
+            if (known) item = { type, title: known };
+        } else if (type === 'mood' && typeof mood === 'string') {
+            const known = AI_CHIP_MOODS.find((m) => m === mood);
+            if (known && (known !== 'tv_now' || sources.liveTv)) item = { type, mood: known };
+        }
+        if (!item) continue;
+        const key =
+            item.type === 'mood' ? `mood:${item.mood}` : `${item.type}:${foldName(item.title)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (item.type === 'like') likeCount++;
+        if (item.type === 'continue') continueCount++;
+        out.push(item);
+    }
+    return out;
 }

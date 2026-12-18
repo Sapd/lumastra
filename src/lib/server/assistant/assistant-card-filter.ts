@@ -24,6 +24,9 @@ export function refsInText(text: string): string[] {
     return refs;
 }
 
+/** Movie and series cards kept under an answer that names none of them. */
+const UNNAMED_TITLE_CARDS_MAX = 3;
+
 const REF_LINK_WITH_TEXT_RE = /\[([^\]\n]*)\]\(ref:([^)\s]+)\)/g;
 /** Titles shorter than this are too likely to be ordinary words to find in prose. */
 const TITLE_MENTION_MIN_CHARS = 4;
@@ -214,8 +217,8 @@ export function likeSubject(message: string): string | null {
 
 /**
  * `cards` reduced to the titles `text` names (linked, or written out), in text
- * order. With none named the cards stay as they are, except the title the user
- * asked "something like" about.
+ * order. With none named, up to three movie or series cards stay (tool order),
+ * except the title the user asked "something like" about.
  */
 export function filterCardsByText(
     cards: RecommendedMovie[],
@@ -260,10 +263,20 @@ export function filterCardsByText(
         }),
         subject,
     );
-    if (picked.length > 0) return withoutSubject(picked);
-    return withoutSubject(
-        options.unnamedEpisodes === 'drop' ? cards.filter((card) => !card.episode) : cards,
-    );
+    // The subject is dropped AFTER picking: its own name in the text ("Silo itself
+    // is watched") picks it, and a pick list that holds only the subject must
+    // fall through to "none named", not to "no cards".
+    const named = withoutSubject(picked);
+    if (named.length > 0) return named;
+    // The text names none of the cards ("the three I've shown"): the cards the
+    // tools surfaced still go under it, but a wall of them does not. Movies and
+    // series are capped at three, in tool order; an episode card stays only
+    // where the caller keeps unnamed episodes, as before.
+    let titles = 0;
+    return withoutSubject(cards).filter((card) => {
+        if (card.episode) return options.unnamedEpisodes !== 'drop';
+        return titles++ < UNNAMED_TITLE_CARDS_MAX;
+    });
 }
 
 /**

@@ -49,6 +49,12 @@ const NOTHING_HAPPENED = 'Nothing was searched.';
 /** Candidates fetched per wanted title, so unwatched ones can move up without emptying the list. */
 const POOL_FACTOR = 3;
 const POOL_MAX = 60;
+/** The source title itself: it is never in the list, so say it IS in the library and whether it was seen. */
+const sourceFields = (source: AssistantMovieRow): Record<string, unknown> => ({
+    similarTo: source.title,
+    similarToInLibrary: true,
+    similarToWatched: Boolean(source.watched),
+});
 const WATCHED_NOTE =
     'Unwatched titles are listed first; "watched": true marks ones the user has already seen. Offer unwatched ones as new picks.';
 
@@ -132,7 +138,7 @@ function present(
     const media = unwatchedFirst(withinRuntime(rows, maxRuntimeMinutes), limit);
     const summary = JSON.parse(summarizeMediaForModel(media, limit)) as Record<string, unknown>;
     const result: AssistantToolExecuteResult = {
-        summaryForModel: JSON.stringify({ similarTo: source.title, ...summary }),
+        summaryForModel: JSON.stringify({ ...sourceFields(source), ...summary }),
         media,
     };
     return media.some((m) => m.watched)
@@ -182,7 +188,7 @@ async function metadataFallback(
         return markKeywordFallback(
             {
                 summaryForModel: JSON.stringify({
-                    similarTo: source.title,
+                    ...sourceFields(source),
                     ...summary,
                     ...(media.some((m) => m.watched) ? { note: WATCHED_NOTE } : {}),
                 }),
@@ -201,7 +207,7 @@ async function metadataFallback(
     ).slice(0, limit);
     const summary = JSON.parse(summarizeMediaForModel(media, limit)) as Record<string, unknown>;
     return markKeywordFallback(
-        { summaryForModel: JSON.stringify({ similarTo: source.title, ...summary }), media },
+        { summaryForModel: JSON.stringify({ ...sourceFields(source), ...summary }), media },
         `no genre or theme match was possible: these are well reviewed titles, NOT similar ones; say so`,
     );
 }

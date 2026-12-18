@@ -1150,7 +1150,7 @@ async function runAdmittedAssistant(
             ? `\n- Another household member's history (get_history kind "shared", search_media unwatchedBy) is only returned when they share it. An empty result is deliberately ambiguous: never say whether they opted out, do not exist, or watched nothing.`
             : '';
         const uiGuidance = uiToolsEnabled
-            ? `\n- When you recommend or list titles, call show_cards with their refs AFTER the tool that returned them, best first, and write your answer IN THE SAME MESSAGE as that call. Keep it to a sentence or two: the user sees real cards with buttons.`
+            ? `\n- When you recommend or list titles, call show_cards with their refs AFTER the tool that returned them, best first, and write your answer IN THE SAME MESSAGE as that call. Name every pick by title, never "the ones shown", in a sentence or two: the user sees real cards with buttons.`
             : '';
         const writeGuidance = writeActionsEnabled
             ? `

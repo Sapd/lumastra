@@ -180,6 +180,12 @@ describe('resolveTitleForRead', () => {
         expect(params.access.library).toEqual({ kind: 'denyGroups', ids: ['g1'] });
     });
 
+    it('reads the watched state of the caller with the title', async () => {
+        vi.mocked(searchMediaByTitle).mockResolvedValue([]);
+        await resolveTitleForRead(makeCtx(), { title: 'Fenwick' });
+        expect(vi.mocked(searchMediaByTitle).mock.calls[0][1].userId).toBe(ALICE);
+    });
+
     it('picks one of two same-named works instead of refusing, preferring the asked type', async () => {
         vi.mocked(searchMediaByTitle).mockResolvedValue([
             row({ media_id: 'film', title: 'Fenwick', media_type: 'movie' }),

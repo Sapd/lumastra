@@ -85,6 +85,15 @@ export const ANSWER_ENGLISH_EXTRAS: readonly string[] = [
     'will',
     'season',
     'episodes?',
+    // Adverbs and phrases the model drops into German sentences; `swapEnglishWords`
+    // in the output guard fixes the common ones in place.
+    '[Cc]urrently',
+    '[Aa]lready',
+    '[Rr]ight\\s+now',
+    'at\\s+(?:Season|Episode)\\s+\\d+',
+    'Known-Facts',
+    '[Ii]nstead',
+    '[Ii]nstead',
 ];
 
 /** Extras of the chip guard, words: English function words (lower case only: "The" starts a title). */

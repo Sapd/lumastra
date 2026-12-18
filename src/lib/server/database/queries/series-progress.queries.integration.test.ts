@@ -27,6 +27,7 @@ import {
     listSeriesFollow,
     listSeriesFollowStats,
     listSeriesInProgress,
+    listSeriesInProgressTitles,
     findSeriesEpisode,
     resolveSeriesProgress,
 } from './series-progress.queries.js';
@@ -480,6 +481,15 @@ describe('series-progress queries (integration)', () => {
             limit: 5,
         });
         expect(ids).toEqual([b.seriesId, a.seriesId]);
+        // The titles, same order: a series with a series-level row only (no episode) is not listed.
+        expect(
+            await listSeriesInProgressTitles(sql, {
+                userId,
+                access: unrestrictedAccess(),
+                maxAgeDays: 90,
+                limit: 5,
+            }),
+        ).toEqual(['Newer Harbour', 'Older Harbour']);
 
         const groupId = crypto.randomUUID();
         await placeInGroup([b.ids.get('1-2')!], groupId);

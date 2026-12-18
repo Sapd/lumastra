@@ -178,7 +178,12 @@ async function candidateSearch(
         ...resultCounts(media.length, limit),
         results: media.map(compactMediaSummary),
     };
-    if (media.length === 0) summary.note = 'No matching titles in the accessible library.';
+    if (media.length === 0) {
+        summary.note =
+            filters.length > 0 && candidates.length > 0
+                ? `No title passes the filters (${candidates.length} matches were removed by them). That does NOT mean the library lacks them.`
+                : 'No matching titles in the accessible library.';
+    }
     // The similarity search was down and the backend answered from keywords.
     const foundSummary = parseSummary(found);
     if (foundSummary && typeof foundSummary === 'object') {
@@ -189,6 +194,21 @@ async function candidateSearch(
     // Was the title the user NAMED found? Only a text query is a name.
     if (source === 'query' && args.query)
         Object.assign(summary, nameMatchFields(args.query, candidates, ctx));
+    // The title the user NAMED can be the very row a filter removed: "an anime like
+    // X that I have not seen" with watched:false drops X itself. Say it IS here.
+    if (source === 'query' && args.query && filters.length > 0) {
+        const inLibrary = candidates
+            .filter((row) => !media.includes(row) && titleMatchesName(args.query!, row))
+            .slice(0, 3);
+        if (inLibrary.length > 0) {
+            summary.namedTitleInLibrary = inLibrary.map((row) => ({
+                title: row.title,
+                mediaType: toMediaSummary(row).mediaType,
+                watched: Boolean(row.watched),
+            }));
+            summary.namedTitleNote = `"${untrustedInline(args.query, 80)}" IS in the library (listed above); the filters only removed it from "results". Never say it is missing: say it is there and, when watched is true, that the user has seen it.`;
+        }
+    }
     if (filters.length > 0) {
         summary.filtersApplied = filters.map((f) => f.name);
         summary.filterNote = `The filters were applied to the ${candidates.length} best ${source} matches, not to the whole library. If too few are left, search again with filters only (no ${source}).`;

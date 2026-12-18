@@ -103,6 +103,57 @@ describe('filterCardsByText', () => {
         expect(filterCardsByText([silo, paw], 'You are on episode 4.')).toEqual([silo, paw]);
     });
 
+    it('keeps up to three surfaced cards when the text only says "the ones shown" and links just the asked title', () => {
+        const asked = card('Hollow Silo', '99', 'series');
+        const text =
+            "The closest options are the three I've shown. [Hollow Silo](ref:99:series) itself is already watched.";
+        expect(
+            filterCardsByText(
+                [paw, empress, lamp, silo],
+                text,
+                'Something like Hollow Silo that I have not seen',
+                [asked],
+            ),
+        ).toEqual([paw, empress, lamp]);
+    });
+
+    it('does not show the asked title when it is the only one the text names', () => {
+        const asked = card('Hollow Silo', '99', 'series');
+        expect(
+            filterCardsByText(
+                [asked],
+                '[Hollow Silo](ref:99:series) is watched.',
+                'Something like Hollow Silo',
+            ),
+        ).toEqual([]);
+    });
+
+    it('caps unnamed movie and series cards at three but keeps unnamed episode cards the caller keeps', () => {
+        const episode = {
+            ...card('Paw Pals S01E02: Pilot', '22', 'series'),
+            episode: {
+                id: 'ep-1',
+                seriesTitle: 'Paw Pals',
+                seasonNumber: 1,
+                episodeNumber: 2,
+                title: 'Pilot',
+            },
+        } as RecommendedMovie;
+        const four = [silo, paw, empress, lamp];
+        expect(filterCardsByText(four, 'Nothing named here.')).toEqual([silo, paw, empress]);
+        expect(filterCardsByText([episode, ...four], 'Nothing named here.')).toEqual([
+            episode,
+            silo,
+            paw,
+            empress,
+        ]);
+        expect(
+            filterCardsByText([episode, ...four], 'Nothing named here.', '', [], {
+                unnamedEpisodes: 'drop',
+            }),
+        ).toEqual([silo, paw, empress]);
+    });
+
     it('takes a linked title from the pool when show_cards did not include it', () => {
         expect(filterCardsByText([silo], '[Lamp Keepers](ref:44:movie)', '', [lamp])).toEqual([
             lamp,
