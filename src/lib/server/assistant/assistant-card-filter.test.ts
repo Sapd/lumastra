@@ -420,3 +420,71 @@ describe('likeTitle', () => {
         expect(similarToHint('Anime like Paw Pals')).toContain('similar_to');
     });
 });
+
+describe('filterCardsByText: a linked title with the subject name', () => {
+    const original = card('Moonrise Voyage', '71', 'series');
+    const docu = card('Behind Moonrise Voyage', '72', 'movie');
+    const unrelated = card('Pond Notes', '73', 'movie');
+    const message = 'Etwas wie Moonrise Voyage, das ich noch nicht kenne';
+    const text =
+        'Als Klassiker [Moonrise Voyage](ref:71:series), dazu [Behind Moonrise Voyage](ref:72:movie).';
+
+    it('keeps the card of an unseen title the answer links, though it shares the subject name', () => {
+        const unseenIds = new Set(['uuid-71', 'uuid-72']);
+        expect(
+            filterCardsByText([unrelated, docu, original], text, message, [], { unseenIds }),
+        ).toEqual([original, docu]);
+    });
+
+    it('still drops the subject when the user has seen it', () => {
+        const unseenIds = new Set(['uuid-72']);
+        expect(
+            filterCardsByText([unrelated, docu, original], text, message, [], { unseenIds }),
+        ).toEqual([docu]);
+    });
+
+    it('drops cards the text does not name once it names others', () => {
+        const unseenIds = new Set(['uuid-71', 'uuid-72', 'uuid-73']);
+        expect(
+            filterCardsByText([unrelated, docu, original], text, message, [], { unseenIds }).map(
+                (c) => c.title,
+            ),
+        ).toEqual(['Moonrise Voyage', 'Behind Moonrise Voyage']);
+    });
+});
+
+describe('filterCardsByText: a series named again with another episode code', () => {
+    function ep(series: string, ext: string, season: number, num: number, title: string) {
+        return {
+            ...card(`${series} S${season}E${num}: ${title}`, ext, 'series'),
+            actionUrl: `/watch/ep-${ext}-${season}-${num}`,
+            episode: {
+                id: `ep-${ext}-${season}-${num}`,
+                seriesTitle: series,
+                seasonNumber: season,
+                episodeNumber: num,
+                title,
+            },
+        } as RecommendedMovie;
+    }
+    const keep = { unnamedEpisodes: 'drop' } as const;
+
+    it('keeps a linked episode when the text later announces a later one of the same series', () => {
+        const e3 = ep('Lantern Hall', '81', 6, 3, 'Frost');
+        const text =
+            'Neu: [Lantern Hall](ref:episode:ep-81-6-3), Staffel 6 Folge 3. Bald: Lantern Hall (S06E05, "Thaw").';
+        expect(filterCardsByText([e3], text, '', [], keep)).toEqual([e3]);
+    });
+
+    it('accepts any of several codes listed after the series name', () => {
+        const e3 = ep('Lantern Hall', '81', 6, 3, 'Frost');
+        const e4 = ep('Lantern Hall', '81', 6, 4, 'Ice');
+        const text = 'Lantern Hall S06E03 und S06E04 sind neu.';
+        expect(filterCardsByText([e3, e4], text, '', [], keep)).toEqual([e3, e4]);
+    });
+
+    it('still drops an unlinked card whose code the text contradicts', () => {
+        const e12 = ep('Lantern Hall', '81', 4, 12, 'Frost');
+        expect(filterCardsByText([e12], 'Lantern Hall S04E10 läuft.', '', [], keep)).toEqual([]);
+    });
+});

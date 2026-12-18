@@ -70,7 +70,7 @@ const ENGLISH_IN_GERMAN = buildEnglishWordMatcher([ENGLISH_FUNCTION_WORDS, ANSWE
  * Umlaut words sit outside `\b`, which does not treat "Ä" as a letter.
  */
 const INTERNAL_WORDING =
-    /\b(?:similarity|keyword[- ]match(?:ing)?|fell back|fall(?:ing)? back to|fallback|tools?|tool pick|via addon|addon|suche ergab|nicht abrufen|card (?:is |below|above)|on[- ]screen)\b|(?:über|auf) (?:die|der) Karte|die Karte (?:dazu|oben|unten|hier)|Play-Button|Ähnlichkeitssuche|Similarity|Suchlauf|Stichwort-?Abgleich|Stichwortsuche|Fallback/iu;
+    /\b(?:similarity|keyword[- ]match(?:ing)?|fell back|fall(?:ing)? back to|fallback|tools?|tool pick|via addon|addon|suche ergab|(?:suche|abfrage) (?:lief|lieferte|schlug)|nicht abrufen|the (?:\w+[- ])?filter|filter (?:ran|failed|returned|did(?:n't| not))|card (?:is |below|above)|on[- ]screen)\b|(?:über|auf) (?:die|der) Karte|die Karte (?:dazu|oben|unten|hier)|Play-Button|Ähnlichkeitssuche|Similarity|Suchlauf|Stichwort-?Abgleich|Stichwortsuche|Fallback|(?<![\p{L}\p{N}])[\p{L}/-]*filter (?:lief|ergab|griff|fand|lieferte|schlug|war)/iu;
 
 /**
  * Text the in-place word swap must not touch: links, quotes and `**bold**`

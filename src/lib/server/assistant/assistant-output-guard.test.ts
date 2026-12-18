@@ -43,6 +43,8 @@ describe('findIssues', () => {
         ['Dafür nehme ich das Tool für Serien.', 'internal-wording'],
         ['Die Ähnlichkeitssuche liefert gemeinsame Genres.', 'internal-wording'],
         ['Hier greift der Fallback auf die Übersicht.', 'internal-wording'],
+        ['Der Mood-Krimi-/Wüsten-Filter lief leider nicht mit.', 'internal-wording'],
+        ['Die Suche lieferte nichts Passendes.', 'internal-wording'],
     ])('flags %s', (text, issue) => {
         expect(findIssues(text, 'de')).toContain(issue);
     });
@@ -52,6 +54,9 @@ describe('findIssues', () => {
             'internal-wording',
         );
         expect(findIssues('FOX (via addon) has it.', 'en')).toContain('internal-wording');
+        expect(findIssues('The mood filter failed, so these are top rated.', 'en')).toContain(
+            'internal-wording',
+        );
     });
 
     it('leaves link titles, quoted titles and clean German alone', () => {

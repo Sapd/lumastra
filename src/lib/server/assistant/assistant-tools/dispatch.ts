@@ -33,7 +33,12 @@ import { buildNeutralToolDefs } from './to-openai-schema.js';
 import { escapeFenceDelimiters, fenceUntrusted } from './untrusted-text.js';
 import type { AssistantUiBlock } from '../../../schemas/assistant-ui.js';
 import { mediaRef } from './write-result.js';
-import { episodePosition, likeSubject, mentionedInTextOrder } from '../assistant-card-filter.js';
+import {
+    episodePosition,
+    likeSubject,
+    likeTitle,
+    mentionedInTextOrder,
+} from '../assistant-card-filter.js';
 import type {
     ChatProvider,
     ChatRequest,
@@ -740,6 +745,7 @@ export async function runAssistantToolLoop(
             (row) => ({
                 refs: [refKey(row)],
                 title: row.title,
+                unseen: !row.watched && !row.in_progress,
                 ...(row.episode
                     ? {
                           episode: {
@@ -887,10 +893,20 @@ export async function runAssistantToolLoop(
                 media: (toolResult.media ?? []).length,
                 music: (toolResult.music ?? []).length,
             });
+            // A "like X" question answered by a plain search: point the model at
+            // similar_to once, in the result it is reading (the system hint alone
+            // is not followed every time).
+            const likeNote =
+                name === 'search_media' &&
+                toolsByName.has('similar_to') &&
+                !executedToolNames.includes('similar_to') &&
+                likeTitle(userMessage)
+                    ? `\n\nNOTE: the user asks for titles like "${likeTitle(userMessage)}". This search is not a similarity search: call similar_to with that title now and answer from its result.`
+                    : '';
             return {
                 toolCallId: toolCall.id,
                 name,
-                content: toolResult.summaryForModel,
+                content: toolResult.summaryForModel + likeNote,
                 media: toolResult.media,
                 music: toolResult.music,
                 ui: toolResult.ui,

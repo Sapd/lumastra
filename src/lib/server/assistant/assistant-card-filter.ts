@@ -85,16 +85,46 @@ export function episodePosition(text: string, ep: NamedEpisode): number {
 /**
  * True when the text puts a different episode code right after the episode's
  * series name ("Moonlit Harbour S04E10"): the card is for another episode
- * than the one the text means, however it came to be chosen.
+ * than the one the text means, however it came to be chosen. Several codes in
+ * a row ("S06E03 und S06E04") all count as named. A card linked by one of
+ * `linkedRefs` is judged by the mention it is linked on only: the series
+ * named again further on with another code is an upcoming episode. An
+ * unlinked card is fine when any mention of the series carries its code.
  */
-export function contradictedByText(text: string, ep: NamedEpisode & { series: string }): boolean {
-    const code = /^\W{0,6}(?:s(\d{1,3})\s*e(\d{1,3})|(\d{1,2})x(\d{1,3}))(?![\p{N}])/iu;
-    for (const [, end] of titleSpans(text, ep.series)) {
-        const m = code.exec(text.slice(end).replace(/^\]\(ref:[^)]*\)/, ''));
-        if (!m) continue;
-        if (Number(m[1] ?? m[3]) !== ep.season || Number(m[2] ?? m[4]) !== ep.episode) return true;
+export function contradictedByText(
+    text: string,
+    ep: NamedEpisode & { series: string },
+    linkedRefs: readonly string[] = [],
+): boolean {
+    const first = /^\W{0,6}(?:s(\d{1,3})\s*e(\d{1,3})|(\d{1,2})x(\d{1,3}))(?![\p{N}])/iu;
+    const more = /^\s*(?:,|und|and|&|\/|\+)\s*(?:s(\d{1,3})\s*)?e(\d{1,3})(?![\p{N}])/iu;
+    const linkEnds: number[] = [];
+    for (const m of text.matchAll(REF_LINK_WITH_TEXT_RE)) {
+        if (linkedRefs.includes(m[2])) linkEnds.push((m.index ?? 0) + m[0].length);
     }
-    return false;
+    let contradicted = false;
+    for (const [, spanEnd] of titleSpans(text, ep.series)) {
+        let rest = text.slice(spanEnd).replace(/^\]\(ref:[^)]*\)/, '');
+        // The model linked THIS episode: only the mention it linked it on says
+        // which episode it means; a later mention of the series ("bald: Ghosts
+        // S06E05") is about another one.
+        if (linkEnds.length > 0 && !linkEnds.some((end) => end >= spanEnd && end - spanEnd <= 80)) {
+            continue;
+        }
+        let m = first.exec(rest);
+        if (!m) continue;
+        let season = Number(m[1] ?? m[3]);
+        const codes: [number, number][] = [[season, Number(m[2] ?? m[4])]];
+        rest = rest.slice(m[0].length);
+        for (let next = more.exec(rest); next; next = more.exec(rest)) {
+            season = next[1] ? Number(next[1]) : season;
+            codes.push([season, Number(next[2])]);
+            rest = rest.slice(next[0].length);
+        }
+        if (codes.some(([se, ee]) => se === ep.season && ee === ep.episode)) return false;
+        contradicted = true;
+    }
+    return contradicted;
 }
 
 /**
@@ -114,16 +144,22 @@ export function mentionedInTextOrder<T>(
         refs: readonly string[];
         title: string | readonly string[];
         episode?: NamedEpisode & { series: string };
+        /** True when the user has not watched this item (a same-named item is then not the subject). */
+        unseen?: boolean;
     },
     subject: string | null = null,
 ): T[] {
+    const described = items.map((item) => ({ item, ...describe(item) }));
+    // A link under the subject's name picks nothing, unless its ref belongs to
+    // an item the user has not seen: that is a different title with the same
+    // name ("Star Trek" 1966 for "something like Star Trek"), recommended on purpose.
+    const unseenRefs = new Set(described.flatMap((d) => (d.unseen ? d.refs : [])));
     const refPosition = new Map<string, number>();
     for (const match of text.matchAll(REF_LINK_WITH_TEXT_RE)) {
-        if (isSubject(match[1], subject)) continue;
+        if (isSubject(match[1], subject) && !unseenRefs.has(match[2])) continue;
         if (!refPosition.has(match[2])) refPosition.set(match[2], match.index ?? 0);
     }
     const found: { item: T; at: number }[] = [];
-    const described = items.map((item) => ({ item, ...describe(item) }));
     const series = new Set(
         described.flatMap((d) => (d.episode ? [normalize(d.episode.series)] : [])),
     );
@@ -276,11 +312,26 @@ export function filterCardsByText(
          * block) stay.
          */
         unnamedEpisodes?: 'keep' | 'drop';
+        /**
+         * Internal ids of the surfaced titles the user has not watched. A card
+         * under the subject's name that the text LINKS and that is in this set
+         * is another title with the same name, not the one the user named.
+         */
+        unseenIds?: ReadonlySet<string>;
     } = {},
 ): RecommendedMovie[] {
     const subject = likeSubject(userMessage);
+    const linked = new Set(refsInText(text));
+    const isUnseen = (card: RecommendedMovie): boolean => {
+        const ids = (card.externalIds ?? {}) as Record<string, string | undefined>;
+        return Boolean(ids['internal'] && options.unseenIds?.has(ids['internal']));
+    };
     const withoutSubject = (list: RecommendedMovie[]): RecommendedMovie[] =>
-        list.filter((card) => !isSubject(card.title, subject));
+        list.filter(
+            (card) =>
+                !isSubject(card.title, subject) ||
+                (isUnseen(card) && cardRefs(card).some((ref) => linked.has(ref))),
+        );
 
     const pool_ = [...cards, ...pool];
     const unique = pool_.filter(
@@ -292,6 +343,7 @@ export function filterCardsByText(
         (card) => ({
             refs: cardRefs(card),
             title: card.title,
+            unseen: isUnseen(card),
             ...(card.episode
                 ? {
                       episode: {
@@ -310,11 +362,15 @@ export function filterCardsByText(
     // fall through to "none named", not to "no cards".
     const wrongEpisode = (card: RecommendedMovie): boolean =>
         card.episode !== undefined &&
-        contradictedByText(text, {
-            series: card.episode.seriesTitle,
-            season: card.episode.seasonNumber,
-            episode: card.episode.episodeNumber,
-        });
+        contradictedByText(
+            text,
+            {
+                series: card.episode.seriesTitle,
+                season: card.episode.seasonNumber,
+                episode: card.episode.episodeNumber,
+            },
+            cardRefs(card),
+        );
     const named = withoutSubject(picked).filter((card) => !wrongEpisode(card));
     if (named.length > 0) return named;
     // The text names none of the cards ("the three I've shown"): the cards the

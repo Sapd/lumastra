@@ -263,3 +263,38 @@ describe('timing', () => {
         expect(loop.timing.rounds[0].firstTokenMs).toBeGreaterThanOrEqual(5);
     });
 });
+
+describe('like-X nudge in the search result', () => {
+    const run = async (userMessage: string, tools: AssistantTool[]) => {
+        const { provider, createChat } = providerOf([
+            result([call('1', 'search_media')]),
+            result([], 'the answer'),
+        ]);
+        await runAssistantToolLoop({ ...base, userMessage, provider, tools });
+        const second = createChat.mock.calls[1][0] as {
+            messages: Array<{ role: string; content?: string }>;
+        };
+        return second.messages.filter((m) => m.role === 'tool')[0].content ?? '';
+    };
+
+    it('tells the model to call similar_to when a plain search answers a "like X" question', async () => {
+        const content = await run('Ein Anime wie Dusk Atlas, den ich noch nicht kenne', [
+            tool('search_media', async () => '{"rows":[]}'),
+            tool('similar_to', async () => '{}'),
+        ]);
+        expect(content).toContain('call similar_to with that title');
+        expect(content).toContain('"Dusk Atlas"');
+    });
+
+    it('adds nothing for other questions or without the similar_to tool', async () => {
+        const plain = await run('Was läuft heute Abend', [
+            tool('search_media', async () => '{"rows":[]}'),
+            tool('similar_to', async () => '{}'),
+        ]);
+        expect(plain).not.toContain('similar_to');
+        const noTool = await run('Ein Anime wie Dusk Atlas', [
+            tool('search_media', async () => '{"rows":[]}'),
+        ]);
+        expect(noTool).not.toContain('similar_to');
+    });
+});

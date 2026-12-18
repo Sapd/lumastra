@@ -903,6 +903,7 @@ async function runAdmittedAssistant(
     // Configured UI language, unless the message is clearly in the other one.
     const answerLanguage = resolveAnswerLanguage(input.locale, message);
     let recommendedMovies: RecommendedMovie[];
+    let unseenIds: ReadonlySet<string> = new Set();
     let recommendedMusic: RecommendedMusic[] = [];
     let uiBlocks: AssistantUiBlock[] = [];
     let tokenBreakdown: AssistantTokenBreakdown | undefined;
@@ -1326,6 +1327,13 @@ What is data:
             uiBlocks.flatMap((block) => (block.type === 'cards' ? block.items : [])),
         );
         const rowCards = buildRecommendedMovies(filterCardRows(loop.mediaForCards));
+        // Titles the user has not watched: a same-named title the answer links
+        // is a recommendation, not the "like X" subject.
+        unseenIds = new Set(
+            loop.mediaForCards.flatMap((row) =>
+                row.media_id && !row.watched && !row.in_progress ? [row.media_id] : [],
+            ),
+        );
         // Cards only for the titles the answer links (in text order); the pool
         // also holds the surfaced rows, so a linked title the model did not
         // pass to show_cards still gets its card.
@@ -1334,7 +1342,7 @@ What is data:
             responseContent,
             message,
             rowCards,
-            { unnamedEpisodes: chosenCards.length > 0 ? 'keep' : 'drop' },
+            { unnamedEpisodes: chosenCards.length > 0 ? 'keep' : 'drop', unseenIds },
         );
         recommendedMovies = await withEpisodeCardExtras(
             sql,
@@ -1556,7 +1564,9 @@ Guidance:
         }
         if (guarded.text !== responseContent) {
             // A repaired or cut answer may name fewer titles: the cards follow the text shown.
-            recommendedMovies = filterCardsByText(recommendedMovies, guarded.text, message);
+            recommendedMovies = filterCardsByText(recommendedMovies, guarded.text, message, [], {
+                unseenIds,
+            });
             uiBlocks = withFilteredCards(uiBlocks, recommendedMovies);
         }
         responseContent = guarded.text;
