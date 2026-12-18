@@ -17,7 +17,7 @@
  * Run with: npx vitest run src/lib/server/tasks/http-rate-limit.test.ts
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
     acquireHttpToken,
     __resetHttpRateLimitBucketsForTests,
@@ -71,6 +71,27 @@ describe('acquireHttpToken — throttling', () => {
         expect(elapsed).toBeGreaterThanOrEqual(1800);
         expect(elapsed).toBeLessThan(3500);
     }, 10_000);
+
+    it('a timer that fires a millisecond early does not cost a whole extra interval', async () => {
+        vi.useFakeTimers({ now: 0 });
+        try {
+            await acquireHttpToken('early-wake', { rps: 0.5 });
+            let done = false;
+            const second = acquireHttpToken('early-wake', { rps: 0.5 }).then(() => {
+                done = true;
+            });
+            // The clock lags the timer by 1 ms: when the 2 s sleep fires,
+            // Date.now() says 1999 ms passed and the bucket holds 0.9995 tokens.
+            vi.setSystemTime(-1);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(done).toBe(false);
+            await vi.advanceTimersByTimeAsync(10);
+            expect(done).toBe(true);
+            await second;
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 
     it('concurrent bursts do not all proceed off a single refill tick (non-atomic take regression)', async () => {
         // Regression for a non-atomic check-then-act take(): the old

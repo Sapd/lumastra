@@ -101,7 +101,11 @@ class TokenBucket {
                 this.tokens -= 1;
                 return;
             }
-            await sleepAbortable(msPerToken, signal);
+            // Sleep only for what the missing fraction of a token needs. A
+            // timer may fire a millisecond before Date.now() says the full
+            // interval passed (0.999 tokens): a whole msPerToken again would
+            // halve a slow provider's rate (0.5 rps waited 4 s, not 2 s).
+            await sleepAbortable(Math.ceil((1 - this.tokens) * msPerToken) + 1, signal);
         }
     }
 
