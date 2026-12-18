@@ -26,6 +26,7 @@ import {
     HomeResolvedChipSchema,
     type HomeChip,
     type HomeChipFixedKey,
+    type HomeResolvedChip,
 } from '$lib/schemas/assistant-ui.js';
 import { findMediaByConstraints } from '$lib/server/database/queries/assistant-rag.queries.js';
 import { getRecentWatchedWithTitles } from '$lib/server/database/queries/user-watch-history.queries.js';
@@ -467,6 +468,36 @@ function foldChipText(text: string): string {
         .trim();
 }
 
+/** Placeholders that locate the title inside the rendered "continue" text. */
+const TITLE_MARK = '\u0001';
+const EPISODE_MARK = '\u0002';
+
+/**
+ * The series title of a "continue" chip whose text is `text`, or null for any
+ * other chip. Read from the paraglide template in each locale: the text is
+ * "<before><title><between><episode><after>".
+ */
+function continueTitleFromText(text: string): string | null {
+    for (const locale of ['en', 'de'] as const) {
+        const frame = m.home_assistant_chip_continue_episode(
+            { title: TITLE_MARK, episode: EPISODE_MARK },
+            { locale },
+        );
+        const [before, rest = ''] = frame.split(TITLE_MARK);
+        const [between = '', after = ''] = rest.split(EPISODE_MARK);
+        if (!text.startsWith(before) || !text.endsWith(after)) continue;
+        const body = text.slice(before.length, text.length - after.length);
+        const at = body.lastIndexOf(between);
+        if (between && at > 0) return body.slice(0, at);
+    }
+    return null;
+}
+
+/** The series a resolved "continue" chip is for: its proposal title, else the title in its text. */
+function continueSeriesTitle(chip: HomeResolvedChip): string | null {
+    return chip.proposal?.title ?? continueTitleFromText(chip.text);
+}
+
 export function mixChips(
     history: readonly HomeChip[],
     ai: readonly string[],
@@ -489,10 +520,20 @@ export function mixChips(
                 : true,
         )
         .slice(0, HISTORY_CHIPS_MAX);
+    const answeredChips = history
+        .filter((chip) => chip.kind === 'resolved')
+        .slice(0, RESOLVED_CHIPS_MAX);
     // An AI chip about a title a history chip already names says the same thing twice.
-    const named = historyChips.flatMap((chip) =>
-        chip.kind === 'history' && chip.title ? [foldChipText(chip.title)] : [],
-    );
+    // So does one about the series a shown "continue" chip is for (any AI chip: continue, like, ...).
+    const named = [
+        ...historyChips.flatMap((chip) =>
+            chip.kind === 'history' && chip.title ? [foldChipText(chip.title)] : [],
+        ),
+        ...answeredChips.flatMap((chip) => {
+            const title = continueSeriesTitle(chip);
+            return title ? [foldChipText(title)] : [];
+        }),
+    ];
     const aiChips = ai.filter((text) => {
         const folded = foldChipText(text);
         return (
@@ -501,7 +542,7 @@ export function mixChips(
         );
     });
     const chips: HomeChip[] = [
-        ...history.filter((chip) => chip.kind === 'resolved').slice(0, RESOLVED_CHIPS_MAX),
+        ...answeredChips,
         ...historyChips,
         ...aiChips.map((text): HomeChip => ({ kind: 'ai', text })),
         ...fixedKeys.map((key): HomeChip => ({ kind: 'fixed', key })),

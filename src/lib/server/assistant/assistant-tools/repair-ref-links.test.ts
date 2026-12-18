@@ -47,6 +47,27 @@ describe('repairRefLinks', () => {
         const text = 'See [the docs](https://example.org/a b).';
         expect(repairRefLinks(text, new Map())).toBe(text);
     });
+
+    it('turns a link to a provider scheme or a bare id into its plain title', () => {
+        expect(
+            repairRefLinks(
+                '[The Simpsons](jellyfin:83a2c67a8c1a402fb20e5d8f6b47b114) [Dusk Atlas](tmdb:4242) [Quiet Silo](imdb:tt1234567) [Glass Meadow](tvdb:777) [Tin Orchard](83a2c67a8c1a402fb20e5d8f6b47b114) [Mail](mailto:someone@example.org)',
+                new Map(),
+            ),
+        ).toBe('The Simpsons Dusk Atlas Quiet Silo Glass Meadow Tin Orchard Mail');
+    });
+
+    it('turns a link with a target that is neither a URL nor a path into its title', () => {
+        expect(
+            repairRefLinks('See [the docs](example.org/docs) and [x](//evil.example).', new Map()),
+        ).toBe('See the docs and x.');
+    });
+
+    it('keeps the links the client renders: http(s) and same-origin paths', () => {
+        const text =
+            'See [Lumastra](https://lumastra.org/guides), [Jellyfin](https://media.example.org/web/index.html#!/details?id=83a2c67a8c1a402fb20e5d8f6b47b114) and [Watch](/watch/abc?x=1).';
+        expect(repairRefLinks(text, new Map())).toBe(text);
+    });
 });
 
 describe('repairRefLinks: links whose ref belongs to another title', () => {

@@ -78,6 +78,22 @@ const INTERNAL_WORDING =
  */
 const SWAP_EXEMPT = new RegExp(`${EXEMPT.source}|\\*\\*[^*\\n]+\\*\\*`, 'gu');
 
+/** English month names with their German ones (capitalised, as in a date). */
+const MONTHS_DE: Readonly<Record<string, string>> = {
+    January: 'Januar',
+    February: 'Februar',
+    March: 'März',
+    April: 'April',
+    May: 'Mai',
+    June: 'Juni',
+    July: 'Juli',
+    August: 'August',
+    September: 'September',
+    October: 'Oktober',
+    November: 'November',
+    December: 'Dezember',
+};
+
 /** Phrases first, then single words. Matched on whole words outside the exempt spans. */
 const ENGLISH_SWAPS: ReadonlyArray<readonly [RegExp, string | ((...m: string[]) => string)]> = [
     [
@@ -95,6 +111,18 @@ const ENGLISH_SWAPS: ReadonlyArray<readonly [RegExp, string | ((...m: string[]) 
     [/\b[Ii]nstead\b/gu, 'stattdessen'],
     [/\b[Ii]nstead\b/gu, 'stattdessen'],
     [/(?<![\p{L}-])Known-Facts(?![\p{L}-])/gu, 'Fakten'],
+    // "Earlier-Ansetzungen" -> "Frühere Ansetzungen"; the word alone -> "früher".
+    [/\b[Ee]arlier-/gu, (m) => (m[0] === 'E' ? 'Frühere ' : 'frühere ')],
+    [/\b[Ee]arlier\b/gu, 'früher'],
+    // "16. December" -> "16. Dezember", "am 3. January" -> "am 3. Januar" (after a day
+    // number with its dot, or after am/bis/vom).
+    [
+        new RegExp(
+            `((?<!\\d)\\d{1,2}\\.\\s+|\\b(?:[Aa]m|[Bb]is|[Vv]om)\\s+)(${Object.keys(MONTHS_DE).join('|')})\\b`,
+            'gu',
+        ),
+        (_m, lead: string, month: string) => `${lead}${MONTHS_DE[month]}`,
+    ],
 ];
 
 /**

@@ -351,6 +351,65 @@ describe('swapEnglishWords', () => {
         const text = 'Der Alreadyville-Marathon läuft.';
         expect(swapEnglishWords(text)).toBe(text);
     });
+
+    it.each([
+        ['Die Folge kommt am 16. December.', 'Die Folge kommt am 16. Dezember.'],
+        ['Sie kommt am 3. January zurück.', 'Sie kommt am 3. Januar zurück.'],
+        ['Ab 3. March und bis 5. May.', 'Ab 3. März und bis 5. Mai.'],
+        ['Vom 1. October bis 31. December.', 'Vom 1. Oktober bis 31. Dezember.'],
+        ['Bis 12. November laufen sie.', 'Bis 12. November laufen sie.'],
+        ['Am 7. July oder am 8. June.', 'Am 7. Juli oder am 8. Juni.'],
+        ['Es ist der 2. February.', 'Es ist der 2. Februar.'],
+        ['Am 9. August und 10. September.', 'Am 9. August und 10. September.'],
+        ['Am 4. April, 13. August, 15. September', 'Am 4. April, 13. August, 15. September'],
+    ])('swaps the English month in %s', (from, to) => {
+        expect(swapEnglishWords(from)).toBe(to);
+    });
+
+    it('swaps every month name after a day number', () => {
+        const pairs: Array<[string, string]> = [
+            ['January', 'Januar'],
+            ['February', 'Februar'],
+            ['March', 'März'],
+            ['April', 'April'],
+            ['May', 'Mai'],
+            ['June', 'Juni'],
+            ['July', 'Juli'],
+            ['August', 'August'],
+            ['September', 'September'],
+            ['October', 'Oktober'],
+            ['November', 'November'],
+            ['December', 'Dezember'],
+        ];
+        for (const [en, de] of pairs) {
+            expect(swapEnglishWords(`Am 6. ${en}`)).toBe(`Am 6. ${de}`);
+        }
+    });
+
+    it('leaves a month name that is not after a day number, am, bis or vom alone', () => {
+        const text = 'Der Film December Nights läuft im December weiter.';
+        expect(swapEnglishWords(text)).toBe(text);
+    });
+
+    it('swaps "Earlier-" as a word prefix and the word "earlier"', () => {
+        expect(swapEnglishWords('Es gibt Earlier-Ansetzungen dazu.')).toBe(
+            'Es gibt Frühere Ansetzungen dazu.',
+        );
+        expect(swapEnglishWords('Das war earlier im Jahr.')).toBe('Das war früher im Jahr.');
+        expect(swapEnglishWords('Earlier kam es nicht.')).toBe('Früher kam es nicht.');
+    });
+
+    it('does not swap a quoted English title that contains a month or "earlier"', () => {
+        const text =
+            'Am 16. Dezember läuft „16. December Nights“ und "Earlier-Days" ist auch dabei.';
+        expect(swapEnglishWords(text)).toBe(text);
+        expect(swapEnglishWords('Am 16. Dezember läuft [16. December](ref:series:1) weiter.')).toBe(
+            'Am 16. Dezember läuft [16. December](ref:series:1) weiter.',
+        );
+        expect(swapEnglishWords('Am 2. **December Lights** und 3. December.')).toBe(
+            'Am 2. **December Lights** und 3. Dezember.',
+        );
+    });
 });
 
 describe('guardAnswer swaps single English words without a repair call', () => {

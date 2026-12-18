@@ -167,6 +167,14 @@ describe('jellyfin_app', () => {
         expect(text).toContain('address you use to open Lumastra');
     });
 
+    it('tells the model to give no invented example address or port when no public URL is set', () => {
+        const unset = topic.steps(ctx({ publicBaseUrl: '' })).join('\n');
+        expect(unset).toContain('Give no example address or port');
+        expect(unset).not.toMatch(/:8096|your-server/);
+        const set = topic.steps(ctx()).join('\n');
+        expect(set).not.toContain('Give no example address or port');
+    });
+
     it('speaks German labels for a German answer', () => {
         const text = topic.steps(ctx({ locale: 'de' })).join('\n');
         expect(text).toContain('Bestätigen');

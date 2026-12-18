@@ -79,16 +79,20 @@ const REF_SHAPE =
  * that ref; a ref no tool returned becomes a link that does nothing. Qwen
  * writes those (`[Show](ref:)`, `ref:tv:12107`, guide programmes, invented ids)
  * and also drops the `ref:` prefix (`[Show](108978:series)`). Known refs keep
- * or regain their link; every other ref link becomes its plain title.
+ * or regain their link; every other ref link becomes its plain title. So does
+ * any other target that is not one the client renders (`jellyfin:…`, `tmdb:…`,
+ * a bare id): the link text stays, the target goes.
  * Exported for unit testing.
  */
 export function repairRefLinks(text: string, surfaced: ReadonlyMap<string, unknown>): string {
     return text.replace(/\[([^\]\n]+)\]\(([^)\n]*)\)/g, (match, title: string, raw: string) => {
         const target = raw.trim();
         const hasPrefix = /^ref(?::|$)/i.test(target);
+        // An ordinary link the client renders stays as written.
+        if (!hasPrefix && isRenderedLinkTarget(target)) return match;
         // A target with spaces is only ours when it says ref: ("ref:Solo
-        // Leveling", Qwen 2026-12-17); anything else is left as written.
-        if (/\s/.test(target) && !hasPrefix) return match;
+        // Leveling", Qwen 2026-12-17); anything else is plain text.
+        if (/\s/.test(target) && !hasPrefix) return title;
         const ref = hasPrefix ? target.replace(/^ref:?/i, '') : target;
         const known = surfaced.has(ref) ? ref : refFromOddForm(ref, surfaced);
         if (known !== null) {
@@ -108,8 +112,18 @@ export function repairRefLinks(text: string, surfaced: ReadonlyMap<string, unkno
             const other = refByTitle(title, surfaced);
             return other !== null ? `[${title}](ref:${other})` : title;
         }
-        return match;
+        // Any other target (jellyfin:, tmdb:, imdb:, a bare id, mailto:) is not a link the
+        // client can open: the link text stays, the target goes.
+        return title;
     });
+}
+
+/**
+ * A target the client turns into a link: http(s) (`safeExternalHref`) or a
+ * same-origin path (`/watch/…`, never `//host`). Anything else is not a link.
+ */
+function isRenderedLinkTarget(target: string): boolean {
+    return /^https?:\/\//i.test(target) || /^\/(?![/\\])/.test(target);
 }
 
 /** `tv:2737:series`, `movie:55:movie`, `tv:12107`: a provider id with the type in front. */

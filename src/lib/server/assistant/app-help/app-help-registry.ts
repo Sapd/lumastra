@@ -102,7 +102,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
             const dialog = q(m.settings_connections_connect_client({}, o));
             return [
                 `Lumastra speaks the Jellyfin protocol at its /j address, so any Jellyfin app can connect. ${m.jellyfin_connect_setup_step1({}, o)}.`,
-                `Add a server and enter this address, with the /j at the end: ${serverAddress(ctx, '/j')}`,
+                `Add a server and enter this address, with the /j at the end: ${serverAddress(ctx, '/j')}${ctx.publicBaseUrl ? '' : ' Give no example address or port: tell the user to use the address they open Lumastra with, plus /j.'}`,
                 `Sign in with Quick Connect (easiest) or with your username (${ctx.username}) and a client password.`,
                 `Quick Connect: choose Quick Connect in the app, it shows a 6-digit code. In Lumastra open ${dialog} (Settings > ${q(m.settings_section_connections({}, o))}, or the button on the home page), type the code under ${q(m.jellyfin_connect_quick_connect_label({}, o))} and press ${q(m.jellyfin_connect_approve({}, o))}.`,
                 `Password instead (${m.jellyfin_connect_password_fallback_hint({}, o)}): in the same dialog, under ${q(m.jellyfin_connect_client_password_label({}, o))}, press ${q(m.jellyfin_connect_generate_password({}, o))} and use that password with your username in the app. ${q(m.jellyfin_connect_reset_password({}, o))} issues a new one.`,

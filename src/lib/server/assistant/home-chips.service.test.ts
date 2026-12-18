@@ -638,6 +638,77 @@ describe('mixChips', () => {
     });
 });
 
+describe('an AI chip about the series of a shown "continue" chip', () => {
+    const continueChip = (
+        text: string,
+        proposal?: { title: string; episode: string },
+    ): HomeChip => ({
+        kind: 'resolved',
+        text,
+        answer: 'A',
+        ui: [],
+        ...(proposal ? { proposal } : {}),
+    });
+
+    it('drops the AI continue and like chips for the series named by proposal.title', () => {
+        const chips = mixChips(
+            [
+                continueChip('Continue Harbour Lights · S10E5', {
+                    title: 'Harbour Lights',
+                    episode: 'S10E5',
+                }),
+            ],
+            [
+                'What happens next in Harbour Lights?',
+                'Something like Harbour Lights',
+                'Where was I in Quillon?',
+            ],
+            { liveTv: false, requests: false },
+        );
+        expect(chips.filter((c) => c.kind === 'ai')).toEqual([
+            { kind: 'ai', text: 'Where was I in Quillon?' },
+        ]);
+    });
+
+    it('reads the title from the text of a continue chip without a proposal (German too)', () => {
+        const chips = mixChips(
+            [continueChip('Weiter mit Quillon Street · S3E2')],
+            ['Wo war ich bei Quillon Street?', 'Etwas wie Quillon Street', 'Was gibt es Neues?'],
+            { liveTv: false, requests: false },
+        );
+        expect(chips.filter((c) => c.kind === 'ai')).toEqual([
+            { kind: 'ai', text: 'Was gibt es Neues?' },
+        ]);
+    });
+
+    it('matches the title case- and accent-insensitively', () => {
+        const chips = mixChips(
+            [continueChip('Continue Café Nöel · S1E1')],
+            ['Where was I in Cafe Noel?', 'what happens next in CAFE NOEL?'],
+            { liveTv: false, requests: false },
+        );
+        expect(chips.filter((c) => c.kind === 'ai')).toEqual([]);
+    });
+
+    it('keeps AI chips about other series, and a new-episode chip is not a continue chip', () => {
+        const chips = mixChips(
+            [
+                continueChip('Continue Harbour Lights · S10E5', {
+                    title: 'Harbour Lights',
+                    episode: 'S10E5',
+                }),
+                continueChip('Harbour Lights Tales: new episode Friday'),
+            ],
+            ['What happens next in Harbour Tales?', 'Where was I in Quillon?'],
+            { liveTv: false, requests: false },
+        );
+        expect(chips.filter((c) => c.kind === 'ai')).toEqual([
+            { kind: 'ai', text: 'What happens next in Harbour Tales?' },
+            { kind: 'ai', text: 'Where was I in Quillon?' },
+        ]);
+    });
+});
+
 describe('"new episode is out" chip', () => {
     const out = (overrides: Record<string, unknown> = {}): Record<string, unknown> =>
         release({ date: '2026-12-15', released: true, available: true, ...overrides });
