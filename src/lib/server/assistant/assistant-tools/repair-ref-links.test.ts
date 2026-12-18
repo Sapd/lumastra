@@ -94,10 +94,49 @@ describe('repairRefLinks: links whose ref belongs to another title', () => {
         expect(repairRefLinks('[Glass Meadow](tv:999:series)', rows)).toBe('Glass Meadow');
     });
 
-    it('does not check episode refs against series titles', () => {
-        const withEpisode = new Map<string, unknown>([[EP, { title: 'Moonlit Harbour' }]]);
-        expect(repairRefLinks('[Lost at Sea](ref:' + EP + ')', withEpisode)).toBe(
-            '[Lost at Sea](ref:' + EP + ')',
-        );
+    describe('episode refs', () => {
+        const EP2 = 'episode:5b1392a7-1111-4ad4-9b6b-607f2c183759';
+        const episodes = new Map<string, unknown>([
+            ['700:series', { title: 'Sand Kingdom' }],
+            [
+                EP,
+                {
+                    title: 'Moonlit Harbour',
+                    episode: { seasonNumber: 2, episodeNumber: 5, title: 'Lost at Sea' },
+                },
+            ],
+            [
+                EP2,
+                {
+                    title: 'Sand Kingdom',
+                    episode: { seasonNumber: 1, episodeNumber: 3, title: 'Dune Walk' },
+                },
+            ],
+        ]);
+
+        it('keeps a link that names the series, the episode title or the code', () => {
+            for (const text of ['Moonlit Harbour', 'Lost at Sea', 'Staffel 2, Folge 5', 'S2E5']) {
+                expect(repairRefLinks(`[${text}](ref:${EP})`, episodes)).toBe(
+                    `[${text}](ref:${EP})`,
+                );
+            }
+        });
+
+        it("re-points a link that names another series' episode to the series", () => {
+            expect(repairRefLinks(`[Sand Kingdom](ref:${EP})`, episodes)).toBe(
+                '[Sand Kingdom](ref:700:series)',
+            );
+        });
+
+        it('re-points to the episode the link text names by title or code', () => {
+            expect(repairRefLinks(`[Dune Walk](ref:${EP})`, episodes)).toBe(
+                `[Dune Walk](ref:${EP2})`,
+            );
+            expect(repairRefLinks(`[S1E3](ref:${EP})`, episodes)).toBe(`[S1E3](ref:${EP2})`);
+        });
+
+        it('unlinks a link that fits no result', () => {
+            expect(repairRefLinks(`[Tulsa Reign](ref:${EP})`, episodes)).toBe('Tulsa Reign');
+        });
     });
 });

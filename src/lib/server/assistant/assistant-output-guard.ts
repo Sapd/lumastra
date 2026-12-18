@@ -211,10 +211,21 @@ function isWholeText(text: string): boolean {
  * sentence, all of its links, and no cut-off fragment. Returns null when nothing
  * is flagged or dropping would lose a link, everything, or leave a fragment.
  */
-function dropSentencesWhere(text: string, unwanted: (visible: string) => boolean): string | null {
+function dropSentencesWhere(
+    text: string,
+    unwanted: (visible: string) => boolean,
+    /** A sentence without its unwanted trailing clause, or null when there is none to cut. */
+    trim?: (sentence: string) => string | null,
+): string | null {
     const sentences = splitSentences(text);
-    const kept = sentences.filter((part) => !unwanted(maskExempt(part)));
-    if (kept.length === sentences.length) return null;
+    let changed = false;
+    const kept = sentences.flatMap((part) => {
+        if (!unwanted(maskExempt(part))) return [part];
+        changed = true;
+        const shorter = trim?.(part);
+        return shorter && !unwanted(maskExempt(shorter)) ? [shorter] : [];
+    });
+    if (!changed) return null;
     const out = kept
         .join('')
         .replace(/^\s+/, '')
@@ -231,7 +242,27 @@ function dropSentencesWhere(text: string, unwanted: (visible: string) => boolean
  * and all of its links. Returns null when that is not possible.
  */
 export function dropInternalSentences(text: string): string | null {
-    return dropSentencesWhere(text, (visible) => INTERNAL_WORDING.test(visible));
+    return dropSentencesWhere(text, (visible) => INTERNAL_WORDING.test(visible), cutTrailingClause);
+}
+
+/**
+ * "Weiter mit S4E1 – verlinkt ist sie auf der Karte." -> "Weiter mit S4E1.":
+ * the pointer sits in a closing clause (after a dash, comma or bracket), and
+ * the facts before it must stay.
+ */
+function cutTrailingClause(sentence: string): string | null {
+    const end = /[.!?…]?(\s*)$/.exec(sentence);
+    const body = sentence.slice(0, end?.index ?? sentence.length);
+    const mark = end?.[0].trimStart() ?? '';
+    const separators = [...body.matchAll(/\s[–—-]\s|,\s|\s\(/g)];
+    for (const sep of separators.reverse()) {
+        const head = body.slice(0, sep.index).trimEnd();
+        if (head.split(/\s+/).length < 4 || !isWholeText(head)) continue;
+        if (!INTERNAL_WORDING.test(maskExempt(body.slice((sep.index ?? 0) + sep[0].length))))
+            continue;
+        return `${head}${/[.!?…]$/.test(mark) ? mark : '.'}${end?.[1] ?? ''}`;
+    }
+    return null;
 }
 
 /**

@@ -44,6 +44,10 @@ const MARKUP_RE = /[<>`[\]{}]/;
 const UNANSWERABLE_RE =
     /\b(?:critics?|reviews?|reviewers?|kritik\p{L}*|kritiker\p{L}*|rezension\p{L}*|people\s+(?:are\s+)?say(?:ing)?|what\s+(?:do\s+)?people\s+(?:think|say)|was\s+sagen\s+(?:die\s+)?(?:leute|andere)|streaming|streamt|stream(?:s|en)?\s+(?:gerade|now)|netflix|disney\+?|prime\s+video|hulu|apple\s+tv\+|best\s+episode|beste[rn]?\s+(?:folge|episode)|box\s+office|trivia|behind\s+the\s+scenes)\b/iu;
 
+/** The assistant knows no place: "near me", "in meiner Nähe" is a question it cannot answer. */
+const LOCATION_RE =
+    /\b(?:near\s+(?:me|us|here)|nearby|around\s+here|close\s+to\s+(?:me|here)|in\s+(?:meiner|unserer|der)\s+(?:n(?:ä|ae)he|umgebung)|in\s+der\s+n(?:ä|ae)he|hier\s+in\s+der\s+n(?:ä|ae)he|bei\s+mir\s+(?:in\s+der\s+n(?:ä|ae)he|um\s+die\s+ecke)|um\s+die\s+ecke)(?![\p{L}\p{N}])/iu;
+
 /** Umlauts written as ae/oe/ue in a word where the real letter belongs. */
 const UMLAUT_SPELLING_RE =
     /\b(?:aehnlich\p{L}*|fuer|ueber\p{L}*|gemuetlich\p{L}*|koenn\p{L}*|moecht\p{L}*|waehl\p{L}*|spaet\p{L}*|frueh\p{L}*|zurueck|hoer\p{L}*|schoen\p{L}*|gruess\p{L}*|naechst\p{L}*|laeuft|aelter\p{L}*|juenger|taeglich|woechentlich|ueberrasch\p{L}*|villae)\b/iu;
@@ -78,7 +82,7 @@ const englishOutsideTitles = (text: string): boolean =>
 
 /** Why a chip is not allowed, or null. `language` enables the language-mix check. */
 export function chipContentProblem(text: string, language?: AnswerLanguage): string | null {
-    if (UNANSWERABLE_RE.test(text)) return 'unanswerable';
+    if (UNANSWERABLE_RE.test(text) || LOCATION_RE.test(text)) return 'unanswerable';
     if (UMLAUT_SPELLING_RE.test(text)) return 'umlaut-spelling';
     if (
         language === 'de' &&

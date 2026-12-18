@@ -104,7 +104,7 @@ const SYSTEM_PROMPT = `You write short suggestion buttons for a media library's 
 4. Short on time: a film or episode for a given evening length.
 5. What is new in the library for them.
 6. What is on TV right now, only when "Live TV: yes".
-Never write buttons about critics, reviews, ratings by others, what people say, streaming services, the best episode of a show, trivia or anything outside the library. Use only titles listed in <taste_data>.
+Never write buttons about critics, reviews, ratings by others, what people say, streaming services, the best episode of a show, trivia, places ("near me") or anything outside the library. Use only titles listed in <taste_data>.
 
 Rules:
 - Answer with ONLY a JSON array of up to ${AI_CHIPS_MAX} strings. No other text.

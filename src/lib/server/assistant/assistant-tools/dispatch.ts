@@ -33,7 +33,7 @@ import { buildNeutralToolDefs } from './to-openai-schema.js';
 import { escapeFenceDelimiters, fenceUntrusted } from './untrusted-text.js';
 import type { AssistantUiBlock } from '../../../schemas/assistant-ui.js';
 import { mediaRef } from './write-result.js';
-import { likeSubject, mentionedInTextOrder } from '../assistant-card-filter.js';
+import { episodePosition, likeSubject, mentionedInTextOrder } from '../assistant-card-filter.js';
 import type {
     ChatProvider,
     ChatRequest,
@@ -93,12 +93,15 @@ export function repairRefLinks(text: string, surfaced: ReadonlyMap<string, unkno
         const known = surfaced.has(ref) ? ref : refFromOddForm(ref, surfaced);
         if (known !== null) {
             const row = surfaced.get(known);
-            if (known.startsWith('episode:') || linkTitleFits(title, row)) {
-                return `[${title}](ref:${known})`;
-            }
+            const fits = known.startsWith('episode:')
+                ? episodeLinkFits(title, row)
+                : linkTitleFits(title, row);
+            if (fits) return `[${title}](ref:${known})`;
             // The id belongs to another title (the model reused one): the
             // link text decides which result it meant.
-            const other = refByTitle(title, surfaced);
+            const other = known.startsWith('episode:')
+                ? (episodeRefByLink(title, surfaced) ?? refByTitle(title, surfaced))
+                : refByTitle(title, surfaced);
             return other !== null ? `[${title}](ref:${other})` : title;
         }
         if (hasPrefix || REF_SHAPE.test(ref) || ODD_REF_SHAPE.test(ref)) {
@@ -149,6 +152,36 @@ function linkTitleFits(linkText: string, row: unknown): boolean {
         (n): n is string => typeof n === 'string' && n !== '',
     );
     return names.length === 0 || names.some((n) => sameName(linkText, n));
+}
+
+type EpisodeRowShape = {
+    title?: unknown;
+    episode?: { seasonNumber?: unknown; episodeNumber?: unknown; title?: unknown };
+};
+
+/** True when the link text names the episode: its series, its own title or its code. */
+function episodeLinkFits(linkText: string, row: unknown): boolean {
+    const r = row as EpisodeRowShape | null | undefined;
+    if (typeof r?.title !== 'string' || !r.episode) return true;
+    if (sameName(linkText, r.title)) return true;
+    const { seasonNumber, episodeNumber, title } = r.episode;
+    if (typeof title === 'string' && title && sameName(linkText, title)) return true;
+    return (
+        typeof seasonNumber === 'number' &&
+        typeof episodeNumber === 'number' &&
+        episodePosition(linkText, { season: seasonNumber, episode: episodeNumber }) >= 0
+    );
+}
+
+/** The one surfaced episode ref the link text names by its title or code, or null. */
+function episodeRefByLink(linkText: string, surfaced: ReadonlyMap<string, unknown>): string | null {
+    const hits = [...surfaced.entries()].filter(
+        ([ref, row]) =>
+            ref.startsWith('episode:') &&
+            episodeLinkFits(linkText, row) &&
+            !sameName(linkText, String((row as EpisodeRowShape).title ?? '')),
+    );
+    return hits.length === 1 ? hits[0][0] : null;
 }
 
 /** The one surfaced ref whose title the link text names (episode refs excluded), or null. */
@@ -616,7 +649,20 @@ export async function runAssistantToolLoop(
         const mentioned = mentionedInTextOrder(
             finalText,
             [...mediaByKey.values()],
-            (row) => ({ refs: [refKey(row)], title: row.title }),
+            (row) => ({
+                refs: [refKey(row)],
+                title: row.title,
+                ...(row.episode
+                    ? {
+                          episode: {
+                              series: row.title,
+                              season: row.episode.seasonNumber,
+                              episode: row.episode.episodeNumber,
+                              title: row.episode.title,
+                          },
+                      }
+                    : {}),
+            }),
             likeSubject(userMessage),
         );
         const taken = new Set(mentioned);

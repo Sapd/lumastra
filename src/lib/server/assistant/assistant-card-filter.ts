@@ -29,15 +29,54 @@ const REF_LINK_WITH_TEXT_RE = /\[([^\]\n]*)\]\(ref:([^)\s]+)\)/g;
 const TITLE_MENTION_MIN_CHARS = 4;
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Where the text names `title` in plain words (case as written, whole words), or -1. */
-function titlePosition(text: string, title: string): number {
+/** Every place the text names `title` in plain words (case as written, whole words). */
+function titleSpans(text: string, title: string): [number, number][] {
     const words = title.match(/[\p{L}\p{N}]+/gu) ?? [];
-    if (words.join('').length < TITLE_MENTION_MIN_CHARS) return -1;
+    if (words.join('').length < TITLE_MENTION_MIN_CHARS) return [];
     const re = new RegExp(
         `(?<![\\p{L}\\p{N}])${words.map(escapeRegExp).join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`,
-        'u',
+        'gu',
     );
-    return re.exec(text)?.index ?? -1;
+    return [...text.matchAll(re)].map((m) => [m.index ?? 0, (m.index ?? 0) + m[0].length]);
+}
+
+/** An episode as the text can name it: by its code or by its own title. */
+export interface NamedEpisode {
+    season: number;
+    episode: number;
+    title?: string | null;
+}
+
+const SEASON_WORDS = 'staffel|season|saison|temporada|stagione|series';
+const EPISODE_WORDS = 'folge|episode|ep\\.?|épisode|episodio|e';
+/** "Episode 60": a placeholder name, no name of its own. */
+const GENERIC_EPISODE_TITLE = /^(?:episode|folge|ep\.?)\s*\d+$/i;
+
+/**
+ * Where `text` names this episode, or -1: by its code ("S38E12", "S3E5",
+ * "3x05", "Staffel 38, Folge 12", "Season 38 Episode 12") or by its title.
+ * A series name alone names no episode.
+ */
+export function episodePosition(text: string, ep: NamedEpisode): number {
+    const s = `0*${ep.season}`;
+    const e = `0*${ep.episode}`;
+    const edge = '(?<![\\p{L}\\p{N}])';
+    const codes = [
+        `${edge}s${s}\\s*[-. ]?\\s*e${e}(?![\\p{N}])`,
+        `${edge}${s}x${e}(?![\\p{N}])`,
+        `${edge}(?:${SEASON_WORDS})\\s*${s}\\s*[,.:;–-]?\\s*(?:(?:und|and|&)\\s*)?(?:${EPISODE_WORDS})\\s*${e}(?![\\p{N}])`,
+    ];
+    const at: number[] = [];
+    for (const code of codes) {
+        const found = new RegExp(code, 'iu').exec(text);
+        if (found) at.push(found.index);
+    }
+    const title = ep.title?.trim() ?? '';
+    if (title && !GENERIC_EPISODE_TITLE.test(title)) {
+        const first = titleSpans(text, title)[0];
+        if (first) at.push(first[0]);
+    }
+    return at.length > 0 ? Math.min(...at) : -1;
 }
 
 /**
@@ -45,11 +84,19 @@ function titlePosition(text: string, title: string): number {
  * when the model wrote the title without a link (**Title**), by the title
  * itself. A link whose text is `subject` (the title the user asked
  * "something like") picks nothing: models put the wrong ref on it.
+ *
+ * An EPISODE item (`episode` given) is named by its ref link or by its code or
+ * own title; its series' name alone does not name it, or an older sibling of
+ * the episode the text means would be shown.
  */
 export function mentionedInTextOrder<T>(
     text: string,
     items: readonly T[],
-    describe: (item: T) => { refs: readonly string[]; title: string | readonly string[] },
+    describe: (item: T) => {
+        refs: readonly string[];
+        title: string | readonly string[];
+        episode?: NamedEpisode & { series: string };
+    },
     subject: string | null = null,
 ): T[] {
     const refPosition = new Map<string, number>();
@@ -59,25 +106,57 @@ export function mentionedInTextOrder<T>(
     }
     const found: { item: T; at: number }[] = [];
     const described = items.map((item) => ({ item, ...describe(item) }));
+    const series = new Set(
+        described.flatMap((d) => (d.episode ? [normalize(d.episode.series)] : [])),
+    );
     // A linked item wins: its title is taken, so another item with the same
     // title (other year or country) is not shown for the same written name.
     const claimed = new Set<string>();
     const linked = new Set<T>();
-    for (const { item, refs, title } of described) {
+    for (const { item, refs, title, episode } of described) {
         const at = refs.flatMap((ref) => refPosition.get(ref) ?? []);
         if (at.length === 0) continue;
         linked.add(item);
         found.push({ item, at: Math.min(...at) });
-        for (const name of [title].flat()) claimed.add(normalize(name));
+        if (!episode) for (const name of [title].flat()) claimed.add(normalize(name));
     }
+    // Where each title is written, so a short title that only occurs inside a
+    // longer one another item has ("Fullmetal Alchemist" in "Fullmetal
+    // Alchemist: Brotherhood") is not counted as written itself.
+    const spans = new Map<T, [number, number][]>();
+    for (const { item, title, episode } of described) {
+        if (episode) continue;
+        spans.set(
+            item,
+            [title].flat().flatMap((name) => titleSpans(text, name)),
+        );
+    }
+    const coveredByLonger = (item: T, span: [number, number]): boolean => {
+        for (const [other, list] of spans) {
+            if (other === item) continue;
+            const inside = list.some(
+                ([a, b]) => a <= span[0] && b >= span[1] && b - a > span[1] - span[0],
+            );
+            if (inside) return true;
+        }
+        return false;
+    };
     // Then titles written without a link: one item per written title.
-    for (const { item, title } of described) {
+    for (const { item, title, episode } of described) {
         if (linked.has(item)) continue;
+        if (episode) {
+            const at = episodePosition(text, episode);
+            // A code alone ("S04E12") needs its series named, unless only one series is on offer.
+            const seriesNamed = series.size === 1 || titleSpans(text, episode.series).length > 0;
+            const byTitle = episode.title ? titleSpans(text, episode.title).length > 0 : false;
+            if (at >= 0 && (seriesNamed || byTitle)) found.push({ item, at });
+            continue;
+        }
         const names = [title].flat();
         if (names.some((name) => claimed.has(normalize(name)))) continue;
-        const at = names.map((name) => titlePosition(text, name)).filter((p) => p >= 0);
+        const at = (spans.get(item) ?? []).filter((span) => !coveredByLonger(item, span));
         if (at.length === 0) continue;
-        found.push({ item, at: Math.min(...at) });
+        found.push({ item, at: Math.min(...at.map((span) => span[0])) });
         for (const name of names) claimed.add(normalize(name));
     }
     return found.sort((a, b) => a.at - b.at).map((entry) => entry.item);
@@ -167,8 +246,17 @@ export function filterCardsByText(
         unique,
         (card) => ({
             refs: cardRefs(card),
-            // An episode card is named by its series ("Quiet Silo S1E2: Pilot" is Quiet Silo).
-            title: card.episode ? [card.title, card.episode.seriesTitle] : card.title,
+            title: card.title,
+            ...(card.episode
+                ? {
+                      episode: {
+                          series: card.episode.seriesTitle,
+                          season: card.episode.seasonNumber,
+                          episode: card.episode.episodeNumber,
+                          title: card.episode.title,
+                      },
+                  }
+                : {}),
         }),
         subject,
     );

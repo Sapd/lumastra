@@ -299,4 +299,14 @@ describe('pointing at the card or button', () => {
         const en = 'S3E5 "Lamp Keepers" is next, 34 min. The card for it is on screen.';
         expect(dropInternalSentences(en)).toBe('S3E5 "Lamp Keepers" is next, 34 min.');
     });
+
+    it('keeps the facts of a sentence whose closing clause points at the card', () => {
+        const de =
+            'Du warst bei Lamp Keepers bei Staffel 3, Folge 16. Weiter geht es mit Staffel 4, Episode 1 („Quiet Harbour", 24 Minuten) – verlinkt ist sie direkt auf der Karte.';
+        expect(dropInternalSentences(de)).toBe(
+            'Du warst bei Lamp Keepers bei Staffel 3, Folge 16. Weiter geht es mit Staffel 4, Episode 1 („Quiet Harbour", 24 Minuten).',
+        );
+        const en = 'Next is S4E1 "Lamp Keepers", 24 min, and the card for it is on screen.';
+        expect(dropInternalSentences(en)).toBe('Next is S4E1 "Lamp Keepers", 24 min.');
+    });
 });

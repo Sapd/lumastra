@@ -51,7 +51,7 @@ describe('filterCardsByText: titles written without a link', () => {
             noir,
         ]);
     });
-    it('names an episode card by its series', () => {
+    it('names an episode card by its code or title, not by its series alone', () => {
         const episode = {
             ...card('Quiet Silo S01E02: Pilot', '11', 'series'),
             episode: {
@@ -62,7 +62,15 @@ describe('filterCardsByText: titles written without a link', () => {
                 title: 'Pilot',
             },
         } as RecommendedMovie;
-        expect(filterCardsByText([paw, episode], 'New: Quiet Silo is back.')).toEqual([episode]);
+        expect(filterCardsByText([paw, episode], 'New: Quiet Silo S1E2 is back.')).toEqual([
+            episode,
+        ]);
+        expect(filterCardsByText([paw, episode], 'New: "Pilot" of Quiet Silo.')).toEqual([episode]);
+        expect(
+            filterCardsByText([paw, episode], 'New: Quiet Silo is back.', '', [], {
+                unnamedEpisodes: 'drop',
+            }),
+        ).toEqual([paw]);
     });
     it('matches whole words in the written case only', () => {
         const text = 'The paw pals are not here, and quiet silo neither.';
@@ -230,5 +238,91 @@ describe('cards of a calendar answer follow the text', () => {
         const text = `[Harbour Lights](ref:episode:ep-81-1) has a new episode.`;
         const out = filterCardsByText([harbour1, harbour2, meadow], text);
         expect(out).toEqual([harbour1]);
+    });
+});
+
+describe('filterCardsByText: episode cards need their episode named', () => {
+    function episodeCard(series: string, ext: string, season: number, ep: number, title: string) {
+        return {
+            ...card(`${series} S${season}E${ep}: ${title}`, ext, 'series'),
+            actionUrl: `/watch/ep-${ext}-${season}-${ep}`,
+            episode: {
+                id: `ep-${ext}-${season}-${ep}`,
+                seriesTitle: series,
+                seasonNumber: season,
+                episodeNumber: ep,
+                title,
+            },
+        } as RecommendedMovie;
+    }
+    const older = episodeCard('Quiet Silo', '11', 38, 11, 'Old Harbour');
+    const named = episodeCard('Quiet Silo', '11', 38, 12, 'Lantern Night');
+    const drop = { unnamedEpisodes: 'drop' } as const;
+
+    it('shows no card of an older sibling when the named episode is not in the library', () => {
+        const text = 'Next: **Quiet Silo** S38E12 airs on Monday.';
+        expect(filterCardsByText([older], text, '', [], drop)).toEqual([]);
+    });
+
+    it('keeps the card of the episode the text names and no sibling', () => {
+        const text = 'Quiet Silo S38E12 is out.';
+        expect(filterCardsByText([older, named], text, '', [], drop)).toEqual([named]);
+    });
+
+    it.each([
+        'Quiet Silo S38E12',
+        'Quiet Silo, Staffel 38, Folge 12',
+        'Quiet Silo Season 38 Episode 12',
+        'Quiet Silo s38e12',
+        'Quiet Silo 38x12',
+    ])('reads the code in "%s"', (text) => {
+        expect(filterCardsByText([older, named], text, '', [], drop)).toEqual([named]);
+    });
+
+    it('reads a short code and does not mistake E5 for E50', () => {
+        const e5 = episodeCard('Quiet Silo', '11', 3, 5, 'Five');
+        const e50 = episodeCard('Quiet Silo', '11', 3, 50, 'Fifty');
+        expect(filterCardsByText([e50, e5], 'Quiet Silo S3E5 tonight', '', [], drop)).toEqual([e5]);
+        expect(filterCardsByText([e50, e5], 'Quiet Silo S3E50 tonight', '', [], drop)).toEqual([
+            e50,
+        ]);
+    });
+
+    it('names an episode by its own title', () => {
+        expect(
+            filterCardsByText([older, named], 'Watch "Lantern Night" next.', '', [], drop),
+        ).toEqual([named]);
+    });
+
+    it('needs the series named when the code could belong to another series', () => {
+        const other = episodeCard('Paw Pals', '22', 38, 12, 'Other Day');
+        expect(filterCardsByText([named, other], 'Paw Pals S38E12.', '', [], drop)).toEqual([
+            other,
+        ]);
+    });
+
+    it('still keeps an episode linked by its ref', () => {
+        expect(
+            filterCardsByText(
+                [older, named],
+                '[Neue Folge](ref:episode:ep-11-38-12)',
+                '',
+                [],
+                drop,
+            ),
+        ).toEqual([named]);
+    });
+});
+
+describe('filterCardsByText: a short title inside a longer mentioned title', () => {
+    const brotherhood = card('Fullmetal Alchemist: Brotherhood', '71');
+    const plain = card('Fullmetal Alchemist', '72');
+    it('does not count the shorter title as mentioned', () => {
+        const text = 'Try **Fullmetal Alchemist: Brotherhood** if you liked it.';
+        expect(filterCardsByText([plain, brotherhood], text)).toEqual([brotherhood]);
+    });
+    it('counts the shorter title when it is also written on its own', () => {
+        const text = 'Fullmetal Alchemist: Brotherhood is better than Fullmetal Alchemist.';
+        expect(filterCardsByText([plain, brotherhood], text)).toEqual([brotherhood, plain]);
     });
 });

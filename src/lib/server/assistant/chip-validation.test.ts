@@ -73,6 +73,10 @@ describe('content rules', () => {
         'Was streamt gerade Neues?',
         'Welche Kritiken gibt es zu Dune?',
         'Was ist die beste Folge von Fargo?',
+        'Zeig mir eine Fantasy-Serie in meiner Nähe',
+        'Show me a fantasy series near me',
+        'Any nearby cinema with sci-fi?',
+        'Gibt es Krimis in der Nähe?',
     ])('drops the unanswerable chip %s', (chip) => {
         expect(validateChipText(chip)).toBeNull();
     });
