@@ -47,6 +47,7 @@ describe('production migration registry', () => {
             { version: '16.476.0', name: 'series_follow_mute_exclusive' },
             { version: '16.477.0', name: 'arr_language_wishes' },
             { version: '16.478.0', name: 'user_assistant_dossier' },
+            { version: '16.479.0', name: 'repair_series_watched_from_migration_backfill' },
         ]);
     });
 });
