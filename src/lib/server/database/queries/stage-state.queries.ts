@@ -517,6 +517,22 @@ function coerceLastError(raw: unknown): StageErrorDetail | null {
     return out;
 }
 
+/**
+ * Prior failed attempts recorded on one stage row (0 when there is no row). Inside a
+ * running stage this is the count BEFORE the current attempt: `run-wrapper.ts` treats
+ * the current failure as attempt `priorAttempts + 1` and dead-letters at `maxAttempts`.
+ */
+export async function getStageAttempt(
+    sql: postgres.Sql,
+    mediaItemId: string,
+    stageId: string,
+): Promise<number> {
+    const [row] = await sql<{ attempt: number }[]>`
+        SELECT attempt FROM media_item_stage_state
+        WHERE media_item_id = ${mediaItemId}::uuid AND stage_id = ${stageId}`;
+    return row?.attempt ?? 0;
+}
+
 export async function findRowsByItem(
     sql: postgres.Sql,
     mediaItemId: string,

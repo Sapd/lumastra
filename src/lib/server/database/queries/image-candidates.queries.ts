@@ -5,6 +5,7 @@ import { IMAGE_PROVIDERS } from '$lib/schemas/image-candidates.js';
 import { isUuid, normalizeUuid } from '$lib/server/utils/media-key-parser.js';
 import type postgres from 'postgres';
 import { withTx } from '../with-tx.js';
+import type { ImageCandidateWithLocalContent } from './image-descriptor.queries.js';
 import type {
     ImageCandidate,
     ImageProvider,
@@ -60,6 +61,44 @@ export async function getSelectedImageCandidate(
         language, width, height, chosen_by, to_char(fetched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS fetched_at, locked, selected, suppressed, selection_order, sort_order, file_path, remote_url
         FROM image_candidates WHERE (media_item_id = ${isUuid(id) ? id : null}::uuid OR person_ref = ${isUuid(id) ? null : id}) AND artwork_type = ${role} AND selected AND NOT suppressed
         ORDER BY selection_order, sort_order, created_at, id LIMIT 1 OFFSET ${index}`;
+    return rows[0] ?? null;
+}
+
+/**
+ * The best picture already on disk for a media item's slot, other than `excludeId`.
+ *
+ * Used when the automatically elected candidate is a remote reference that can no longer
+ * be fetched (prod 2026-12-18: TMDB withdrew four episode stills and answered 403, while
+ * each episode had an ffmpeg frame on disk; viewers got the placeholder). Same exclusions
+ * as `reselect_image_candidates`: suppressed rows, provider suppressions, and an episode
+ * thumb that belongs to a multi-episode file's other episodes. Sidecars and embedded art
+ * before generated frames, as in the election ranking.
+ */
+export async function getLocalFallbackImageCandidate(
+    sql: postgres.Sql,
+    mediaItemId: string,
+    role: CandidateRole,
+    excludeId?: string,
+): Promise<ImageCandidateWithLocalContent | null> {
+    if (!isUuid(mediaItemId)) return null;
+    const rows = await sql<ImageCandidateWithLocalContent[]>`
+        SELECT c.id, c.media_item_id, c.person_ref, c.artwork_type, c.provider, c.provider_ref,
+            c.language, c.width, c.height, c.chosen_by,
+            to_char(c.fetched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS fetched_at,
+            c.locked, c.selected, c.suppressed, c.selection_order, c.sort_order, c.file_path,
+            c.remote_url, c.local_content_hash
+        FROM image_candidates c
+        WHERE c.media_item_id = ${mediaItemId}::uuid AND c.artwork_type = ${role}
+          AND c.source = 'local' AND c.file_path IS NOT NULL AND NOT c.suppressed
+          AND c.id IS DISTINCT FROM ${excludeId ?? null}::uuid
+          AND NOT EXISTS (SELECT 1 FROM image_provider_suppressions p
+              WHERE p.owner = c.media_item_id::text AND p.role IN ('*', c.artwork_type)
+                AND p.provider IN ('*', c.provider))
+          AND NOT (c.artwork_type = 'thumb' AND is_bounded_episode_file_thumb(c.media_item_id, c.file_path))
+        ORDER BY CASE WHEN c.provider IN ('local-folder', 'embedded') THEN 0
+                      WHEN c.provider IN ('frame-extract', 'generated') THEN 1 ELSE 2 END,
+            c.sort_order, c.created_at DESC, c.id
+        LIMIT 1`;
     return rows[0] ?? null;
 }
 

@@ -36,6 +36,7 @@ import {
     getSelectedImageCandidate,
     registerPersonImageCandidate,
     getSuppressedImageProviders,
+    getLocalFallbackImageCandidate,
 } from '$lib/server/database/queries/image-candidates.queries.js';
 import {
     resolveSelectedImageCandidate,
@@ -784,6 +785,44 @@ export class ImageProxyService {
                         };
                     }
                     if (candidate) {
+                        // An automatic election of a remote picture that can no longer be
+                        // fetched (TMDB withdrew it, 403/404) must not hide a picture we
+                        // already have on disk: serve the owner's best local candidate for
+                        // the slot instead of the placeholder. No servedRevision, so the
+                        // response is not cached as the elected identity's bytes, and the
+                        // remote wins again as soon as it answers. An admin or user choice
+                        // is kept as chosen. Slot 0 only: a gallery index past a dead remote
+                        // would otherwise repeat the same local picture.
+                        if (
+                            !selected &&
+                            !options.index &&
+                            !candidate.locked &&
+                            candidate.chosen_by === 'auto' &&
+                            !candidate.file_path &&
+                            candidate.media_item_id
+                        ) {
+                            const local = await getLocalFallbackImageCandidate(
+                                this.sql,
+                                candidate.media_item_id,
+                                candidate.artwork_type,
+                                candidate.id,
+                            );
+                            const fallback = local
+                                ? await this.serveImageCandidate(local, type, options, row)
+                                : null;
+                            if (fallback && local) {
+                                cacheStatus = fallback.cacheStatus;
+                                returnedBytes = fallback.buffer.length;
+                                return {
+                                    ...fallback,
+                                    servedRevision: undefined,
+                                    provenance: {
+                                        provider: local.provider,
+                                        providerRef: local.provider_ref,
+                                    },
+                                };
+                            }
+                        }
                         if (candidate.locked)
                             logger.warn('Locked image selection could not be served', {
                                 uuid: resolvedUuid,

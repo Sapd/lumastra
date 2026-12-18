@@ -34,8 +34,14 @@ const {
     mockGetSeasonBackfillTarget,
     mockGetOwnLocalArtwork,
     mockMaterializeProviderArtwork,
+    mockGetStageAttempt,
+    mockGetLocalFallbackImageCandidate,
+    mockGetSelectedImageCandidate,
     configState,
 } = vi.hoisted(() => ({
+    mockGetSelectedImageCandidate: vi.fn(),
+    mockGetStageAttempt: vi.fn(),
+    mockGetLocalFallbackImageCandidate: vi.fn(),
     mockConsumeBudget: vi.fn(),
     mockPeekBudget: vi.fn(),
     mockCheckHeadroom: vi.fn(),
@@ -67,6 +73,13 @@ vi.mock('../../../../database/queries/provider-artwork.queries.js', () => ({
 vi.mock('../../../../database/queries/media-artwork.queries.js', () => ({
     getOwnLocalArtwork: mockGetOwnLocalArtwork,
 }));
+vi.mock('../../../../database/queries/stage-state.queries.js', () => ({
+    getStageAttempt: mockGetStageAttempt,
+}));
+vi.mock('../../../../database/queries/image-candidates.queries.js', () => ({
+    getLocalFallbackImageCandidate: mockGetLocalFallbackImageCandidate,
+    getSelectedImageCandidate: mockGetSelectedImageCandidate,
+}));
 vi.mock('../../../../services/media-image-storage.service.js', () => ({
     materializeProviderArtwork: mockMaterializeProviderArtwork,
     resolveArtworkWritePath: vi.fn(),
@@ -76,6 +89,7 @@ vi.mock('../../../../services/media-image-storage.service.js', () => ({
 import {
     providerArtworkLogoTask,
     providerArtworkSeasonPosterTask,
+    providerArtworkThumbTask,
 } from '../provider-artwork-backfill.js';
 
 function makeCtx(input: { mediaItemId: string; dryRun?: boolean }) {
@@ -98,6 +112,14 @@ describe('provider-artwork-backfill: retry disposition', () => {
         mockCheckHeadroom.mockResolvedValue({ ok: true, volumes: [] });
         mockConsumeBudget.mockResolvedValue(true);
         mockGetOwnLocalArtwork.mockResolvedValue(null);
+        mockGetStageAttempt.mockResolvedValue(0);
+        mockGetLocalFallbackImageCandidate.mockResolvedValue(null);
+        mockGetSelectedImageCandidate.mockResolvedValue({
+            provider: 'tmdb',
+            chosen_by: 'auto',
+            locked: false,
+            file_path: null,
+        });
         mockGetWinningProviderArtworkPath.mockResolvedValue({
             provider: 'tmdb',
             path: '/umNJYUzgeOilCwFzp341ysKBgL8.svg',
@@ -141,6 +163,98 @@ describe('provider-artwork-backfill: retry disposition', () => {
 
             await expect(
                 providerArtworkLogoTask.execute(makeCtx({ mediaItemId: 'item-ro-mount' })),
+            ).rejects.toMatchObject({ kind: 'transient' });
+        });
+    });
+
+    // prod 2026-12-18: TMDB withdrew four Ted Lasso stills (CDN 403). Each episode
+    // had its own extracted frame, yet the stage dead-lettered into a critical alert.
+    describe('Lane A — provider copy unreachable while a local picture exists', () => {
+        const localFrame = {
+            id: 'frame-1',
+            provider: 'frame-extract',
+            file_path: '/data/series/Show/Season 04/ep-thumb.jpg',
+        };
+
+        beforeEach(() => {
+            mockGetWinningProviderArtworkPath.mockResolvedValue({
+                provider: 'tmdb',
+                path: '/6FuGBZrNxkn3nsAG5Fg5whBxCsL.jpg',
+            });
+            mockMaterializeProviderArtwork.mockResolvedValue({
+                materialized: false,
+                reason: 'fetch-failed',
+            });
+        });
+
+        it('completes as a decision on the last attempt when a local picture exists', async () => {
+            mockGetStageAttempt.mockResolvedValue(29);
+            mockGetLocalFallbackImageCandidate.mockResolvedValue(localFrame);
+
+            const result = await providerArtworkThumbTask.execute(
+                makeCtx({ mediaItemId: 'ep-withdrawn' }),
+            );
+
+            expect(result).toMatchObject({
+                success: true,
+                itemsProcessed: 0,
+                result: { materialized: false, reason: 'provider-unreachable-local-fallback' },
+            });
+            expect(mockGetStageAttempt).toHaveBeenCalledWith(
+                expect.anything(),
+                'ep-withdrawn',
+                'provider-artwork-thumb',
+            );
+            expect(mockGetLocalFallbackImageCandidate).toHaveBeenCalledWith(
+                expect.anything(),
+                'ep-withdrawn',
+                'thumb',
+            );
+        });
+
+        it('keeps retrying before the last attempt, so an outage does not lose the provider picture', async () => {
+            mockGetStageAttempt.mockResolvedValue(28);
+            mockGetLocalFallbackImageCandidate.mockResolvedValue(localFrame);
+
+            await expect(
+                providerArtworkThumbTask.execute(makeCtx({ mediaItemId: 'ep-outage' })),
+            ).rejects.toMatchObject({ kind: 'transient' });
+        });
+
+        it('still dead-letters on the last attempt when there is no local picture', async () => {
+            mockGetStageAttempt.mockResolvedValue(29);
+
+            await expect(
+                providerArtworkThumbTask.execute(makeCtx({ mediaItemId: 'ep-nothing' })),
+            ).rejects.toMatchObject({ kind: 'transient' });
+        });
+
+        it('still dead-letters when an admin locked the withdrawn picture', async () => {
+            // The proxy serves a locked choice as chosen, so viewers see the placeholder.
+            mockGetStageAttempt.mockResolvedValue(29);
+            mockGetLocalFallbackImageCandidate.mockResolvedValue(localFrame);
+            mockGetSelectedImageCandidate.mockResolvedValue({
+                provider: 'tmdb',
+                chosen_by: 'admin',
+                locked: true,
+                file_path: null,
+            });
+
+            await expect(
+                providerArtworkThumbTask.execute(makeCtx({ mediaItemId: 'ep-locked' })),
+            ).rejects.toMatchObject({ kind: 'transient' });
+        });
+
+        it('does not hide a write failure an operator can fix', async () => {
+            mockGetStageAttempt.mockResolvedValue(29);
+            mockGetLocalFallbackImageCandidate.mockResolvedValue(localFrame);
+            mockMaterializeProviderArtwork.mockResolvedValue({
+                materialized: false,
+                reason: 'write-path-failed',
+            });
+
+            await expect(
+                providerArtworkThumbTask.execute(makeCtx({ mediaItemId: 'ep-ro-mount' })),
             ).rejects.toMatchObject({ kind: 'transient' });
         });
     });

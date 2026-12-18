@@ -100,6 +100,11 @@ import {
     getSeasonBackfillTarget,
 } from '../../../database/queries/provider-artwork.queries.js';
 import { getOwnLocalArtwork } from '../../../database/queries/media-artwork.queries.js';
+import {
+    getLocalFallbackImageCandidate,
+    getSelectedImageCandidate,
+} from '../../../database/queries/image-candidates.queries.js';
+import { getStageAttempt } from '../../../database/queries/stage-state.queries.js';
 import { buildWinningProviderArtworkPathFilterFragment } from '../../../database/queries/builders/provider-metadata.builder.js';
 import { checkArtworkDiskHeadroom } from '../../../utils/artwork-volume-headroom.js';
 import { consumeArtworkBudget, peekArtworkBudget } from '../../../utils/artwork-rate-budget.js';
@@ -142,6 +147,9 @@ interface ProviderArtworkTaskResult {
     /** Present on a dry run. */
     sourceUrl?: string;
 }
+
+/** Retry cap of the poster/backdrop/logo/thumb stages (Lane A). */
+const LANE_A_MAX_ATTEMPTS = 30;
 
 const BYTES_PER_GB = 1024 * 1024 * 1024;
 
@@ -391,6 +399,23 @@ function isRetryableSkip(reason: string | undefined): boolean {
     return reason === 'fetch-failed' || reason === 'write-failed' || reason === 'write-path-failed';
 }
 
+/**
+ * Whether the image proxy shows a local picture for this slot while the provider copy
+ * cannot be fetched: the election is automatic and unlocked (an admin's or user's choice
+ * is served as chosen, so a dead one must stay visible as a failure) and a local
+ * candidate exists. Mirrors the fallback in `ImageProxyService._getImageByCatalogIdImpl`.
+ */
+async function servesLocalFallback(
+    sql: TaskContext<ProviderArtworkTaskInput>['sql'],
+    mediaItemId: string,
+    artworkType: MaterializableArtworkType,
+): Promise<boolean> {
+    const elected = await getSelectedImageCandidate(sql, mediaItemId, artworkType);
+    if (elected && (elected.locked || elected.chosen_by !== 'auto' || elected.file_path))
+        return false;
+    return (await getLocalFallbackImageCandidate(sql, mediaItemId, artworkType)) !== null;
+}
+
 // ---------------------------------------------------------------------------
 // Lane A executor (poster / backdrop / logo / thumb)
 // ---------------------------------------------------------------------------
@@ -489,6 +514,32 @@ function makeLaneAExecute(
         );
 
         if (!outcome.materialized && isRetryableSkip(outcome.reason)) {
+            // Last attempt, and the item already shows a picture of its own from disk
+            // (the image proxy serves it while the provider copy cannot be fetched):
+            // finish as a decision instead of dead-lettering. Nothing is left for an
+            // operator to fix, and a critical "needs attention" alert for it was noise
+            // (prod 2026-12-18: four episode stills TMDB had withdrawn, each episode
+            // with its own extracted frame). Earlier attempts still retry, so a short
+            // provider outage does not lose the provider picture; `invalidatedBy`
+            // re-opens the row when the provider metadata changes.
+            if (
+                outcome.reason === 'fetch-failed' &&
+                (await getStageAttempt(ctx.sql, mediaItemId, `provider-artwork-${artworkType}`)) +
+                    1 >=
+                    LANE_A_MAX_ATTEMPTS &&
+                (await servesLocalFallback(ctx.sql, mediaItemId, artworkType))
+            ) {
+                ctx.logger.info('provider-artwork: provider copy unreachable, local picture kept', {
+                    mediaItemId,
+                    artworkType,
+                    url,
+                });
+                return {
+                    success: true,
+                    itemsProcessed: 0,
+                    result: { materialized: false, reason: 'provider-unreachable-local-fallback' },
+                };
+            }
             throw new TaskError({
                 message: `provider-artwork ${artworkType}: ${outcome.reason} for ${mediaItemId} (${url})`,
                 kind: 'transient',
@@ -784,7 +835,7 @@ export const providerArtworkPosterTask = defineTask<
             enqueueable: true,
             terminalDisposition: providerArtworkGlobalGuard,
             retryPolicy: {
-                maxAttempts: 30,
+                maxAttempts: LANE_A_MAX_ATTEMPTS,
                 backoff: 'exponential',
                 initialDelayMs: 60_000,
                 maxDelayMs: 21_600_000,
@@ -832,7 +883,7 @@ export const providerArtworkBackdropTask = defineTask<
             enqueueable: true,
             terminalDisposition: providerArtworkGlobalGuard,
             retryPolicy: {
-                maxAttempts: 30,
+                maxAttempts: LANE_A_MAX_ATTEMPTS,
                 backoff: 'exponential',
                 initialDelayMs: 60_000,
                 maxDelayMs: 21_600_000,
@@ -880,7 +931,7 @@ export const providerArtworkLogoTask = defineTask<
             enqueueable: true,
             terminalDisposition: providerArtworkGlobalGuard,
             retryPolicy: {
-                maxAttempts: 30,
+                maxAttempts: LANE_A_MAX_ATTEMPTS,
                 backoff: 'exponential',
                 initialDelayMs: 60_000,
                 maxDelayMs: 21_600_000,
@@ -928,7 +979,7 @@ export const providerArtworkThumbTask = defineTask<
             enqueueable: true,
             terminalDisposition: providerArtworkGlobalGuard,
             retryPolicy: {
-                maxAttempts: 30,
+                maxAttempts: LANE_A_MAX_ATTEMPTS,
                 backoff: 'exponential',
                 initialDelayMs: 60_000,
                 maxDelayMs: 21_600_000,

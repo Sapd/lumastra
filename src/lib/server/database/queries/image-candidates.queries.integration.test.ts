@@ -11,6 +11,7 @@ import {
     getSelectedImageCandidate,
     updateImageSelectionPolicy,
     registerPersonImageCandidate,
+    getLocalFallbackImageCandidate,
 } from './image-candidates.queries.js';
 import { upsertProviderMetadataUnlessLocked } from './media-upsert.js';
 import { resolvePersonImageSet } from '$lib/server/services/image-descriptor/people.js';
@@ -246,6 +247,51 @@ describe('image candidates database', () => {
         expect((await getSelectedImageCandidate(sql, id, 'thumb'))?.provider).toBe('tmdb');
         await updateImageSelectionPolicy(sql, DEFAULT_IMAGE_CANDIDATE_ORDER, 'generated');
         expect((await getSelectedImageCandidate(sql, id, 'thumb'))?.provider).toBe('frame-extract');
+    });
+    it('finds the on-disk fallback behind an elected provider still', async () => {
+        // prod 2026-12-18: a withdrawn TMDB still stayed elected over the episode's frame.
+        const id = await item('episode');
+        await registerImageCandidate(sql, {
+            mediaItemId: id,
+            role: 'thumb',
+            provider: 'frame-extract',
+            providerRef: '/frames/frame.jpg',
+            filePath: '/frames/frame.jpg',
+        });
+        await registerImageCandidate(sql, {
+            mediaItemId: id,
+            role: 'thumb',
+            provider: 'tmdb',
+            providerRef: '/withdrawn.jpg',
+        });
+        const elected = await getSelectedImageCandidate(sql, id, 'thumb');
+        expect(elected?.provider).toBe('tmdb');
+
+        const fallback = await getLocalFallbackImageCandidate(sql, id, 'thumb', elected?.id);
+        expect(fallback).toMatchObject({
+            provider: 'frame-extract',
+            file_path: '/frames/frame.jpg',
+        });
+
+        // A sidecar outranks a generated frame, as in the election ranking.
+        await registerImageCandidate(sql, {
+            mediaItemId: id,
+            role: 'thumb',
+            provider: 'local-folder',
+            providerRef: '/frames/episode-thumb.jpg',
+            filePath: '/frames/episode-thumb.jpg',
+        });
+        expect(
+            (await getLocalFallbackImageCandidate(sql, id, 'thumb', elected?.id))?.provider,
+        ).toBe('local-folder');
+
+        // Hidden pictures never come back through the fallback.
+        await sql`UPDATE image_candidates SET suppressed = true
+            WHERE media_item_id = ${id} AND provider = 'local-folder'`;
+        await sql`INSERT INTO image_provider_suppressions (owner, provider, role)
+            VALUES (${id}, 'frame-extract', 'thumb')`;
+        expect(await getLocalFallbackImageCandidate(sql, id, 'thumb', elected?.id)).toBeNull();
+        expect(await getLocalFallbackImageCandidate(sql, 'not-a-uuid', 'thumb')).toBeNull();
     });
     it('descriptor exposes selected provenance for all catalog image types', async () => {
         for (const type of ['movie', 'tv', 'season', 'episode', 'album', 'artist', 'audiobook']) {
