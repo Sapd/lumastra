@@ -7,17 +7,17 @@ import { Logger } from '../../utils/logger.js';
 const logger = Logger.for('Migration16_479_RepairSeriesWatchedFromMigrationBackfill');
 
 /**
- * Repair series-level "watched" rows that the April 2026 watch-state backfill
- * (M0, a86a744db7) copied in with `source = 'migration'`.
+ * Repair series-level "watched" rows that the watch-state backfill (M0,
+ * a86a744db7, written in April 2026) copied in with `source = 'migration'`.
  *
  * Why: the backfill took Jellyfin's series-level `Played` flag at face value
- * (bulk syncs of 2026-01-27 and 2026-02-19). Jellyfin reports a series as
- * played when NOTHING in it is unplayed for that user, so a series with no
- * episodes always qualifies and a series whose episodes were never played for
- * the user can still carry the flag. Every such `media_type = 'tv'` row got a
- * `migration` `mark_watched` event, so users count as having seen Vikings (0
- * episodes), Pokemon (1330) and the like. The assistant and recommendations read
- * those rows as "seen".
+ * (bulk syncs with `occurred_at` 2026-01-27 and 2026-02-19; on prod the events
+ * were recorded 2026-06-11). Jellyfin reports a series as played when NOTHING in
+ * it is unplayed for that user, so a series with no episodes always qualifies
+ * and a series whose episodes were never played for the user can still carry the
+ * flag. Every such `media_type = 'tv'` row got a `migration` `mark_watched`
+ * event, so users count as having seen Vikings (0 episodes), Pokemon (1330) and
+ * the like. The assistant and recommendations read those rows as "seen".
  *
  * What is repaired: a series-level `user_media_state` row that is watched with
  * `last_event_source = 'migration'` AND the user watched fewer than 50 % of the
@@ -36,13 +36,17 @@ const logger = Logger.for('Migration16_479_RepairSeriesWatchedFromMigrationBackf
  * events; `repudiateEvents` cascades the same way). `getEventsSinceLastSnapshot`
  * and the rebuilder ignore repudiated events. Nothing is deleted from the log.
  *
- * State: when no live event remains for the pair the state row is deleted (the
- * rebuilder deletes a row whose events are all gone, `computeStateFromEvents`
- * returning null). When events of other sources remain, `is_watched` is
- * re-arbitrated like the rebuilder does (latest decisive event per source,
- * highest `SOURCE_PRIORITY` wins, source name breaks ties), `watch_count` and the
- * last-event pointer are recomputed from the remaining events, and the other
- * fields are left for the next rebuild.
+ * State: the repaired pair has no live event left, so the state row is deleted,
+ * as the rebuilder does when `computeStateFromEvents` returns null. The one
+ * exception is a favourite: `is_favorite` is a plain column, not derived from
+ * events, so a favourited row is kept and reset to an empty state instead
+ * (unwatched, count 0, no timestamps, no resume point, no event pointer).
+ *
+ * Pairs that still have a live event of another source (jellyfin-sync, a user
+ * mark, a player event, ...) are skipped entirely: no repudiation, no state
+ * change. Deriving their state means running the full rebuilder arbitration,
+ * which this migration does not copy; they are counted and logged for a manual
+ * look. On prod there are none.
  *
  * Local only: the repaired events are `migration` events, which are not in
  * `PUSHABLE_SOURCES` (only lumastra-player / -offline / -user-mark are pushed,
@@ -51,21 +55,19 @@ const logger = Logger.for('Migration16_479_RepairSeriesWatchedFromMigrationBackf
  * is queued for Jellyfin or any other provider. `user_media_events` has no
  * triggers; `user_media_state` only has the replica-capture trigger `sync_row`.
  *
- * Idempotent: a repaired pair no longer matches the selection (its row is gone
- * or no longer has `last_event_source = 'migration'`), so a second run touches
- * nothing. Bounded: row-level work on about 800 pairs in one transaction with
- * a 5 s lock timeout, no table locks.
+ * Idempotent: a repaired pair no longer matches the selection (its row is gone,
+ * or reset with `is_watched = false`), so a second run touches nothing.
+ * Bounded: row-level work on about 800 pairs in one statement with a 5 s lock
+ * timeout, no table locks.
  */
 /**
  * One statement, so it is atomic on its own and needs no temp table (the
  * integration-test migration runner applies migrations on a pool, not inside a
- * transaction). Data-modifying CTEs all read the statement's starting snapshot,
- * so "live events that remain" is spelled out as a predicate rather than read
- * back after the repudiation.
+ * transaction).
  */
 const SQL = `
     WITH series_state AS (
-        SELECT st.user_id, st.media_id
+        SELECT st.user_id, st.media_id, st.is_favorite
         FROM user_media_state st
         JOIN media_items series ON series.id = st.media_id AND series.media_type = 'tv'
         WHERE st.is_watched
@@ -81,8 +83,16 @@ const SQL = `
           AND COALESCE(season.season_number, 1) > 0
           AND season.parent_id IN (SELECT media_id FROM series_state)
     ),
-    targets AS MATERIALIZED (
-        SELECT ss.user_id, ss.media_id
+    candidates AS MATERIALIZED (
+        SELECT ss.user_id, ss.media_id, ss.is_favorite,
+               EXISTS (
+                   SELECT 1 FROM user_media_events e
+                    WHERE e.user_id = ss.user_id
+                      AND e.media_id = ss.media_id
+                      AND e.repudiated_at IS NULL
+                      AND e.source <> 'migration'
+                      AND e.event_type <> 'state_snapshot'
+               ) AS has_other_live_events
         FROM series_state ss
         CROSS JOIN LATERAL (
             SELECT
@@ -98,6 +108,9 @@ const SQL = `
         ) c
         WHERE c.total = 0 OR c.watched * 2 < c.total
     ),
+    targets AS MATERIALIZED (
+        SELECT user_id, media_id, is_favorite FROM candidates WHERE NOT has_other_live_events
+    ),
     repudiated AS (
         UPDATE user_media_events e
            SET repudiated_at = now()
@@ -108,87 +121,42 @@ const SQL = `
            AND (e.source = 'migration' OR e.event_type = 'state_snapshot')
         RETURNING e.id
     ),
-    -- What stays live for a repaired pair: everything that is not a migration
-    -- event and not a snapshot (all of which are repudiated above).
-    live AS (
-        SELECT e.user_id, e.media_id, e.source, e.event_type, e.occurred_at, e.recorded_at
-        FROM user_media_events e
-        JOIN targets t ON t.user_id = e.user_id AND t.media_id = e.media_id
-        WHERE e.repudiated_at IS NULL
-          AND e.source <> 'migration'
-          AND e.event_type <> 'state_snapshot'
-    ),
     deleted AS (
         DELETE FROM user_media_state s
          USING targets t
          WHERE s.user_id = t.user_id
            AND s.media_id = t.media_id
-           AND NOT EXISTS (
-               SELECT 1 FROM live l WHERE l.user_id = t.user_id AND l.media_id = t.media_id
-           )
+           AND s.is_favorite IS NOT TRUE
         RETURNING 1
     ),
-    -- Pairs that keep live events of other sources: re-arbitrate the verdict
-    -- the way computeStateFromEvents does.
-    latest_decisive AS (
-        SELECT DISTINCT ON (user_id, media_id, source)
-               user_id, media_id, source, event_type
-        FROM live
-        WHERE event_type IN ('completed', 'mark_watched', 'mark_unwatched')
-        ORDER BY user_id, media_id, source, occurred_at DESC, recorded_at DESC
-    ),
-    verdict AS (
-        SELECT DISTINCT ON (user_id, media_id)
-               user_id, media_id, (event_type <> 'mark_unwatched') AS is_watched
-        FROM latest_decisive
-        ORDER BY user_id, media_id,
-                 CASE source
-                     WHEN 'lumastra-user-mark' THEN 100
-                     WHEN 'lumastra-player' THEN 90
-                     WHEN 'lumastra-offline' THEN 90
-                     ELSE 10
-                 END DESC,
-                 source ASC
-    ),
-    newest AS (
-        SELECT DISTINCT ON (user_id, media_id)
-               user_id, media_id, occurred_at, source
-        FROM live
-        ORDER BY user_id, media_id, occurred_at DESC, recorded_at DESC
-    ),
-    tally AS (
-        SELECT user_id, media_id,
-               count(*) FILTER (WHERE event_type IN ('completed', 'mark_watched')) AS positives,
-               count(*) FILTER (WHERE event_type = 'mark_unwatched') AS negatives
-        FROM live
-        GROUP BY user_id, media_id
-    ),
-    recomputed AS (
+    reset AS (
         UPDATE user_media_state s
-           SET is_watched = COALESCE(v.is_watched, false),
-               watch_count = CASE
-                   WHEN COALESCE(v.is_watched, false)
-                       THEN GREATEST(1, tl.positives - tl.negatives)
-                   ELSE GREATEST(0, tl.positives - tl.negatives)
-               END,
-               last_event_at = n.occurred_at,
-               last_event_source = n.source
-          FROM newest n
-          JOIN tally tl ON tl.user_id = n.user_id AND tl.media_id = n.media_id
-          LEFT JOIN verdict v ON v.user_id = n.user_id AND v.media_id = n.media_id
-         WHERE s.user_id = n.user_id
-           AND s.media_id = n.media_id
+           SET is_watched = false,
+               watch_count = 0,
+               resume_position_ms = 0,
+               runtime_ms = NULL,
+               first_watched_at = NULL,
+               last_watched_at = NULL,
+               last_event_at = NULL,
+               last_event_source = NULL,
+               highest_session_elapsed_ms = NULL
+          FROM targets t
+         WHERE s.user_id = t.user_id
+           AND s.media_id = t.media_id
+           AND s.is_favorite IS TRUE
         RETURNING 1
     )
     SELECT (SELECT count(*) FROM repudiated)::int AS events_repudiated,
            (SELECT count(*) FROM deleted)::int AS state_rows_deleted,
-           (SELECT count(*) FROM recomputed)::int AS state_rows_recomputed
+           (SELECT count(*) FROM reset)::int AS state_rows_reset,
+           (SELECT count(*) FROM candidates WHERE has_other_live_events)::int AS pairs_skipped
 `;
 
 interface RepairCounts {
     events_repudiated: number;
     state_rows_deleted: number;
-    state_rows_recomputed: number;
+    state_rows_reset: number;
+    pairs_skipped: number;
 }
 
 export const migration_16_479_0: Migration = {
@@ -203,7 +171,8 @@ export const migration_16_479_0: Migration = {
         logger.info('Repaired series-level watched rows from the migration backfill', {
             eventsRepudiated: counts?.events_repudiated ?? 0,
             stateRowsDeleted: counts?.state_rows_deleted ?? 0,
-            stateRowsRecomputed: counts?.state_rows_recomputed ?? 0,
+            stateRowsReset: counts?.state_rows_reset ?? 0,
+            pairsSkippedWithOtherLiveEvents: counts?.pairs_skipped ?? 0,
         });
     },
 };
