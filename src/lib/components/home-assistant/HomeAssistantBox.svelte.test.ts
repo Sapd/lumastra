@@ -2921,7 +2921,7 @@ describe('poster row on the first screen', () => {
         // The poster comes from the card's ids; its frame is there before it loads.
         const img = tiles[0].querySelector('img')!;
         expect(img.getAttribute('src')).toContain(SERIES_ID);
-        expect(img.getAttribute('loading')).toBe('lazy');
+        expect(img.getAttribute('loading')).toBe('eager');
         expect(img.getAttribute('width')).toBe('96');
         expect(img.getAttribute('height')).toBe('144');
         expect(tiles[0].querySelector('.poster')).toBeTruthy();

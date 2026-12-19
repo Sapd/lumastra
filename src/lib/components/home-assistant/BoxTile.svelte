@@ -44,7 +44,8 @@
                 alt=""
                 width="96"
                 height="144"
-                loading="lazy"
+                loading="eager"
+                decoding="async"
                 onload={() => (loaded = true)}
                 onerror={() => (failed = true)} />
         {:else}

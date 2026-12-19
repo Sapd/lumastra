@@ -82,6 +82,16 @@ describe('chipsUnderTiles', () => {
         expect(chipsUnderTiles(chips, tiles)).toEqual([fixed]);
     });
 
+    it('drops an AI chip about a series a continue or new tile shows, but keeps "Something like" it', () => {
+        const chips: HomeChip[] = [
+            { kind: 'ai', text: 'Where was I in Quillon Harbour?' },
+            { kind: 'ai', text: 'Wie geht es bei The Long Harbour weiter?' },
+            { kind: 'ai', text: 'Something like Quillon Harbour' },
+            { kind: 'ai', text: 'Etwas wie The Long Harbour' },
+        ];
+        expect(chipsUnderTiles(chips, tiles)).toEqual([chips[2], chips[3]]);
+    });
+
     it('keeps four chips at most', () => {
         const chips: HomeChip[] = [1, 2, 3, 4, 5].map((n) => ({ kind: 'ai', text: `Chip ${n}` }));
         expect(chipsUnderTiles(chips, tiles)).toHaveLength(4);

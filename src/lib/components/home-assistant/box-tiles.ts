@@ -42,6 +42,9 @@ function chipCardId(chip: HomeChip): string | null {
 
 const fold = (text: string): string => text.trim().toLowerCase();
 
+/** An AI chip asking for similar titles (its en and de wordings), not about the title itself. */
+const LIKE_CHIP = /^(something like|more like|etwas wie|mehr in der art von)\b/i;
+
 /**
  * The chips under the poster row: those that name a title a tile already shows
  * (the "continue" and "new episode" chips) are left out, and four stay at most.
@@ -54,10 +57,20 @@ export function chipsUnderTiles(
     if (tiles.length < MIN_TILES) return chips;
     const ids = new Set(tiles.flatMap((tile) => cardId(tile.movie) ?? []));
     const titles = new Set(tiles.map((tile) => fold(tileTitle(tile))));
+    // A series already shown as a continue or new tile: "Where was I in X?" and
+    // "What happens next in X?" say what the tile says. "Something like X" does not.
+    const shownSeries = tiles
+        .filter((tile) => tile.kind !== 'pick')
+        .map((tile) => fold(tileTitle(tile)))
+        .filter((title) => title.length > 0);
     return chips
         .filter((chip) => {
             const id = chipCardId(chip);
             if (id && ids.has(id)) return false;
+            if (chip.kind === 'ai' && !LIKE_CHIP.test(chip.text)) {
+                const text = fold(chip.text);
+                if (shownSeries.some((title) => text.includes(title))) return false;
+            }
             return !(
                 chip.kind === 'history' &&
                 chip.template === 'continue' &&
