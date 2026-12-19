@@ -176,6 +176,31 @@ describe('homepage: search and ask share one door', () => {
         await waitFor(() => expect(screen.getByTestId('home-assistant-panel')).toBeTruthy());
     });
 
+    test('the default hero has no separate Assistant button', () => {
+        render(HomePage, {
+            data: baseData({
+                features: { aiAssistant: true },
+                homeAssistant: { chatbotName: 'Lumi', chips: [] },
+            }),
+        } as never);
+        expect(screen.queryByRole('button', { name: m.assistant_label() })).toBeNull();
+        expect(screen.getAllByRole('button', { name: m.search() }).length).toBeGreaterThan(0);
+    });
+
+    test('an admin toolbar with an assistant entry renders no button for it', () => {
+        render(HomePage, {
+            data: baseData({
+                homeAssistant: { chatbotName: 'Lumi', chips: [] },
+                heroButtons: [
+                    { id: 'a', action: 'assistant', label: 'Assistant', icon: 'x', enabled: true },
+                    { id: 's', action: 'search', label: 'Search', icon: 'x', enabled: true },
+                ],
+            }),
+        } as never);
+        expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Search' })).toBeTruthy();
+    });
+
     test('?q= opens the modal with the text as the draft and sends nothing', async () => {
         render(HomePage, { data: withBox() } as never);
         const navigated = vi.mocked(afterNavigate).mock.calls.map((call) => call[0]);

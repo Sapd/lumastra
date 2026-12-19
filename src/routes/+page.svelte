@@ -1117,17 +1117,8 @@
                             <span class="hidden sm:inline">{btn.label}</span>
                         </a>
                     {:else if btn.action === 'assistant'}
-                        {#if data.homeAssistant}
-                            <button
-                                type="button"
-                                class="hero-btn hero-btn--assistant"
-                                aria-haspopup="dialog"
-                                aria-label={btn.label}
-                                onclick={() => void assistantBox?.openAssistant()}>
-                                {@render heroIcon()}
-                                <span class="hidden sm:inline">{btn.label}</span>
-                            </button>
-                        {/if}
+                        <!-- No button: the slot below the hero and Search / ⌘F open the
+                             same box. An old toolbar setting with this action renders nothing. -->
                     {:else if btn.url}
                         <a
                             class="hero-btn"
@@ -1197,42 +1188,6 @@
                         <span class="sm:hidden">{m.allBooks()}</span>
                     </a>
                 {/if}
-                {#if data.features?.aiAssistant !== false && data.homeAssistant}
-                    <button
-                        type="button"
-                        class="hero-btn hero-btn--assistant"
-                        aria-haspopup="dialog"
-                        onclick={() => void assistantBox?.openAssistant()}>
-                        <!-- Gradient-stroked sparkle (matches btn-assistant.svg); the
-                         button's gradient hairline border is drawn in CSS below. -->
-                        <svg
-                            class="hero-btn__icon"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            aria-hidden="true">
-                            <defs>
-                                <linearGradient id="lumastra-asst" x1="0" y1="1" x2="1" y2="0">
-                                    <stop offset="0" stop-color="#006BFF" />
-                                    <stop offset="0.5" stop-color="#4540FF" />
-                                    <stop offset="1" stop-color="#BE2DFF" />
-                                </linearGradient>
-                            </defs>
-                            <g stroke="url(#lumastra-asst)">
-                                <path
-                                    d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0Z" />
-                                <path d="M20 3v4" />
-                                <path d="M22 5h-4" />
-                                <path d="M4 17v2" />
-                                <path d="M5 18H3" />
-                            </g>
-                        </svg>
-                        <span class="hidden sm:inline">{m.assistant_label()}</span>
-                    </button>
-                {/if}
-
                 <!-- Hero mute control lives inside the hero's own controls cluster now. -->
 
                 <!-- Dev Mode: Clear Cache Button -->
@@ -1715,34 +1670,6 @@
     .hero-btn:focus-visible {
         outline: 2px solid var(--color-primary-400);
         outline-offset: 2px;
-    }
-
-    .hero-btn--assistant {
-        position: relative;
-        border-color: transparent;
-        font-weight: 600;
-    }
-
-    .hero-btn--assistant::before {
-        content: '';
-        position: absolute;
-        inset: 0;
-        border-radius: inherit;
-        padding: 1.5px;
-        background: linear-gradient(135deg, #006bff 0%, #4540ff 50%, #be2dff 100%);
-        -webkit-mask:
-            linear-gradient(#000 0 0) content-box,
-            linear-gradient(#000 0 0);
-        mask:
-            linear-gradient(#000 0 0) content-box,
-            linear-gradient(#000 0 0);
-        -webkit-mask-composite: xor;
-        mask-composite: exclude;
-        pointer-events: none;
-    }
-
-    .hero-btn--assistant:hover {
-        border-color: transparent;
     }
 
     @media (prefers-reduced-motion: reduce) {
