@@ -13,7 +13,7 @@
  */
 
 import { z } from 'zod';
-import { RecommendedMovieSchema } from './assistant-types.js';
+import { RecommendedMovieSchema, type RecommendedMovie } from './assistant-types.js';
 
 export const PENDING_ACTION_KINDS = [
     'create_request',
@@ -253,9 +253,26 @@ export type HomeChip =
     | { kind: 'ai'; text: string }
     | HomeResolvedChip;
 
+/**
+ * A poster tile on the modal's first screen. `movie` is a card the server
+ * already built through the access-scoped queries (the same shape the answered
+ * chips carry): the poster comes from its ids, a click plays or opens it with
+ * the handlers a card in an answer uses. `continue`: the next episode of a
+ * series in progress; `new`: a lately watched series with a new episode; `pick`:
+ * an unwatched title of the library.
+ */
+export const HOME_TILE_KINDS = ['continue', 'new', 'pick'] as const;
+export type HomeTileKind = (typeof HOME_TILE_KINDS)[number];
+export interface HomeTile {
+    kind: HomeTileKind;
+    movie: RecommendedMovie;
+}
+
 export interface HomeAssistantData {
     chatbotName: string;
     chips: HomeChip[];
+    /** Poster tiles for the modal's empty state; absent or fewer than two: no row. */
+    tiles?: HomeTile[];
     /** Earlier turns a follow-up sends (the operator's context size); absent: 6. */
     historyTurns?: number;
     /**

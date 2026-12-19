@@ -21,7 +21,7 @@
  */
 
 import type postgres from 'postgres';
-import type { HomeAssistantData, HomeChip } from '$lib/schemas/assistant-ui.js';
+import type { HomeAssistantData, HomeChip, HomeTile } from '$lib/schemas/assistant-ui.js';
 import { cacheManager, CACHE_NAMESPACES } from '$lib/server/cache';
 import { config, features } from '$lib/server/config';
 import { getAiConfig } from '$lib/server/config/domains/ai.js';
@@ -35,8 +35,13 @@ import {
 import { getCachedAiChips, scheduleAiChips } from './ai-chips.service.js';
 import { getProviderHealth } from './assistant-health.js';
 import { assistantContextLimits } from './assistant-context-size.js';
+import { getExternalIdFor } from '$lib/utils/external-ids.js';
 import { hashSeed } from '$lib/shared/assistant-persona.js';
-import { buildHistoryChips, lastFinishedSeriesKey, mixChips } from './home-chips.service.js';
+import {
+    buildHistoryChipsAndTiles,
+    lastFinishedSeriesKey,
+    mixChips,
+} from './home-chips.service.js';
 
 const logger = Logger.for('HomeAssistant');
 
@@ -45,6 +50,8 @@ const HISTORY_CHIPS_TTL_MS = 15 * 60 * 1000;
 
 interface CachedHistoryChips {
     chips: HomeChip[];
+    /** Poster tiles for the modal; absent in entries written before they existed. */
+    tiles?: HomeTile[];
     /** Identifies the series finished most recently; drives AI chip regeneration. */
     fingerprint: string;
 }
@@ -71,15 +78,15 @@ function refreshHistoryChips(
                 accessCtx: args.accessCtx,
                 locale: args.locale,
             };
-            const [chips, fingerprint] = await Promise.all([
-                buildHistoryChips(chipArgs),
+            const [{ chips, tiles }, fingerprint] = await Promise.all([
+                buildHistoryChipsAndTiles(chipArgs),
                 lastFinishedSeriesKey(chipArgs),
             ]);
             await cacheManager
                 .for(CACHE_NAMESPACES.assistantHomeChips)
                 .set(
                     key,
-                    { chips, fingerprint } satisfies CachedHistoryChips,
+                    { chips, tiles, fingerprint } satisfies CachedHistoryChips,
                     HISTORY_CHIPS_TTL_MS,
                     String(args.user.userId),
                 );
@@ -147,6 +154,7 @@ export async function loadHomeAssistant(
                 .boxHistoryTurns,
             // The time of day is the browser's business: cached chips must not carry it.
             persona: { seed: hashSeed(String(user.userId)) },
+            tiles: cached?.tiles ?? [],
             chips: mixChips(cached?.chips ?? [], aiChips, {
                 liveTv: accessCtx.liveTvAllowed,
                 requests: Boolean(user.hasRequestPermission) && config.FEATURE_ASSISTANT_WRITES,
@@ -158,4 +166,22 @@ export async function loadHomeAssistant(
         });
         return null;
     }
+}
+
+/**
+ * The same data without the poster tile of the series the homepage hero leads
+ * with: the hero already shows it, so the modal's first screen does not repeat
+ * it. `heroKey` is the hero lead's internal series or media id.
+ */
+export function withoutHeroTile(
+    data: HomeAssistantData | null,
+    heroKey: string | null | undefined,
+): HomeAssistantData | null {
+    if (!data?.tiles?.length || !heroKey) return data;
+    return {
+        ...data,
+        tiles: data.tiles.filter(
+            (tile) => getExternalIdFor(tile.movie.externalIds, 'internal') !== heroKey,
+        ),
+    };
 }

@@ -9,7 +9,10 @@
  * - Loads "What's On Now" LiveTV section for permitted users.
  */
 
-import { loadHomeAssistant } from '$lib/server/assistant/home-assistant.service.js';
+import {
+    loadHomeAssistant,
+    withoutHeroTile,
+} from '$lib/server/assistant/home-assistant.service.js';
 import type { PageServerLoad } from './$types';
 import { redirect } from '@sveltejs/kit';
 import { Logger } from '$lib/server/utils/logger.js';
@@ -627,6 +630,12 @@ export const load: PageServerLoad = async ({ locals, request, depends, url }) =>
         // Empty array (never null) — the banner component renders nothing on
         // empty, so callers don't need to distinguish "no data" from "no pins".
         pinnedAnnouncements,
-        homeAssistant,
+        // The modal's poster row leaves out the title the hero leads with.
+        homeAssistant: withoutHeroTile(
+            homeAssistant,
+            watchingSSR?.watching?.topNextUp
+                ? watchingPoolKey(watchingSSR.watching.topNextUp)
+                : null,
+        ),
     };
 };

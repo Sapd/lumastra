@@ -48,7 +48,12 @@ vi.mock('$lib/server/utils/logger', () => ({
     Logger: { for: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() }) },
 }));
 
-import { buildHistoryChips, mixChips } from './home-chips.service.js';
+import {
+    buildHistoryChips,
+    buildHistoryChipsAndTiles,
+    buildHomeTiles,
+    mixChips,
+} from './home-chips.service.js';
 
 const accessCtx: SearchAccessContext = {
     username: 'alice',
@@ -801,5 +806,104 @@ describe('"new episode is out" chip', () => {
         );
         const chips = await buildHistoryChips(args);
         expect(chips.filter((c) => c.kind === 'resolved').length).toBeLessThanOrEqual(3);
+    });
+});
+
+describe('poster tiles of the modal', () => {
+    const OTHER_ID = '55555555-5555-4555-8555-555555555555';
+    const pickRow = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
+        media_id: id,
+        title,
+        media_type: 'movie',
+        ...extra,
+    });
+
+    it('puts the next episode of a series in progress first, as a card the client can play', async () => {
+        inProgress.mockResolvedValue([SERIES_ID]);
+        resolveProgress.mockResolvedValue(progress());
+        const tiles = await buildHomeTiles(args, []);
+        expect(tiles).toHaveLength(1);
+        expect(tiles[0]).toMatchObject({
+            kind: 'continue',
+            movie: {
+                externalIds: { internal: SERIES_ID },
+                actionType: 'watch',
+                actionUrl: `/watch/${EPISODE_ID}`,
+                episode: { seriesTitle: 'The Long Harbour', seasonNumber: 5, episodeNumber: 10 },
+            },
+        });
+    });
+
+    it('leaves a series with only an announced episode to the "new" tiles', async () => {
+        inProgress.mockResolvedValue([SERIES_ID]);
+        resolveProgress.mockResolvedValue(progress({ next: null, finished: true }));
+        expect(await buildHomeTiles(args, [])).toEqual([]);
+    });
+
+    it('turns the new-episode chips into "new" tiles, after continue and before picks', async () => {
+        inProgress.mockResolvedValue([SERIES_ID]);
+        resolveProgress.mockImplementation(async (_sql: unknown, a: { seriesId: string }) =>
+            a.seriesId === SERIES_ID
+                ? progress()
+                : progress({
+                      seriesId: OTHER_ID,
+                      seriesTitle: 'Quillon Harbour',
+                      next: null,
+                      finished: true,
+                      nextAiring: {
+                          date: '2026-12-18',
+                          seasonNumber: 2,
+                          episodeNumber: 4,
+                          title: null,
+                          episodeId: null,
+                          available: false,
+                      },
+                  }),
+        );
+        airingSoon.mockResolvedValue([{ seriesId: OTHER_ID, date: '2026-12-18' }]);
+        constraints.mockResolvedValue([pickRow('m-1', 'Seashell Winter')]);
+        const { chips, tiles } = await buildHistoryChipsAndTiles(args);
+        expect(chips.length).toBeGreaterThan(0);
+        expect(tiles.map((tile) => [tile.kind, tile.movie.externalIds.internal])).toEqual([
+            ['continue', SERIES_ID],
+            ['new', OTHER_ID],
+            ['pick', 'm-1'],
+        ]);
+    });
+
+    it('reads the picks through the caller boundary, unwatched, and skips one in progress', async () => {
+        constraints.mockResolvedValue([
+            pickRow('m-1', 'Seashell Winter', { in_progress: true }),
+            pickRow('m-2', 'Lantern Years'),
+            pickRow('m-3', 'Quiet Tide', { media_type: 'tv' }),
+            pickRow('m-4', 'Third Pick'),
+        ]);
+        const tiles = await buildHomeTiles(args, []);
+        expect(constraints.mock.calls[0][1]).toMatchObject({
+            userId: args.userId,
+            watched: false,
+            access: expect.objectContaining({ library: expect.anything() }),
+        });
+        expect(tiles.map((tile) => tile.movie.title)).toEqual(['Lantern Years', 'Quiet Tide']);
+        expect(tiles[1].movie).toMatchObject({ mediaType: 'series', actionUrl: '/watch/m-3' });
+    });
+
+    it('shows a series once, and never more than six tiles', async () => {
+        const ids = ['a', 'b', 'c'].map((c) => c.repeat(8) + '-0000-4000-8000-000000000000');
+        inProgress.mockResolvedValue(ids);
+        resolveProgress.mockImplementation(async (_sql: unknown, a: { seriesId: string }) =>
+            progress({ seriesId: a.seriesId, seriesTitle: `Series ${a.seriesId[0]}` }),
+        );
+        constraints.mockResolvedValue([pickRow(ids[0], 'Same as a series'), pickRow('m-9', 'X')]);
+        const tiles = await buildHomeTiles(args, []);
+        expect(tiles.filter((tile) => tile.movie.externalIds.internal === ids[0])).toHaveLength(1);
+        expect(tiles.length).toBeLessThanOrEqual(6);
+    });
+
+    it('never throws: a failing source only costs its own tiles', async () => {
+        inProgress.mockRejectedValue(new Error('db down'));
+        constraints.mockResolvedValue([pickRow('m-2', 'Lantern Years')]);
+        const tiles = await buildHomeTiles(args, []);
+        expect(tiles.map((tile) => tile.kind)).toEqual(['pick']);
     });
 });

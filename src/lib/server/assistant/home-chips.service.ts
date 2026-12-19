@@ -27,6 +27,7 @@ import {
     type HomeChip,
     type HomeChipFixedKey,
     type HomeResolvedChip,
+    type HomeTile,
 } from '$lib/schemas/assistant-ui.js';
 import { findMediaByConstraints } from '$lib/server/database/queries/assistant-rag.queries.js';
 import { getRecentWatchedWithTitles } from '$lib/server/database/queries/user-watch-history.queries.js';
@@ -55,6 +56,8 @@ import {
     type ReleaseLocale,
 } from './release-week.js';
 import { withEpisodeCardExtras } from './episode-card-extras.js';
+import type { RecommendedMovie } from '$lib/schemas/assistant-types.js';
+import { getExternalIdFor } from '$lib/utils/external-ids.js';
 import {
     buildAiringCard,
     buildEpisodeCard,
@@ -363,6 +366,13 @@ async function thisWeekChip(args: HistoryChipArgs, locale: ChipLocale): Promise<
  * the box.
  */
 export async function buildHistoryChips(args: HistoryChipArgs): Promise<HomeChip[]> {
+    return (await buildHistory(args)).chips;
+}
+
+/** The chips, and the new-episode ones on their own (their cards become tiles). */
+async function buildHistory(
+    args: HistoryChipArgs,
+): Promise<{ chips: HomeChip[]; fresh: HomeChip[] }> {
     const access = searchAccessBoundary(args.accessCtx);
     const locale = chipLocale(args.locale);
     const quiet = async (build: () => Promise<HomeChip | null>): Promise<HomeChip | null> => {
@@ -431,7 +441,131 @@ export async function buildHistoryChips(args: HistoryChipArgs): Promise<HomeChip
         });
         return fresh ? { kind: 'history', template: 'new_this_week' } : null;
     });
-    return [...answered, ...chips];
+    return { chips: [...answered, ...chips], fresh };
+}
+
+export const HOME_TILES_MAX = 6;
+const CONTINUE_TILES_MAX = 3;
+const NEW_TILES_MAX = 2;
+const PICK_TILES_MAX = 2;
+
+/** The card of an answered chip, when it is one card. */
+function chipCard(chip: HomeChip): RecommendedMovie | null {
+    if (chip.kind !== 'resolved') return null;
+    for (const block of chip.ui) {
+        if (block.type === 'cards' && block.items[0]) return block.items[0];
+    }
+    return null;
+}
+
+/** The next episode of up to three series in progress, most recent first. */
+async function continueTiles(args: HistoryChipArgs): Promise<HomeTile[]> {
+    const access = searchAccessBoundary(args.accessCtx);
+    const seriesIds = await listSeriesInProgress(args.sql, {
+        userId: args.userId,
+        access,
+        maxAgeDays: IN_PROGRESS_DAYS,
+        limit: CONTINUE_TILES_MAX,
+    });
+    const tiles: HomeTile[] = [];
+    for (const seriesId of seriesIds) {
+        const progress = await resolveSeriesProgress(args.sql, {
+            userId: args.userId,
+            access,
+            seriesId,
+            calendar: false,
+        });
+        // Only "keep watching": an announced episode is a "new" tile, not a continue one.
+        const card = progress?.next ? progressCard(progress) : null;
+        if (card?.episode) tiles.push({ kind: 'continue', movie: card });
+    }
+    return tiles;
+}
+
+/** Unwatched, well rated titles of the library; a short line for each. */
+async function pickTiles(args: HistoryChipArgs): Promise<HomeTile[]> {
+    const rows = await findMediaByConstraints(args.sql, {
+        userId: args.userId,
+        access: searchAccessBoundary(args.accessCtx),
+        watched: false,
+        sortBy: 'rating',
+        limit: PICK_TILES_MAX + 2,
+    });
+    const tiles: HomeTile[] = [];
+    for (const row of rows) {
+        if (tiles.length >= PICK_TILES_MAX) break;
+        const title = chipTitle(row.title);
+        if (!row.media_id || !title || row.in_progress) continue;
+        tiles.push({
+            kind: 'pick',
+            movie: {
+                externalIds: { internal: row.media_id },
+                title,
+                mediaType: row.media_type === 'tv' ? 'series' : 'movie',
+                overview: '',
+                genres: [],
+                isAvailable: true,
+                canRequest: false,
+                actionUrl: `/watch/${row.media_id}`,
+                actionType: 'watch',
+            },
+        });
+    }
+    return tiles;
+}
+
+/**
+ * The poster tiles of the modal's first screen: continue first, then new
+ * episodes, then a pick or two; one tile per series, six at most. `fresh` are
+ * the new-episode chips `buildHistory` made, so nothing is queried twice. Never
+ * throws: a failing source costs its tiles.
+ */
+export async function buildHomeTiles(
+    args: HistoryChipArgs,
+    fresh: readonly HomeChip[],
+): Promise<HomeTile[]> {
+    const quiet = async (build: () => Promise<HomeTile[]>): Promise<HomeTile[]> => {
+        try {
+            return await build();
+        } catch (err) {
+            logger.debug('Home tiles unavailable', {
+                error: err instanceof Error ? err.message : String(err),
+            });
+            return [];
+        }
+    };
+    const [cont, picks] = await Promise.all([
+        quiet(() => continueTiles(args)),
+        quiet(() => pickTiles(args)),
+    ]);
+    const news: HomeTile[] = fresh.flatMap((chip) => {
+        const movie = chipCard(chip);
+        return movie ? [{ kind: 'new' as const, movie }] : [];
+    });
+    const seen = new Set<string>();
+    const tiles: HomeTile[] = [];
+    const add = (list: readonly HomeTile[], max: number): void => {
+        let taken = 0;
+        for (const tile of list) {
+            const key = getExternalIdFor(tile.movie.externalIds, 'internal') ?? tile.movie.title;
+            if (taken >= max || tiles.length >= HOME_TILES_MAX || seen.has(key)) continue;
+            seen.add(key);
+            tiles.push(tile);
+            taken++;
+        }
+    };
+    add(cont, CONTINUE_TILES_MAX);
+    add(news, NEW_TILES_MAX);
+    add(picks, PICK_TILES_MAX);
+    return tiles;
+}
+
+/** Both at once: what the homepage cache stores per user. */
+export async function buildHistoryChipsAndTiles(
+    args: HistoryChipArgs,
+): Promise<{ chips: HomeChip[]; tiles: HomeTile[] }> {
+    const { chips, fresh } = await buildHistory(args);
+    return { chips, tiles: await buildHomeTiles(args, fresh) };
 }
 
 /**

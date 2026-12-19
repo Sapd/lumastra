@@ -16,7 +16,7 @@ const store = new Map<string, unknown>();
 const cacheSet = vi.fn(async (key: string, value: unknown, _ttl?: number) => {
     store.set(key, value);
 });
-const buildHistoryChips = vi.fn();
+const buildHistoryChipsAndTiles = vi.fn();
 const lastFinishedSeriesKey = vi.fn();
 const getCachedAiChips = vi.fn();
 const scheduleAiChips = vi.fn();
@@ -60,7 +60,7 @@ vi.mock('$lib/server/utils/search-access-context.js', () => ({
 }));
 vi.mock('./assistant-health.js', () => ({ getProviderHealth: () => getProviderHealth() }));
 vi.mock('./home-chips.service.js', async () => ({
-    buildHistoryChips: (...a: unknown[]) => buildHistoryChips(...a),
+    buildHistoryChipsAndTiles: (...a: unknown[]) => buildHistoryChipsAndTiles(...a),
     lastFinishedSeriesKey: (...a: unknown[]) => lastFinishedSeriesKey(...a),
     // A stand-in with the same order as the real mixer (tested on its own).
     mixChips: (
@@ -86,7 +86,7 @@ vi.mock('$lib/server/utils/logger', () => ({
 }));
 
 import { assistantTestUser } from './assistant-tools/test-context.js';
-import { loadHomeAssistant } from './home-assistant.service.js';
+import { loadHomeAssistant, withoutHeroTile } from './home-assistant.service.js';
 
 const sql = {} as postgres.Sql;
 const user = assistantTestUser({ hasRequestPermission: true });
@@ -105,9 +105,10 @@ beforeEach(() => {
         health: 'ok',
     });
     buildAccess.mockResolvedValue({ liveTvAllowed: true });
-    buildHistoryChips.mockResolvedValue([
-        { kind: 'history', template: 'continue', title: 'The Long Harbour' },
-    ]);
+    buildHistoryChipsAndTiles.mockResolvedValue({
+        chips: [{ kind: 'history', template: 'continue', title: 'The Long Harbour' }],
+        tiles: [],
+    });
     lastFinishedSeriesKey.mockResolvedValue('series-1');
     getCachedAiChips.mockResolvedValue([]);
 });
@@ -153,8 +154,8 @@ describe('loadHomeAssistant: who gets the box', () => {
 
 describe('loadHomeAssistant: chips', () => {
     it('renders fixed chips at once on a cold cache and rebuilds history chips in the background', async () => {
-        let release!: (chips: unknown[]) => void;
-        buildHistoryChips.mockReturnValue(new Promise((resolve) => (release = resolve)));
+        let release!: (built: unknown) => void;
+        buildHistoryChipsAndTiles.mockReturnValue(new Promise((resolve) => (release = resolve)));
 
         const first = await loadHomeAssistant({ user, sql });
         // The load returned while the history queries are still running.
@@ -163,6 +164,7 @@ describe('loadHomeAssistant: chips', () => {
             // Compact context (the setting's default): six earlier turns.
             historyTurns: 6,
             persona: { seed: expect.any(Number) },
+            tiles: [],
             chips: [
                 { kind: 'fixed', key: 'tv_tonight' },
                 { kind: 'fixed', key: 'what_to_watch' },
@@ -172,12 +174,20 @@ describe('loadHomeAssistant: chips', () => {
         });
         expect(scheduleAiChips).not.toHaveBeenCalled();
 
-        release([{ kind: 'history', template: 'continue', title: 'The Long Harbour' }]);
+        const tile = {
+            kind: 'pick',
+            movie: { title: 'Quillon Harbour', externalIds: { internal: 'm-1' } },
+        };
+        release({
+            chips: [{ kind: 'history', template: 'continue', title: 'The Long Harbour' }],
+            tiles: [tile],
+        });
         await flush();
         expect(cacheSet).toHaveBeenCalledWith(
             KEY,
             {
                 chips: [{ kind: 'history', template: 'continue', title: 'The Long Harbour' }],
+                tiles: [tile],
                 fingerprint: 'series-1',
             },
             900_000,
@@ -189,6 +199,8 @@ describe('loadHomeAssistant: chips', () => {
             template: 'continue',
             title: 'The Long Harbour',
         });
+        // The tiles of the cached entry travel with the chips.
+        expect(second!.tiles).toEqual([tile]);
     });
 
     it('hands the client a stable per-user seed and keeps the time of day out of the cache', async () => {
@@ -202,14 +214,18 @@ describe('loadHomeAssistant: chips', () => {
         expect(other!.persona!.seed).not.toBe(a!.persona!.seed);
         // The cached part is the chips and a fingerprint, nothing time-based.
         for (const call of cacheSet.mock.calls) {
-            expect(Object.keys(call[1] as object).sort()).toEqual(['chips', 'fingerprint']);
+            expect(Object.keys(call[1] as object).sort()).toEqual([
+                'chips',
+                'fingerprint',
+                'tiles',
+            ]);
         }
     });
 
     it('starts one rebuild when several loads hit the cold cache together', async () => {
-        buildHistoryChips.mockReturnValue(new Promise(() => undefined));
+        buildHistoryChipsAndTiles.mockReturnValue(new Promise(() => undefined));
         await Promise.all([loadHomeAssistant({ user, sql }), loadHomeAssistant({ user, sql })]);
-        expect(buildHistoryChips).toHaveBeenCalledTimes(1);
+        expect(buildHistoryChipsAndTiles).toHaveBeenCalledTimes(1);
     });
 
     it('puts cached AI chips after the history chips and schedules a refresh without waiting', async () => {
@@ -226,7 +242,7 @@ describe('loadHomeAssistant: chips', () => {
         expect(scheduleAiChips).toHaveBeenCalledWith(
             expect.objectContaining({ userId: user.userId, fingerprint: 'series-7', locale: 'de' }),
         );
-        expect(buildHistoryChips).not.toHaveBeenCalled();
+        expect(buildHistoryChipsAndTiles).not.toHaveBeenCalled();
         // The cached set is locale free; it is written in the request locale on the way out.
         expect(getCachedAiChips).toHaveBeenCalledWith(user.userId, expect.anything(), 'de');
     });
@@ -262,7 +278,7 @@ describe('loadHomeAssistant: chips', () => {
     });
 
     it('still shows the box with fixed chips when the history queries fail', async () => {
-        buildHistoryChips.mockRejectedValue(new Error('db down'));
+        buildHistoryChipsAndTiles.mockRejectedValue(new Error('db down'));
         const data = await loadHomeAssistant({ user, sql });
         await flush();
         expect(data!.chips.length).toBeGreaterThan(0);
@@ -273,5 +289,29 @@ describe('loadHomeAssistant: chips', () => {
         await loadHomeAssistant({ user, sql });
         await flush();
         expect(getChatProvider).not.toHaveBeenCalled();
+    });
+});
+
+describe('withoutHeroTile', () => {
+    const tile = (id: string, title: string) => ({
+        kind: 'continue' as const,
+        movie: { title, externalIds: { internal: id } } as never,
+    });
+    const data = {
+        chatbotName: 'Lumi',
+        chips: [],
+        tiles: [tile('s-1', 'The Long Harbour'), tile('s-2', 'Quillon Harbour')],
+    };
+
+    it('drops the tile of the series the hero leads with', () => {
+        expect(withoutHeroTile(data, 's-1')!.tiles!.map((t) => t.movie.title)).toEqual([
+            'Quillon Harbour',
+        ]);
+    });
+
+    it('changes nothing without a hero lead, without tiles or without a box', () => {
+        expect(withoutHeroTile(data, null)).toBe(data);
+        expect(withoutHeroTile({ ...data, tiles: [] }, 's-1')!.tiles).toEqual([]);
+        expect(withoutHeroTile(null, 's-1')).toBeNull();
     });
 });
