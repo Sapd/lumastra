@@ -13582,7 +13582,6 @@
     "home_search_think": "Think it through",
     "home_search_enter_hint": "Enter asks {name} · ↑↓ picks a result · Ctrl/⌘+Enter plays",
     "home_search_none": "Nothing in your library matches. Press Enter to ask {name}.",
-    "home_search_more": "All results",
     "home_search_filters": "Show",
     "home_search_filter_all": "All",
     "home_search_more_episodes": "{count} more episodes",

@@ -13,10 +13,12 @@
   row, so the first result starts near the top of the sheet.
 -->
 <script lang="ts">
-    import { Icon, Sparkles, MagnifyingGlass } from 'svelte-hero-icons';
+    import { Icon, Sparkles } from 'svelte-hero-icons';
     import { dragScroll } from '$lib/actions/drag-scroll';
     import SearchFilterBar from '$lib/components/search/SearchFilterBar.svelte';
-    import { getSearchCategory, type SearchCategory } from '$lib/constants/search-categories';
+    import SearchOperatorsBar from '$lib/components/search/SearchOperatorsBar.svelte';
+    import type { SearchCategory } from '$lib/constants/search-categories';
+    import type { SearchOperators } from '$lib/utils/search/query-parser';
     import * as m from '$lib/paraglide/messages.js';
     import type { SearchResultItem } from '$lib/api/content';
     import type { GroupedProgramSearchResult } from '$lib/schemas/livetv';
@@ -31,7 +33,7 @@
     import BoxResultRow from './BoxResultRow.svelte';
     import BoxAnswer from './BoxAnswer.svelte';
     import { plainAnswerText } from './box-answer';
-    import { isMissingFromLibrary, type QuickState, type SearchFilter } from './box-search';
+    import { isMissingFromLibrary, type QuickState } from './box-search';
 
     interface Props {
         query: string;
@@ -41,11 +43,20 @@
         loading: boolean;
         /** The results on screen are those of `query` (not the previous text's). */
         settled: boolean;
-        filter: SearchFilter;
-        filters: readonly SearchFilter[];
+        /** The chips: every category this user can search. */
+        displayCategories: readonly SearchCategory[];
+        /** The categories searched (several at once); none: all. */
+        selectedCategories: ReadonlySet<string>;
+        /** The operators in the text (year, rating, genre, exclusions) and its plain rest. */
+        operators: SearchOperators;
+        /** Year, rating or genre limit the search to movies and series. */
+        catalogOnly?: boolean;
         /** Episodes left out under "All" (more than two of one series). */
         hiddenEpisodes: number;
-        onfilter: (filter: SearchFilter) => void;
+        ontogglefilter: (key: string) => void;
+        onclearfilters: () => void;
+        /** Show only the episodes ("N more episodes"). */
+        onepisodes: () => void;
         quick: QuickState;
         questions: readonly string[];
         activeIndex: number;
@@ -57,7 +68,6 @@
         ondrill?: (item: SearchResultItem) => void;
         onask: (text: string) => void;
         onthink: () => void;
-        onall: () => void;
         onmovieclick: (detail: { movie: RecommendedMovie }) => void;
         /** A phone: the room is short while the keyboard is up. */
         compact?: boolean;
@@ -69,10 +79,14 @@
         programs,
         loading,
         settled,
-        filter,
-        filters,
+        displayCategories,
+        selectedCategories,
+        operators,
+        catalogOnly = false,
         hiddenEpisodes,
-        onfilter,
+        ontogglefilter,
+        onclearfilters,
+        onepisodes,
         quick,
         questions,
         activeIndex,
@@ -84,7 +98,6 @@
         ondrill,
         onask,
         onthink,
-        onall,
         onmovieclick,
         compact = false,
     }: Props = $props();
@@ -104,35 +117,6 @@
               )
             : '',
     );
-
-    /**
-     * The box's filters as the search overlay's categories, so both show the
-     * same chips (icon, colour, label).
-     */
-    const CATEGORY_OF: Record<Exclude<SearchFilter, 'all'>, string> = {
-        series: 'tv',
-        episode: 'episode',
-        movie: 'movie',
-        music: 'music',
-        tv: 'livetv_program',
-    };
-    const FILTER_OF: Record<string, SearchFilter> = Object.fromEntries(
-        Object.entries(CATEGORY_OF).map(([box, key]) => [key, box as SearchFilter]),
-    );
-
-    const categories = $derived(
-        filters
-            .filter((value): value is Exclude<SearchFilter, 'all'> => value !== 'all')
-            .map((value) => getSearchCategory(CATEGORY_OF[value]))
-            .filter((cat): cat is SearchCategory => cat !== undefined),
-    );
-    const selectedCategories = $derived(new Set(filter === 'all' ? [] : [CATEGORY_OF[filter]]));
-
-    function toggleCategory(key: string): void {
-        const next = FILTER_OF[key];
-        if (!next) return;
-        onfilter(next === filter ? 'all' : next);
-    }
 
     function onAnswerClick(event: MouseEvent): void {
         const link = (event.target as HTMLElement).closest(
@@ -217,10 +201,16 @@
         <SearchFilterBar
             inset={false}
             selectedCategoryFilters={selectedCategories}
-            displayCategories={categories}
-            ontoggleFilter={toggleCategory}
-            onclearAll={() => onfilter('all')} />
+            {displayCategories}
+            ontoggleFilter={ontogglefilter}
+            onclearAll={onclearfilters} />
     </div>
+    <SearchOperatorsBar parsedOperators={operators} />
+    {#if catalogOnly}
+        <p class="text-xs text-surface-300" data-testid="home-assistant-catalog-scope">
+            {m.search_catalog_filters_scope()}
+        </p>
+    {/if}
 
     {#if rows.length > 0}
         <!-- One listbox (the input's aria-controls), the titles the library
@@ -238,7 +228,7 @@
                         {#each libraryRows as item, index (item.type + item.id)}
                             <BoxResultRow
                                 {item}
-                                {query}
+                                query={operators.query || query}
                                 id={optionId(index)}
                                 active={index === activeIndex}
                                 {onopen}
@@ -260,7 +250,7 @@
                         {#each missingRows as item, index (item.type + item.id)}
                             <BoxResultRow
                                 {item}
-                                {query}
+                                query={operators.query || query}
                                 id={optionId(libraryRows.length + index)}
                                 active={libraryRows.length + index === activeIndex}
                                 {onopen}
@@ -276,7 +266,7 @@
                 type="button"
                 class="more-episodes"
                 data-testid="home-assistant-more-episodes"
-                onclick={() => onfilter('episode')}>
+                onclick={onepisodes}>
                 {m.home_search_more_episodes({ count: hiddenEpisodes })}
             </button>
         {/if}
@@ -294,10 +284,6 @@
 
     <div class="footer">
         <span class="hint">{m.home_search_enter_hint({ name: chatbotName })}</span>
-        <button type="button" class="all" onclick={onall} data-testid="home-assistant-all">
-            <Icon src={MagnifyingGlass} class="w-4 h-4" aria-hidden="true" />
-            {m.home_search_more()}
-        </button>
     </div>
 </div>
 
@@ -368,8 +354,7 @@
     @media (pointer: coarse) {
         .question,
         .think,
-        .more-episodes,
-        .all {
+        .more-episodes {
             min-height: 2.75rem;
             display: inline-flex;
             align-items: center;
@@ -440,17 +425,6 @@
         gap: 0.75rem;
         font-size: 0.75rem;
         color: var(--color-surface-300);
-    }
-
-    .all {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.25rem;
-        color: var(--color-primary-300);
-    }
-
-    .all:hover {
-        text-decoration: underline;
     }
 
     .thinking-dot {

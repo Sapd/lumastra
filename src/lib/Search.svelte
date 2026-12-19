@@ -130,6 +130,7 @@
     import { createMusicItemHandlers } from '$lib/utils/music-item-handlers.svelte';
 
     import SearchTips from '$lib/components/search/SearchTips.svelte';
+    import { searchableCategoryKeys } from '$lib/utils/search/searchable-categories';
     import ProgramSearchResults from '$lib/components/livetv/ProgramSearchResults.svelte';
     import { searchPrograms, groupProgramAirings } from '$lib/api/livetv-playback';
     import type { GroupedProgramSearchResult } from '$lib/schemas/livetv';
@@ -183,11 +184,6 @@
         }) => void;
         /** Callback when item is added to playlist */
         onaddToPlaylist?: (data: PlaylistAddItem) => Promise<PlaylistAddOutcome>;
-        /**
-         * Text to search for when the overlay opens (the homepage box's "All
-         * results"). Read once per opening; the user edits it from there.
-         */
-        openWithQuery?: string;
     }
 
     let {
@@ -203,7 +199,6 @@
         onclose,
         onselectitem,
         onaddToPlaylist,
-        openWithQuery = '',
     }: Props = $props();
 
     // =========================================================================
@@ -212,17 +207,6 @@
 
     let searchQuery = $state('');
 
-    // Seed the text only when the overlay goes from closed to open: a reopen
-    // (back from a modal, ?q= in the URL) keeps what the user typed since.
-    let seededOpen = false;
-    $effect(() => {
-        const opening = isOpen && !seededOpen;
-        seededOpen = isOpen;
-        if (!opening || !openWithQuery) return;
-        untrack(() => {
-            searchQuery = openWithQuery;
-        });
-    });
     let groupedResults: Record<string, V1SearchResultItem[]> = $state({});
     let isLoading = $state(false);
     let searchTimeout: ReturnType<typeof setTimeout>;
@@ -1819,51 +1803,12 @@
                 return new SvelteSet(['movie', 'tv', 'episode']);
             }
 
-            // The /api/search def (defs/search/search.ts) fans out over the full
-            // legacy source set, so every category below maps to real results.
             // Chips are feature/permission-gated by /api/search/available-categories
-            // (loaded into availableCategories) so a disabled source (Kavita off,
-            // no Jellyseerr, no Live TV permission, …) doesn't show an empty chip.
-            // Core catalog categories are always available.
-            const cats = new SvelteSet(['movie', 'tv', 'episode']);
-
-            if (!availableCategories) {
-                // Not loaded yet — show all to avoid a flash of missing chips.
-                return new SvelteSet([
-                    'tvchannel',
-                    'movie',
-                    'tv',
-                    'episode',
-                    'book',
-                    'manga',
-                    'comic',
-                    'audiobook',
-                    'music',
-                    'anfragen',
-                    'home_video',
-                    'training',
-                    'educational',
-                    'personal',
-                ]);
-            }
-
-            if (availableCategories.tvchannel) cats.add('tvchannel');
-            // Live TV programs are a separate parallel search path (searchPrograms),
-            // gated on the user's Live TV permission — still a valid filter chip.
-            if ($page.data.features?.liveTV === true && $page.data.user?.hasLiveTvPermission)
-                cats.add('livetv_program');
-            if (availableCategories.book) cats.add('book');
-            if (availableCategories.manga) cats.add('manga');
-            if (availableCategories.comic) cats.add('comic');
-            if (availableCategories.audiobook) cats.add('audiobook');
-            if (availableCategories.music) cats.add('music');
-            if (availableCategories.anfragen) cats.add('anfragen');
-            if (availableCategories.home_video) cats.add('home_video');
-            if (availableCategories.training) cats.add('training');
-            if (availableCategories.educational) cats.add('educational');
-            if (availableCategories.personal) cats.add('personal');
-
-            return cats;
+            // (loaded into availableCategories), shared with the homepage box.
+            return searchableCategoryKeys(
+                availableCategories,
+                $page.data.features?.liveTV === true && !!$page.data.user?.hasLiveTvPermission,
+            );
         })(),
     );
     // =========================================================================
@@ -2133,17 +2078,22 @@
                                 class="flex flex-wrap items-center gap-2 text-sm"
                                 role={feedback.state === 'failed' ? 'alert' : 'status'}>
                                 <span class="font-medium">{feedback.item.title}</span>
-                                <span
-                                    >{feedback.state === 'pending'
+                                <span>
+                                    {feedback.state === 'pending'
                                         ? m.viewer_playlist_adding_item()
-                                        : m.viewer_playlist_add_failed()}</span>
+                                        : m.viewer_playlist_add_failed()}
+                                </span>
                                 {#if feedback.state === 'failed'}
                                     <button
                                         type="button"
                                         class="btn btn-sm variant-ghost-primary min-h-11"
                                         onclick={() =>
-                                            void addPlaylistItem(feedback.item, feedback.pickerKey)}
-                                        >{m.common_retry()}</button>
+                                            void addPlaylistItem(
+                                                feedback.item,
+                                                feedback.pickerKey,
+                                            )}>
+                                        {m.common_retry()}
+                                    </button>
                                 {/if}
                             </div>
                         {/each}
@@ -2155,7 +2105,9 @@
                         <button
                             type="button"
                             class="btn btn-sm variant-ghost-primary min-h-11"
-                            onclick={() => void performSearch()}>{m.common_retry()}</button>
+                            onclick={() => void performSearch()}>
+                            {m.common_retry()}
+                        </button>
                     </div>
                 {/if}
                 {#if selectedSeries}
@@ -2203,12 +2155,13 @@
                                         class="h-5 w-5 {category?.iconColor ?? ''}" />
                                     {section.title}
                                     <span
-                                        class="rounded-md bg-white/5 px-2 py-0.5 text-xs font-semibold tabular-nums"
-                                        >{categoryCounts[categoryKey] ?? 0}{hasMoreByCategory[
+                                        class="rounded-md bg-white/5 px-2 py-0.5 text-xs font-semibold tabular-nums">
+                                        {categoryCounts[categoryKey] ?? 0}{hasMoreByCategory[
                                             categoryKey
                                         ]
                                             ? '+'
-                                            : ''}</span>
+                                            : ''}
+                                    </span>
                                 </h2>
                                 {#each section.items as item, itemIndex (itemKeys[itemIndex])}
                                     <SearchResultRow
@@ -2241,10 +2194,11 @@
                                             toggleCategoryFilter(categoryKey);
                                             searchInput?.focus();
                                         }}
-                                        class="mx-2 mb-1 rounded-md px-3 py-1.5 text-xs text-primary-300 hover:bg-white/5"
-                                        >{m.search_view_category({
+                                        class="mx-2 mb-1 rounded-md px-3 py-1.5 text-xs text-primary-300 hover:bg-white/5">
+                                        {m.search_view_category({
                                             category: section.title ?? '',
-                                        })}</button>
+                                        })}
+                                    </button>
                                 {:else if hasMoreByCategory[categoryKey]}
                                     <div class="px-4 pt-1 pb-2">
                                         <button
@@ -2281,7 +2235,9 @@
                                     </span>
                                     <span
                                         class="rounded-md bg-white/5 px-2 py-0.5 text-xs font-semibold tabular-nums {programCat?.color ??
-                                            'text-red-400'}">{programSearchResults.length}</span>
+                                            'text-red-400'}">
+                                        {programSearchResults.length}
+                                    </span>
                                 </h2>
                                 <div class="px-4">
                                     <ProgramSearchResults
@@ -2306,8 +2262,9 @@
                                         <div
                                             class="w-3 h-3 border-2 border-current opacity-30 border-t-current rounded-full animate-spin {cat.color}">
                                         </div>
-                                        <span class="text-xs text-surface-500"
-                                            >{m.search_is_loading()}</span>
+                                        <span class="text-xs text-surface-500">
+                                            {m.search_is_loading()}
+                                        </span>
                                     </div>
                                 </div>
                             {/if}
@@ -2325,18 +2282,24 @@
                     class="flex items-center justify-between gap-3 shrink-0 border-t border-white/5 bg-white/[0.035] px-4 py-2.5 text-xs text-surface-300">
                     <span class="font-medium tabular-nums">{resultCountLabel}</span>
                     <div class="hidden sm:flex items-center gap-3 shrink-0">
-                        <span
-                            ><kbd class="px-1.5 py-0.5 bg-surface-700 rounded text-surface-300"
-                                >↑↓</kbd>
-                            {m.search_navigate()}</span>
-                        <span
-                            ><kbd class="px-1.5 py-0.5 bg-surface-700 rounded text-surface-300"
-                                >Enter</kbd>
-                            {m.search_open()}</span>
-                        <span
-                            ><kbd class="px-1.5 py-0.5 bg-surface-700 rounded text-surface-300"
-                                >Esc</kbd>
-                            {m.close()}</span>
+                        <span>
+                            <kbd class="px-1.5 py-0.5 bg-surface-700 rounded text-surface-300">
+                                ↑↓
+                            </kbd>
+                            {m.search_navigate()}
+                        </span>
+                        <span>
+                            <kbd class="px-1.5 py-0.5 bg-surface-700 rounded text-surface-300">
+                                Enter
+                            </kbd>
+                            {m.search_open()}
+                        </span>
+                        <span>
+                            <kbd class="px-1.5 py-0.5 bg-surface-700 rounded text-surface-300">
+                                Esc
+                            </kbd>
+                            {m.close()}
+                        </span>
                     </div>
                 </div>
             {/if}

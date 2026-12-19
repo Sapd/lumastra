@@ -81,10 +81,18 @@ vi.mock('$lib/api/ai', async (importOriginal) => {
 const searchLibrary = vi.fn();
 const getSeriesSeasons = vi.fn();
 const getSeriesEpisodes = vi.fn();
+const getAvailableCategories = vi.fn();
 vi.mock('$lib/api/content', () => ({
     search: (...a: unknown[]) => searchLibrary(...a),
     getSeriesSeasons: (...a: unknown[]) => getSeriesSeasons(...a),
     getSeriesEpisodes: (...a: unknown[]) => getSeriesEpisodes(...a),
+    getAvailableCategories: (...a: unknown[]) => getAvailableCategories(...a),
+}));
+const getSearchPreference = vi.fn();
+const updateSearchPreference = vi.fn();
+vi.mock('$lib/api/user', () => ({
+    getSearchPreference: (...a: unknown[]) => getSearchPreference(...a),
+    updateSearchPreference: (...a: unknown[]) => updateSearchPreference(...a),
 }));
 vi.mock('$lib/api/episode-numbers', () => ({
     searchEpisodeNumbers: vi.fn(async () => ({ data: { items: [] }, error: null })),
@@ -99,6 +107,7 @@ vi.mock('$lib/utils/search/item-open-handlers', () => ({
 }));
 
 import HomeAssistantBox from './HomeAssistantBox.svelte';
+import { resetAvailableCategoriesCache } from '$lib/utils/search/searchable-categories';
 
 function result(title: string, type = 'series', extra: Record<string, unknown> = {}) {
     return { id: title, type, ids: {}, title, images: {}, ...extra };
@@ -141,6 +150,22 @@ beforeEach(() => {
     searchLibrary.mockReset().mockResolvedValue({ data: { items: [] }, error: null });
     getSeriesSeasons.mockReset();
     getSeriesEpisodes.mockReset();
+    // Everything on offer: the chips of the box follow this answer.
+    resetAvailableCategoriesCache();
+    getAvailableCategories.mockReset().mockResolvedValue({
+        data: {
+            book: false,
+            manga: false,
+            comic: false,
+            audiobook: true,
+            anfragen: true,
+            tvchannel: false,
+            music: true,
+        },
+        error: null,
+    });
+    getSearchPreference.mockReset().mockResolvedValue({ data: { fulltextSearch: false } });
+    updateSearchPreference.mockReset().mockResolvedValue({ data: { fulltextSearch: false } });
     goto.mockReset();
     navigateToWatch.mockReset();
     confirmAssistantAction.mockReset().mockResolvedValue({
@@ -1366,6 +1391,344 @@ describe('search while typing', () => {
                 expect.objectContaining({ types: 'episode' }),
             ),
         );
+    });
+});
+
+describe('search: title input, multi-select filters, hints, descriptions', () => {
+    async function openPanel() {
+        const view = render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        const panel = await screen.findByTestId('home-assistant-panel');
+        const input = panel.querySelector('textarea') as HTMLTextAreaElement;
+        return { ...view, panel, input };
+    }
+    async function typeText(input: HTMLTextAreaElement, text: string) {
+        await fireEvent.input(input, { target: { value: text } });
+        return screen.findByTestId('home-assistant-filters');
+    }
+    const chip = (filters: HTMLElement, label: string) =>
+        [...filters.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)!;
+    const lastOptions = () =>
+        searchLibrary.mock.calls[searchLibrary.mock.calls.length - 1][1] as Record<string, unknown>;
+
+    describe('the input is the title', () => {
+        it('sits in the header row with the descriptions toggle and the close button', async () => {
+            const { panel, input } = await openPanel();
+            const row = input.closest('form')!;
+            expect(row.classList.contains('title')).toBe(true);
+            expect(row.contains(within(panel).getByTestId('search-descriptions-toggle'))).toBe(
+                true,
+            );
+            expect(row.contains(within(panel).getByRole('button', { name: 'Close' }))).toBe(true);
+            // One close button, not one in the row and one in a header.
+            expect(within(panel).getAllByRole('button', { name: 'Close' })).toHaveLength(1);
+        });
+
+        it('hands the toggle and the close button to the header once a conversation docks the input', async () => {
+            const { panel, input } = await openPanel();
+            await fireEvent.input(input, { target: { value: 'first question' } });
+            await fireEvent.keyDown(input, { key: 'Enter' });
+            await waitFor(() => expect(sent).toHaveLength(1));
+            await answer(0, 'An answer.');
+            expect(input.closest('form')!.classList.contains('title')).toBe(false);
+            expect(within(panel).getAllByRole('button', { name: 'Close' })).toHaveLength(1);
+            expect(within(panel).getByRole('button', { name: 'New conversation' })).toBeTruthy();
+        });
+
+        it('keeps the same input node when it moves, so focus stays', async () => {
+            const { input } = await openPanel();
+            input.focus();
+            await fireEvent.input(input, { target: { value: 'first question' } });
+            await fireEvent.keyDown(input, { key: 'Enter' });
+            await waitFor(() => expect(sent).toHaveLength(1));
+            expect(document.activeElement).toBe(input);
+        });
+    });
+
+    describe('filters combine like the old search', () => {
+        it('offers every category the old search offered, including audiobooks and requests', async () => {
+            const { input } = await openPanel();
+            const filters = await typeText(input, 'Quillon');
+            await waitFor(() =>
+                expect(
+                    [...filters.querySelectorAll('button')].map((b) => b.textContent?.trim()),
+                ).toEqual(
+                    expect.arrayContaining([
+                        'All',
+                        'Movies',
+                        'Series',
+                        'Episodes',
+                        'Audiobooks',
+                        'Music',
+                        'Requests',
+                    ]),
+                ),
+            );
+            // Not offered by this install: books, manga, comics, channels.
+            const labels = [...filters.querySelectorAll('button')].map((b) =>
+                b.textContent?.trim(),
+            );
+            expect(labels).not.toContain('Books');
+            expect(labels).not.toContain('TV Channels');
+        });
+
+        it('searches several categories at once, and All clears them', async () => {
+            const { input } = await openPanel();
+            const filters = await typeText(input, 'Quillon');
+            await fireEvent.click(chip(filters, 'Movies'));
+            await fireEvent.click(chip(filters, 'Series'));
+            await waitFor(() =>
+                expect(searchLibrary).toHaveBeenLastCalledWith(
+                    'Quillon',
+                    expect.objectContaining({ types: 'movie,series' }),
+                ),
+            );
+            expect(chip(filters, 'Movies').getAttribute('aria-pressed')).toBe('true');
+            expect(chip(filters, 'Series').getAttribute('aria-pressed')).toBe('true');
+            expect(chip(filters, 'Episodes').getAttribute('aria-pressed')).toBe('false');
+            expect(chip(filters, 'All').getAttribute('aria-pressed')).toBe('false');
+            // A pressed chip toggles off again.
+            await fireEvent.click(chip(filters, 'Movies'));
+            await waitFor(() => expect(lastOptions().types).toBe('series'));
+            await fireEvent.click(chip(filters, 'All'));
+            await waitFor(() => expect(lastOptions().types).toBeUndefined());
+            expect(chip(filters, 'All').getAttribute('aria-pressed')).toBe('true');
+            expect(input.value).toBe('Quillon');
+        });
+
+        it('searches audiobooks and requests as the old search did', async () => {
+            const { input } = await openPanel();
+            const filters = await typeText(input, 'Quillon');
+            await fireEvent.click(chip(filters, 'Audiobooks'));
+            await waitFor(() => expect(lastOptions().types).toBe('audiobook'));
+            await fireEvent.click(chip(filters, 'Requests'));
+            await waitFor(() => expect(lastOptions().types).toBe('audiobook,anfragen'));
+            await fireEvent.click(chip(filters, 'Audiobooks'));
+            await waitFor(() => expect(lastOptions().types).toBe('anfragen'));
+        });
+
+        it('shows a request and an audiobook row that open like any result', async () => {
+            searchLibrary.mockResolvedValue({
+                data: {
+                    items: [
+                        result('Quillon Tales', 'audiobook'),
+                        result('Quillon Returns', 'request', { requestMediaType: 'movie' }),
+                    ],
+                },
+                error: null,
+            });
+            const { input } = await openPanel();
+            await typeText(input, 'Quillon');
+            const rows = await screen.findAllByRole('option');
+            expect(rows.map((row) => row.textContent)).toEqual([
+                expect.stringContaining('Audiobooks'),
+                expect.stringContaining('Requests'),
+            ]);
+            await fireEvent.click(rows[1]);
+            expect(openHandler).toHaveBeenCalledTimes(1);
+        });
+
+        it('leaves the audiobook and request chips out where the install has none', async () => {
+            getAvailableCategories.mockResolvedValue({
+                data: {
+                    book: false,
+                    manga: false,
+                    comic: false,
+                    audiobook: false,
+                    anfragen: false,
+                    tvchannel: false,
+                    music: false,
+                },
+                error: null,
+            });
+            const { input } = await openPanel();
+            const filters = await typeText(input, 'Quillon');
+            await waitFor(() => expect(chip(filters, 'Audiobooks')).toBeUndefined());
+            expect(chip(filters, 'Requests')).toBeUndefined();
+            expect(chip(filters, 'Movies')).toBeTruthy();
+        });
+
+        it('adds a picked chip to the one the text asked for ("Folge 3" → episodes)', async () => {
+            const { input } = await openPanel();
+            const filters = await typeText(input, 'Quillon Folge 3');
+            await waitFor(() => expect(lastOptions().types).toBe('episode'));
+            expect(chip(filters, 'Episodes').getAttribute('aria-pressed')).toBe('true');
+            await fireEvent.click(chip(filters, 'Movies'));
+            await waitFor(() => expect(lastOptions().types).toBe('episode,movie'));
+        });
+
+        it('sends year, rating and genre operators to the search and limits it to movies and series', async () => {
+            const { input } = await openPanel();
+            await typeText(input, 'quillon year:2020-2024 rating:>8 genre:action -horror');
+            await waitFor(() =>
+                expect(searchLibrary).toHaveBeenLastCalledWith(
+                    'quillon',
+                    expect.objectContaining({
+                        types: 'movie,series',
+                        operators: expect.objectContaining({
+                            yearMin: 2020,
+                            yearMax: 2024,
+                            ratingMin: 8,
+                            genres: ['action'],
+                            exclude: ['horror'],
+                        }),
+                    }),
+                ),
+            );
+            expect(screen.getByTestId('home-assistant-catalog-scope')).toBeTruthy();
+        });
+    });
+
+    describe('search tips', () => {
+        it('shows the tips before anything is typed, without a fold', async () => {
+            await openPanel();
+            const hints = screen.getByTestId('home-assistant-hints');
+            expect([...hints.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+                'S3E7',
+                'year:2020-2024',
+                'rating:>8',
+                'genre:action',
+                '-horror',
+            ]);
+            expect(hints.closest('details')).toBeNull();
+        });
+
+        it('puts a clicked tip into the input and hides the tips', async () => {
+            const { input } = await openPanel();
+            await fireEvent.click(
+                within(screen.getByTestId('home-assistant-hints')).getByRole('button', {
+                    name: 'year:2020-2024',
+                }),
+            );
+            expect(input.value).toBe('year:2020-2024 ');
+            expect(document.activeElement).toBe(input);
+            expect(screen.queryByTestId('home-assistant-hints')).toBeNull();
+        });
+
+        it('hides the tips once typing starts and brings them back when the input is empty', async () => {
+            const { input } = await openPanel();
+            await fireEvent.input(input, { target: { value: 'q' } });
+            expect(screen.queryByTestId('home-assistant-hints')).toBeNull();
+            await fireEvent.input(input, { target: { value: '' } });
+            expect(screen.getByTestId('home-assistant-hints')).toBeTruthy();
+        });
+    });
+
+    describe('descriptions (full-text)', () => {
+        const matching = () =>
+            result('Harbour Lights', 'movie', {
+                overview: 'A keeper counts the amber lanterns of the old harbour every night.',
+                reason: { kind: 'overview' },
+            });
+        const bySearch = () =>
+            searchLibrary.mockImplementation(
+                async (_q: string, options: { fulltext?: boolean }) => ({
+                    data: {
+                        items: options.fulltext ? [matching()] : [result('Amber Coast', 'movie')],
+                    },
+                    error: null,
+                }),
+            );
+
+        it('does not search descriptions until the toggle is on', async () => {
+            bySearch();
+            const { input } = await openPanel();
+            await typeText(input, 'amber');
+            await screen.findAllByRole('option');
+            expect(
+                searchLibrary.mock.calls.every(([, o]) => !(o as { fulltext?: boolean }).fulltext),
+            ).toBe(true);
+            expect(screen.queryByTestId('home-assistant-result-snippet')).toBeNull();
+        });
+
+        it('sends the full-text flag when toggled, saves the choice, and marks the matched words', async () => {
+            bySearch();
+            const { input } = await openPanel();
+            await typeText(input, 'amber');
+            await screen.findAllByRole('option');
+            const toggle = screen.getByTestId('search-descriptions-toggle');
+            expect(toggle.getAttribute('aria-pressed')).toBe('false');
+            await fireEvent.click(toggle);
+            expect(toggle.getAttribute('aria-pressed')).toBe('true');
+            await waitFor(() =>
+                expect(searchLibrary).toHaveBeenCalledWith(
+                    'amber',
+                    expect.objectContaining({ fulltext: true }),
+                ),
+            );
+            expect(updateSearchPreference).toHaveBeenCalledWith({ fulltextSearch: true });
+            const snippet = await screen.findByTestId('home-assistant-result-snippet');
+            expect(snippet.textContent).toContain('amber lanterns');
+            const marks = [...snippet.querySelectorAll('mark')].map((mark) => mark.textContent);
+            expect(marks).toEqual(['amber']);
+            // The title match stays first; the description match follows it.
+            const rows = screen.getAllByRole('option');
+            expect(rows[0].textContent).toContain('Amber Coast');
+            expect(rows[1].textContent).toContain('Harbour Lights');
+        });
+
+        it('starts from the "Full-text search by default" setting', async () => {
+            getSearchPreference.mockResolvedValue({ data: { fulltextSearch: true } });
+            bySearch();
+            const { input } = await openPanel();
+            await waitFor(() =>
+                expect(
+                    screen.getByTestId('search-descriptions-toggle').getAttribute('aria-pressed'),
+                ).toBe('true'),
+            );
+            await typeText(input, 'amber');
+            await waitFor(() =>
+                expect(searchLibrary).toHaveBeenCalledWith(
+                    'amber',
+                    expect.objectContaining({ fulltext: true }),
+                ),
+            );
+            expect(await screen.findByTestId('home-assistant-result-snippet')).toBeTruthy();
+        });
+
+        it('escapes markup in a description', async () => {
+            searchLibrary.mockImplementation(
+                async (_q: string, options: { fulltext?: boolean }) => ({
+                    data: {
+                        items: options.fulltext
+                            ? [
+                                  result('Harbour Lights', 'movie', {
+                                      overview: 'amber <img src=x onerror=alert(1)> glow',
+                                      reason: { kind: 'overview' },
+                                  }),
+                              ]
+                            : [],
+                    },
+                    error: null,
+                }),
+            );
+            getSearchPreference.mockResolvedValue({ data: { fulltextSearch: true } });
+            const { input } = await openPanel();
+            await typeText(input, 'amber');
+            const snippet = await screen.findByTestId('home-assistant-result-snippet');
+            expect(snippet.querySelector('img')).toBeNull();
+            expect(snippet.textContent).toContain('<img');
+        });
+    });
+
+    describe('opening in search mode', () => {
+        it('openSearch() puts the cursor in the input', async () => {
+            const { component } = render(HomeAssistantBox, { data });
+            await component.openSearch();
+            const panel = await screen.findByTestId('home-assistant-panel');
+            await waitFor(() =>
+                expect(document.activeElement).toBe(panel.querySelector('textarea')),
+            );
+        });
+
+        it('has no "All results" button any more', async () => {
+            searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+            const { input } = await openPanel();
+            await typeText(input, 'Quillon');
+            await screen.findAllByRole('option');
+            expect(screen.queryByTestId('home-assistant-all')).toBeNull();
+            expect(screen.queryByText('All results')).toBeNull();
+        });
     });
 });
 

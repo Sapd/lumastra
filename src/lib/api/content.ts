@@ -96,18 +96,38 @@ export function search(
         types?: string;
         limit?: number;
         offset?: number;
+        /** Also match descriptions (the "Include descriptions" toggle). */
+        fulltext?: boolean;
+        /** The search operators of the text (`year:`, `rating:`, `genre:`, `-term`). */
+        operators?: SearchOperatorParams;
         signal?: AbortSignal;
     },
 ) {
+    const operators = options?.operators;
     return apiGet('/api/search', SearchResponseSchema, {
         params: {
             q: query,
             types: options?.types,
             limit: options?.limit,
             offset: options?.offset,
+            fulltext: options?.fulltext === undefined ? undefined : String(options.fulltext),
+            yearMin: operators?.yearMin,
+            yearMax: operators?.yearMax,
+            ratingMin: operators?.ratingMin,
+            genres: operators?.genres?.length ? operators.genres.join(',') : undefined,
+            exclude: operators?.exclude?.length ? operators.exclude.join(',') : undefined,
         },
         signal: options?.signal,
     });
+}
+
+/** The operator fields of `GET /api/search` (see `parseSearchOperators`). */
+export interface SearchOperatorParams {
+    yearMin?: number;
+    yearMax?: number;
+    ratingMin?: number;
+    genres?: string[];
+    exclude?: string[];
 }
 
 export function getAvailableCategories() {

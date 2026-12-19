@@ -13582,7 +13582,6 @@
     "home_search_think": "Genauer nachdenken",
     "home_search_enter_hint": "Enter fragt {name} · ↑↓ wählt ein Ergebnis · Strg/⌘+Enter spielt ab",
     "home_search_none": "Nichts in deiner Bibliothek passt. Enter fragt {name}.",
-    "home_search_more": "Alle Ergebnisse",
     "home_search_filters": "Zeigen",
     "home_search_filter_all": "Alle",
     "home_search_more_episodes": "{count} weitere Folgen",

@@ -4,22 +4,22 @@ Core application library containing client components, server utilities, type sc
 
 ## Files
 
-| File                            | What                                            | When to read                                            |
-| ------------------------------- | ----------------------------------------------- | ------------------------------------------------------- |
-| `auth-monitor.ts`               | Authentication state monitor                    | Implementing auth state changes or session management   |
-| `fetch-interceptor.ts`          | Global fetch interceptor                        | Debugging network requests or adding request middleware |
-| `Footer.svelte`                 | Application footer component                    | Modifying footer layout or navigation                   |
-| `ForYou.svelte`                 | For-You personalized content page               | Working on personalized recommendations UI              |
-| `HolidayRecommendations.svelte` | Holiday-themed recommendations component        | Adding seasonal content features                        |
-| `ModalMovie.svelte`             | Movie/series detail modal                       | Working on main content detail view                     |
-| `MovieCalendar.svelte`          | Calendar view for upcoming episodes             | Implementing calendar features or episode scheduling    |
-| `paths.ts`                      | Application route paths                         | Adding new routes or updating navigation links          |
-| `pwa.ts`                        | Progressive web app service worker registration | Configuring PWA behavior or offline support             |
-| `Search.svelte`                 | Universal search component                      | Working on search functionality or UI                   |
-| `Sidebar.svelte`                | Application sidebar navigation                  | Modifying navigation menu or sidebar layout             |
-| `Trending.svelte`               | Trending content component                      | Working on trending content display                     |
-| `UpcomingEpisodes.svelte`       | Upcoming episodes widget                        | Implementing episode tracking features                  |
-| `Watchlist.svelte`              | User watchlist component                        | Working on watchlist functionality                      |
+| File                            | What                                                                                                                                                                 | When to read                                            |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `auth-monitor.ts`               | Authentication state monitor                                                                                                                                         | Implementing auth state changes or session management   |
+| `fetch-interceptor.ts`          | Global fetch interceptor                                                                                                                                             | Debugging network requests or adding request middleware |
+| `Footer.svelte`                 | Application footer component                                                                                                                                         | Modifying footer layout or navigation                   |
+| `ForYou.svelte`                 | For-You personalized content page                                                                                                                                    | Working on personalized recommendations UI              |
+| `HolidayRecommendations.svelte` | Holiday-themed recommendations component                                                                                                                             | Adding seasonal content features                        |
+| `ModalMovie.svelte`             | Movie/series detail modal                                                                                                                                            | Working on main content detail view                     |
+| `MovieCalendar.svelte`          | Calendar view for upcoming episodes                                                                                                                                  | Implementing calendar features or episode scheduling    |
+| `paths.ts`                      | Application route paths                                                                                                                                              | Adding new routes or updating navigation links          |
+| `pwa.ts`                        | Progressive web app service worker registration                                                                                                                      | Configuring PWA behavior or offline support             |
+| `Search.svelte`                 | Search overlay: the player's and the playlists' content picker, and the home page's fallback where there is no assistant box (the box is the search everywhere else) | Working on search functionality or UI                   |
+| `Sidebar.svelte`                | Application sidebar navigation                                                                                                                                       | Modifying navigation menu or sidebar layout             |
+| `Trending.svelte`               | Trending content component                                                                                                                                           | Working on trending content display                     |
+| `UpcomingEpisodes.svelte`       | Upcoming episodes widget                                                                                                                                             | Implementing episode tracking features                  |
+| `Watchlist.svelte`              | User watchlist component                                                                                                                                             | Working on watchlist functionality                      |
 
 ## Subdirectories
 

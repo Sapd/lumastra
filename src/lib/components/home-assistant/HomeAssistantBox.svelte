@@ -118,10 +118,8 @@
 
     interface Props {
         data: HomeAssistantData;
-        /** Opens the ⌘F search overlay with this text ("All results"). */
-        onopensearch?: (query: string) => void;
     }
-    let { data, onopensearch }: Props = $props();
+    let { data }: Props = $props();
 
     const PANEL_ID = 'home-assistant-panel';
     const SLOT_INPUT_ID = 'home-assistant-input';
@@ -138,7 +136,7 @@
     let openerEl: HTMLElement | null = null;
     /** It opened from the slot (even when the slot was off screen and nothing grew from it). */
     let openedFromSlot = false;
-    /** Recent searches, the same list the search overlay keeps. */
+    /** Recent searches, the same list the old ⌘F overlay kept (still the player's and playlists' search). */
     let recentSearches = $state<string[]>([]);
 
     let slotEl = $state<HTMLElement | null>(null);
@@ -225,6 +223,8 @@
         draft: () => (drill.isActive ? drill.searchBase : draft),
         hasLiveTv: () => hasLiveTv,
     });
+
+    const selectedCategories = $derived(new Set(search.categories));
 
     /** Results (or the series drill) are on screen instead of the empty state or the thread. */
     const showResults = $derived(drill.isActive || search.searching);
@@ -316,7 +316,8 @@
     async function openPanel(fromSlot = false): Promise<void> {
         recentSearches = getRecentSearches();
         if (open) return;
-        search.chosenFilter = null;
+        search.chosenCategories = null;
+        void search.loadOnOpen();
         const active = document.activeElement;
         openerEl = active instanceof HTMLElement && active !== document.body ? active : null;
         openedFromSlot = fromSlot;
@@ -644,6 +645,12 @@
         panelInputEl?.focus();
     }
 
+    /** A search tip: its text goes into the input (nothing is typed yet when the tips show). */
+    function insertTip(tip: string): void {
+        draft = `${tip} `;
+        panelInputEl?.focus();
+    }
+
     function clearRecent(): void {
         clearRecentSearches();
         recentSearches = [];
@@ -675,13 +682,6 @@
         recentSearches = addRecentSearch(query);
         closePanel();
         void navigateToWatch(playId);
-    }
-
-    function openAllResults(): void {
-        const query = search.searchText;
-        recentSearches = addRecentSearch(query);
-        closePanel();
-        onopensearch?.(query);
     }
 
     /**
@@ -783,6 +783,14 @@
             data-testid="home-assistant-panel">
             <BoxHeader
                 {chatbotName}
+                bare={!docked}
+                descriptions={docked && (chat.messages.length === 0 || search.searching)
+                    ? {
+                          on: search.fulltext,
+                          loading: search.descriptionsLoading,
+                          ontoggle: () => search.toggleFulltext(),
+                      }
+                    : undefined}
                 hasMessages={chat.messages.length > 0}
                 undoable={chat.undoable}
                 onnew={newConversation}
@@ -829,6 +837,11 @@
                     : search.searching && search.activeResult >= 0
                       ? resultOptionId(search.activeResult)
                       : undefined}
+                searching={search.searchLoading}
+                fulltext={search.fulltext}
+                descriptionsLoading={search.descriptionsLoading}
+                ontogglefulltext={() => search.toggleFulltext()}
+                onclose={closePanel}
                 onkeydown={onInputKeydown}
                 onsubmit={() => void send(draft, 'typed')} />
 
@@ -857,11 +870,21 @@
                         programs={search.programResults}
                         loading={search.searchLoading}
                         settled={search.resultsFor === search.resultsKey}
-                        filter={search.activeFilter}
-                        filters={search.filters}
+                        displayCategories={search.displayCategories}
+                        {selectedCategories}
+                        operators={search.operators}
+                        catalogOnly={search.hasCatalogFilters}
                         hiddenEpisodes={search.grouped?.hiddenEpisodes ?? 0}
-                        onfilter={(next) => {
-                            search.chosenFilter = next;
+                        ontogglefilter={(key) => {
+                            search.toggleCategory(key);
+                            panelInputEl?.focus();
+                        }}
+                        onclearfilters={() => {
+                            search.clearCategories();
+                            panelInputEl?.focus();
+                        }}
+                        onepisodes={() => {
+                            search.chosenCategories = ['episode'];
                             panelInputEl?.focus();
                         }}
                         quick={search.quick}
@@ -875,7 +898,6 @@
                         ondrill={drillIntoSeries}
                         onask={(text) => void send(text, 'chip')}
                         onthink={() => void send(search.searchText, 'typed')}
-                        onall={openAllResults}
                         onmovieclick={cards.open}
                         compact={phone} />
                 {:else if chat.messages.length === 0 && !chat.waiting && chat.emptyReady}
@@ -892,7 +914,8 @@
                         onchip={(chip) => chooseChip(chip)}
                         ontile={chooseTile}
                         onrecent={useRecent}
-                        onclearrecent={clearRecent} />
+                        onclearrecent={clearRecent}
+                        ontip={draft.trim() === '' ? insertTip : undefined} />
                 {/if}
 
                 <!-- Typing a lookup over a conversation hides the thread (it keeps its place)
@@ -954,6 +977,8 @@
         --panel-width: 48rem;
         --panel-height-pct: 85;
         --panel-height-max: 52rem;
+        /* The title row (BoxComposer) pulls this back to reach the panel's edges. */
+        --panel-pad: 1rem;
         position: relative;
         display: flex;
         flex-direction: column;
@@ -961,7 +986,7 @@
         width: 100%;
         max-width: var(--panel-width);
         height: min(calc(var(--panel-height-pct) * 1vh), var(--panel-height-max));
-        padding: 1rem;
+        padding: var(--panel-pad);
         border-radius: 1rem;
         border: 1px solid rgb(var(--color-surface-600-rgb) / 0.5);
         background: var(--color-surface-900);
@@ -991,7 +1016,7 @@
     @media (min-width: 1920px) {
         .home-assistant-panel {
             --panel-width: 68rem;
-            padding: 1.25rem;
+            --panel-pad: 1.25rem;
         }
     }
 

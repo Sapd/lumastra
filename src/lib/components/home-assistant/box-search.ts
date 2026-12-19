@@ -251,6 +251,69 @@ export const FILTER_TYPES: Readonly<Record<'series' | 'episode' | 'movie' | 'mus
     music: 'track,album,artist',
 };
 
+/** The search overlay's category key of each box filter (the keys the chips use). */
+export const CATEGORY_OF_FILTER: Readonly<Record<Exclude<SearchFilter, 'all'>, string>> = {
+    series: 'tv',
+    episode: 'episode',
+    movie: 'movie',
+    music: 'music',
+    tv: 'livetv_program',
+};
+
+const FILTER_OF_CATEGORY: Readonly<Record<string, SearchFilter>> = Object.fromEntries(
+    Object.entries(CATEGORY_OF_FILTER).map(([filter, key]) => [key, filter as SearchFilter]),
+);
+
+/**
+ * The single filter a category selection comes down to, for the rules that
+ * only know one ("Folge 3" stripping, episode numbers): none or several
+ * categories, or one without such a rule, are "all".
+ */
+export function filterOfCategories(categories: readonly string[]): SearchFilter {
+    return categories.length === 1 ? (FILTER_OF_CATEGORY[categories[0]] ?? 'all') : 'all';
+}
+
+/** What `types` of `GET /api/search` each category is called (the public name of series, the music kinds). */
+const API_TYPES_OF_CATEGORY: Readonly<Record<string, string>> = {
+    tv: 'series',
+    music: 'track,album,artist',
+};
+
+/** The `types` value for these categories; undefined (everything) when none is given. */
+export function searchTypesFor(categories: readonly string[]): string | undefined {
+    if (categories.length === 0) return undefined;
+    return categories.map((key) => API_TYPES_OF_CATEGORY[key] ?? key).join(',');
+}
+
+/** Categories whose rows can match on their description (and so take the full-text pass). */
+export const DESCRIPTION_CATEGORIES: ReadonlySet<string> = new Set([
+    'movie',
+    'tv',
+    'episode',
+    'audiobook',
+]);
+
+/** Description-only matches shown under "All" after the title matches. */
+export const DESCRIPTION_EXTRA_LIMIT = 6;
+
+/** The row matched on its description or a keyword, not on its title. */
+export function isBroaderMatch(item: SearchResultItem): boolean {
+    return item.reason?.kind === 'overview' || item.reason?.kind === 'keyword';
+}
+
+/**
+ * The search tips the box shows before typing: the operators the search
+ * understands (episode numbers, year range, minimum rating, genre, exclusion).
+ * Not translated: they are syntax.
+ */
+export const SEARCH_TIPS: readonly string[] = [
+    'S3E7',
+    'year:2020-2024',
+    'rating:>8',
+    'genre:action',
+    '-horror',
+];
+
 interface FilterHint {
     readonly filter: Exclude<SearchFilter, 'all'>;
     readonly pattern: RegExp;

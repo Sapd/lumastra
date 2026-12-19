@@ -9,7 +9,11 @@ import {
     QuickAnswerCache,
     QuickPassBudget,
     filterFromText,
+    filterOfCategories,
     groupEpisodes,
+    isBroaderMatch,
+    searchTypesFor,
+    SEARCH_TIPS,
     libraryFirst,
     episodeLabel,
     parseSearchText,
@@ -352,5 +356,47 @@ describe('libraryFirst', () => {
 
     it('keeps the order when nothing is missing', () => {
         expect(libraryFirst([having('B'), item('C')]).map((row) => row.title)).toEqual(['B', 'C']);
+    });
+});
+
+describe('categories', () => {
+    it('names the search types of each category (series is public "series", music its three kinds)', () => {
+        expect(searchTypesFor([])).toBeUndefined();
+        expect(searchTypesFor(['movie', 'tv'])).toBe('movie,series');
+        expect(searchTypesFor(['music'])).toBe('track,album,artist');
+        expect(searchTypesFor(['audiobook', 'anfragen'])).toBe('audiobook,anfragen');
+    });
+
+    it('comes down to one filter only for a single category that has a rule', () => {
+        expect(filterOfCategories([])).toBe('all');
+        expect(filterOfCategories(['episode'])).toBe('episode');
+        expect(filterOfCategories(['tv'])).toBe('series');
+        expect(filterOfCategories(['livetv_program'])).toBe('tv');
+        expect(filterOfCategories(['audiobook'])).toBe('all');
+        expect(filterOfCategories(['episode', 'movie'])).toBe('all');
+    });
+
+    it('tells a description or keyword match from a title match', () => {
+        const base = item('Quillon', 'movie');
+        expect(isBroaderMatch(base)).toBe(false);
+        expect(isBroaderMatch({ ...base, reason: { kind: 'overview' } } as SearchResultItem)).toBe(
+            true,
+        );
+        expect(isBroaderMatch({ ...base, reason: { kind: 'keyword' } } as SearchResultItem)).toBe(
+            true,
+        );
+        expect(isBroaderMatch({ ...base, reason: { kind: 'title' } } as SearchResultItem)).toBe(
+            false,
+        );
+    });
+
+    it('lists the tips the search operators understand', () => {
+        expect(SEARCH_TIPS).toEqual([
+            'S3E7',
+            'year:2020-2024',
+            'rating:>8',
+            'genre:action',
+            '-horror',
+        ]);
     });
 });

@@ -5,17 +5,28 @@
 
 <!--
   The panel's input row: search until a conversation starts, then the
-  assistant's mark. It sits at the top of the panel (under the header) while
-  the panel is empty or searching and docks to the bottom once a conversation
-  exists (always at the bottom on a phone, next to the keyboard). It is the one
-  node in both places: only its flex `order` changes, so focus, caret and the
-  combobox wiring stay; the owner animates the move. While a results list or the strip is open the textarea is
+  assistant's mark. While the panel is empty or searching it is the panel's
+  TITLE, like the search overlay's header: a search icon and large text across
+  the top, with the descriptions toggle and the close button in the same row.
+  Once a conversation exists it docks to the bottom as a boxed input (always at
+  the bottom on a phone, next to the keyboard), and BoxHeader takes the toggle
+  and the close button. It is the one node in both places: only its flex `order`
+  and its look change, so focus, caret and the combobox wiring stay; the owner
+  animates the move. While a results list or the strip is open the textarea is
   a combobox for it (the rows are picked with the arrow keys through
   aria-activedescendant); HomeAssistantBox owns the keys and the ids.
 -->
 <script lang="ts">
-    import { Icon, Sparkles, PaperAirplane, MagnifyingGlass } from 'svelte-hero-icons';
+    import {
+        Icon,
+        Sparkles,
+        PaperAirplane,
+        MagnifyingGlass,
+        XCircle,
+        XMark,
+    } from 'svelte-hero-icons';
     import * as m from '$lib/paraglide/messages.js';
+    import DescriptionsToggle from '$lib/components/search/DescriptionsToggle.svelte';
 
     interface Props {
         chatbotName: string;
@@ -35,6 +46,13 @@
         autocomplete: 'list' | undefined;
         controls: string | undefined;
         activedescendant: string | undefined;
+        /** A library search is on its way. */
+        searching?: boolean;
+        /** The descriptions toggle (shown here while the input is the title). */
+        fulltext: boolean;
+        descriptionsLoading: boolean;
+        ontogglefulltext: () => void;
+        onclose: () => void;
         onkeydown: (event: KeyboardEvent) => void;
         onsubmit: () => void;
     }
@@ -53,14 +71,25 @@
         autocomplete,
         controls,
         activedescendant,
+        searching = false,
+        fulltext,
+        descriptionsLoading,
+        ontogglefulltext,
+        onclose,
         onkeydown,
         onsubmit,
     }: Props = $props();
+
+    function clear(): void {
+        draft = '';
+        inputEl?.focus();
+    }
 </script>
 
 <form
     class="panel-input-row"
     class:docked
+    class:title={!docked}
     data-docked={docked}
     bind:this={formEl}
     onsubmit={(event) => {
@@ -70,7 +99,7 @@
     <!-- Search until a conversation starts, then the assistant's mark. -->
     <Icon
         src={conversing ? Sparkles : MagnifyingGlass}
-        class="panel-input-icon w-4 h-4"
+        class="panel-input-icon {docked ? 'w-4 h-4' : 'w-5 h-5'}"
         aria-hidden="true" />
     <textarea
         bind:this={inputEl}
@@ -87,6 +116,21 @@
         aria-activedescendant={activedescendant}
         class="slot-input"
         {onkeydown}></textarea>
+    {#if !docked}
+        {#if searching}
+            <span class="loading-spinner loading-spinner-primary w-5 h-5" aria-hidden="true"></span>
+        {/if}
+        {#if draft.length > 0}
+            <button
+                type="button"
+                class="title-button text-surface-400 hover:text-surface-200"
+                aria-label={m.btn_clear_search()}
+                data-testid="home-assistant-clear"
+                onclick={clear}>
+                <Icon src={XCircle} class="w-4 h-4" solid aria-hidden="true" />
+            </button>
+        {/if}
+    {/if}
     <button
         type="submit"
         class="slot-send"
@@ -94,6 +138,20 @@
         disabled={waiting || !draft.trim()}>
         <Icon src={PaperAirplane} class="w-5 h-5" aria-hidden="true" />
     </button>
+    {#if !docked}
+        <DescriptionsToggle
+            fulltextMode={fulltext}
+            loading={descriptionsLoading}
+            ontoggle={ontogglefulltext} />
+        <button
+            type="button"
+            class="title-button text-surface-400 hover:text-white hover:bg-white/5"
+            aria-label={m.home_assistant_close()}
+            data-testid="home-assistant-close"
+            onclick={onclose}>
+            <Icon src={XMark} class="w-5 h-5" aria-hidden="true" />
+        </button>
+    {/if}
     {#if waiting && !streaming}
         <!-- Runs along the bottom border until the answer text arrives. -->
         <span class="running-light" aria-hidden="true" data-testid="home-assistant-running-light"
@@ -125,6 +183,51 @@
 
     .panel-input-row:focus-within {
         border-color: var(--color-primary-500);
+    }
+
+    /* The title: the search overlay's header look (tinted band across the top,
+       a hairline under it; focus shows on that line instead of a box). The
+       panel's padding is pulled back so the band reaches its edges. */
+    .panel-input-row.title {
+        --pad: var(--panel-pad, 1rem);
+        order: -1;
+        height: auto;
+        min-height: 3.5rem;
+        margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) 0;
+        padding: 0.5rem var(--pad);
+        gap: 0.5rem;
+        border: 0;
+        border-bottom: 1px solid rgb(255 255 255 / 0.06);
+        border-radius: calc(1rem - 1px) calc(1rem - 1px) 0 0;
+        background: rgb(255 255 255 / 0.035);
+    }
+
+    .panel-input-row.title:focus-within {
+        border-bottom-color: color-mix(in srgb, var(--color-primary-400, #a5b4fc) 60%, transparent);
+    }
+
+    .panel-input-row.title .slot-input {
+        height: 1.75rem;
+        line-height: 1.75rem;
+        font-size: 1.125rem;
+    }
+
+    @media (min-width: 640px) {
+        .panel-input-row.title .slot-input {
+            height: 2rem;
+            line-height: 2rem;
+            font-size: 1.25rem;
+        }
+    }
+
+    .title-button {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 2.75rem;
+        height: 2.75rem;
+        border-radius: 0.5rem;
+        transition: color 150ms ease;
     }
 
     .slot-input {

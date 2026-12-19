@@ -127,9 +127,8 @@
     // =========================================================================
     // State
     // =========================================================================
+    /** The old search overlay: only where there is no assistant box to search in. */
     let isSearchOpen = $state(false);
-    /** The assistant box's text, for its "All results" link. */
-    let searchSeed = $state('');
     let usesCommandKey = $state(false);
     onMount(() => {
         usesCommandKey = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
@@ -874,23 +873,19 @@
     // The hero should always start muted on page load for better UX
     // MediaHoverCard hover tooltips have their own separate mute preference
 
-    /** The full search overlay (the box's "All results", and pages without a box). */
-    function openSearchOverlay() {
-        isSearchOpen = true;
-    }
-
     /**
-     * The hero's Search button and ⌘F: one door. With the assistant box the
-     * modal opens in search mode (type to search, Enter asks); without it the
-     * overlay opens as before.
+     * The hero's Search button and ⌘F / Ctrl+F: one door. With the assistant box
+     * the modal opens in search mode, the cursor in the input (type to search,
+     * Enter asks). Without a box (assistant off, an age-restricted profile) the
+     * search overlay is the fallback, so those users keep a search at all.
      */
     function openSearch() {
         if (assistantBox) void assistantBox.openSearch();
-        else openSearchOverlay();
+        else isSearchOpen = true;
     }
 
     function handleKeydown(event: KeyboardEvent) {
-        if ((event.ctrlKey || event.metaKey) && event.key === 'f') {
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
             event.preventDefault();
             openSearch();
         }
@@ -1033,12 +1028,9 @@
     <div class="h-[550px] lg:h-[465px]"></div>
 {/if}
 
-<Search
-    bind:isOpen={isSearchOpen}
-    debounceMs={homepageConfig.searchDebounceMs}
-    syncToUrl={!data.homeAssistant}
-    openWithQuery={searchSeed}
-    onclose={() => (searchSeed = '')} />
+{#if !data.homeAssistant}
+    <Search bind:isOpen={isSearchOpen} debounceMs={homepageConfig.searchDebounceMs} syncToUrl />
+{/if}
 
 <!-- Animated stars background (optional feature, FEATURE_STARS_BACKGROUND).
      `app-starfield` lets a theme without a starfield (e.g. a graphite
@@ -1245,15 +1237,7 @@
              opening it never moves the content below. -->
         {#if data.homeAssistant}
             <div class="ml-8 mr-4 mt-3">
-                <HomeAssistantBox
-                    bind:this={assistantBox}
-                    data={data.homeAssistant}
-                    onopensearch={(query) => {
-                        searchSeed = query;
-                        openSearchOverlay();
-                        // Read once on opening; a later ⌘F must not bring it back.
-                        void tick().then(() => (searchSeed = ''));
-                    }} />
+                <HomeAssistantBox bind:this={assistantBox} data={data.homeAssistant} />
             </div>
         {/if}
 

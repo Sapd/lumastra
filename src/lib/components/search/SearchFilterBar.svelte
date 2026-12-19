@@ -5,8 +5,8 @@
     import { Icon } from 'svelte-hero-icons';
     import * as m from '$lib/paraglide/messages';
     interface Props {
-        selectedCategoryFilters: Set<string>;
-        displayCategories: SearchCategory[];
+        selectedCategoryFilters: ReadonlySet<string>;
+        displayCategories: readonly SearchCategory[];
         counts?: Record<string, number>;
         hasMore?: Record<string, boolean>;
         centered?: boolean;

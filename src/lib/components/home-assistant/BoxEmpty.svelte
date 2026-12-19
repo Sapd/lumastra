@@ -8,7 +8,7 @@
   (the last conversation, set aside when the modal opened), the hint, one row of
   poster tiles (continue, new episodes, picks; only with two or more), the slot's
   chips again (they sit under the panel; with the row, only the few a poster cannot
-  say) and the five latest of the recent searches the ⌘F overlay keeps too. It renders into the
+  say), the search tips and the five latest of the recent searches the ⌘F overlay keeps too. It renders into the
   panel's scroll column without a wrapper of its own.
 -->
 <script lang="ts">
@@ -16,6 +16,7 @@
     import * as m from '$lib/paraglide/messages.js';
     import type { HomeChip, HomeListRow, HomeTile } from '$lib/schemas/assistant-ui.js';
     import { chipLabel } from '$lib/components/ai-assistant/assistant-ui-text.js';
+    import BoxSearchHints from './BoxSearchHints.svelte';
     import BoxTiles from './BoxTiles.svelte';
     import BoxListTabs from './BoxListTabs.svelte';
     import { MIN_TILES, chipsUnderTiles } from './box-tiles';
@@ -53,6 +54,8 @@
         onselectlist?: (id: string, byKeyboard: boolean) => void;
         onrecent: (query: string) => void;
         onclearrecent: () => void;
+        /** Show the search tips (nothing typed yet) and put a picked one into the input. */
+        ontip?: (tip: string) => void;
     }
     let {
         chips,
@@ -68,6 +71,7 @@
         onselectlist,
         onrecent,
         onclearrecent,
+        ontip,
     }: Props = $props();
 
     const showTiles = $derived(tiles.length >= MIN_TILES && !!ontile);
@@ -103,6 +107,9 @@
     <p class="text-surface-100 text-base" data-testid="home-assistant-greeting">{greeting}</p>
 {/if}
 <p class="text-surface-400 text-sm">{m.home_assistant_empty()}</p>
+{#if ontip}
+    <BoxSearchHints onpick={ontip} />
+{/if}
 {#if showTiles && ontile}
     <BoxTiles {tiles} {ontile} />
 {/if}

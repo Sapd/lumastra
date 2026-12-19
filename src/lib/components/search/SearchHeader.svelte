@@ -10,7 +10,8 @@
 	Extracted from Search.svelte to improve maintainability.
 -->
 <script lang="ts">
-    import { Icon, MagnifyingGlass, XMark, XCircle, DocumentText } from 'svelte-hero-icons';
+    import { Icon, MagnifyingGlass, XMark, XCircle } from 'svelte-hero-icons';
+    import DescriptionsToggle from './DescriptionsToggle.svelte';
     import * as m from '$lib/paraglide/messages';
 
     interface Props {
@@ -76,26 +77,7 @@
             <span class="loading-spinner loading-spinner-primary w-5 h-5"></span>
         {/if}
     </div>
-    <button
-        type="button"
-        aria-label={m.search_include_descriptions()}
-        title={m.search_include_descriptions()}
-        aria-pressed={fulltextMode}
-        aria-busy={descriptionLoading}
-        onclick={() => ontoggleFulltext?.()}
-        class="description-toggle flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary-400 {fulltextMode
-            ? 'bg-primary-500/15 text-primary-300'
-            : 'text-surface-300 hover:bg-white/5 hover:text-white'}">
-        {#if descriptionLoading}
-            <span
-                role="status"
-                aria-label={m.search_descriptions_loading()}
-                class="loading-spinner w-4 h-4"></span>
-        {:else}
-            <Icon src={DocumentText} class="w-5 h-5" />
-        {/if}
-        <span class="hidden sm:inline">{m.search_descriptions_short()}</span>
-    </button>
+    <DescriptionsToggle {fulltextMode} loading={descriptionLoading} ontoggle={ontoggleFulltext} />
     <button
         type="button"
         aria-label={m.close()}

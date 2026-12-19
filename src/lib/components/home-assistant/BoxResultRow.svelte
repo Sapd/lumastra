@@ -17,6 +17,7 @@
     import { getCategoryIcon, getSearchCategory } from '$lib/constants/search-categories';
     import * as m from '$lib/paraglide/messages.js';
     import type { SearchResultItem } from '$lib/api/content';
+    import { descriptionExcerpt, highlightSearchTerms } from '$lib/utils/search/transformers';
     import ResultPoster from './ResultPoster.svelte';
     import { resultPoster } from './box-result-poster';
     import {
@@ -38,7 +39,32 @@
         /** A series row: the chevron becomes a button that browses its seasons. */
         ondrill?: (item: SearchResultItem) => void;
     }
-    let { item, id, active = false, onopen, onplay, ondrill }: Props = $props();
+    let { item, query, id, active = false, onopen, onplay, ondrill }: Props = $props();
+
+    /**
+     * Why a row is here when its title does not match (the descriptions toggle):
+     * a description match shows the matching stretch of the description with the
+     * matched words marked, like the search overlay's card; a keyword, actor or
+     * director match says so. `highlightSearchTerms` escapes the text, so the
+     * only markup is its own <mark>.
+     */
+    const matchSnippet = $derived(
+        item.reason?.kind === 'overview' && item.overview
+            ? highlightSearchTerms(descriptionExcerpt(item.overview, query), query)
+            : '',
+    );
+    const matchLabel = $derived.by(() => {
+        switch (item.reason?.kind) {
+            case 'keyword':
+                return m.card_match_keyword();
+            case 'actor':
+                return m.card_match_actor();
+            case 'director':
+                return m.card_match_director();
+            default:
+                return '';
+        }
+    });
 
     const poster = $derived(resultPoster(item));
     const subtitle = $derived(rowSubtitle(item));
@@ -102,6 +128,18 @@
         </span>
         {#if subtitle}
             <span class="row-subtitle block truncate text-xs text-surface-300">{subtitle}</span>
+        {/if}
+        {#if matchSnippet}
+            <span class="match-snippet" data-testid="home-assistant-result-snippet">
+                <span class="match-label">{m.card_match_description()}</span>
+                <!-- Escaped by highlightSearchTerms; its <mark> is the only markup. -->
+                <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+                <span class="match-text">{@html matchSnippet}</span>
+            </span>
+        {:else if matchLabel}
+            <span class="match-label block" data-testid="home-assistant-result-match">
+                {matchLabel}
+            </span>
         {/if}
     </span>
     {#if playable}
@@ -297,6 +335,28 @@
         .result {
             transition: none;
         }
+    }
+
+    .match-snippet {
+        display: block;
+        margin-top: 0.25rem;
+        font-size: 0.75rem;
+        color: var(--color-surface-300);
+        font-style: italic;
+    }
+
+    .match-snippet .match-text {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+
+    .match-label {
+        font-size: 0.6875rem;
+        font-style: normal;
+        color: var(--color-primary-400);
     }
 
     .matched-title {

@@ -16,12 +16,22 @@ import { untrack } from 'svelte';
 import * as aiApi from '$lib/api/ai';
 import * as contentApi from '$lib/api/content';
 import type { SearchResultItem } from '$lib/api/content';
+import * as userApi from '$lib/api/user';
+import type { AvailableCategories } from '$lib/types/search';
+import { parseSearchOperators } from '$lib/utils/search/query-parser';
+import {
+    displayCategoriesFor,
+    loadAvailableCategories,
+    searchableCategoryKeys,
+} from '$lib/utils/search/searchable-categories';
 import { searchEpisodeNumbers } from '$lib/api/episode-numbers';
 import { searchPrograms, groupProgramAirings } from '$lib/api/livetv-playback';
 import type { GroupedProgramSearchResult } from '$lib/schemas/livetv';
 import { HTTP_TOO_MANY_REQUESTS } from './assistant-chat.svelte.js';
 import {
-    FILTER_TYPES,
+    CATEGORY_OF_FILTER,
+    DESCRIPTION_CATEGORIES,
+    DESCRIPTION_EXTRA_LIMIT,
     FILTERED_RESULT_LIMIT,
     MIN_SEARCH_LENGTH,
     PROGRAM_FILTER_LIMIT,
@@ -43,8 +53,10 @@ import {
     instantQuestions,
     shouldAutoAsk,
     type QuickState,
-    type SearchFilter,
+    filterOfCategories,
+    isBroaderMatch,
     libraryFirst,
+    searchTypesFor,
 } from './box-search';
 
 export const RESULTS_ID = 'home-assistant-results';
@@ -74,8 +86,18 @@ export class BoxSearchState {
     /** The text `searchResults` belong to. */
     resultsFor = $state('');
     programResults = $state<GroupedProgramSearchResult[]>([]);
-    /** The filter the user clicked; null follows the text (see filterFromText). */
-    chosenFilter = $state<SearchFilter | null>(null);
+    /**
+     * The categories the user picked (several at once, like the ⌘F overlay's
+     * chips); an empty list is "All" picked on purpose; null follows the text
+     * (see filterFromText).
+     */
+    chosenCategories = $state<string[] | null>(null);
+    /** The descriptions toggle: also match descriptions (default: the user's setting). */
+    fulltext = $state(false);
+    /** The description pass of the current text is still running. */
+    descriptionsLoading = $state(false);
+    /** What /api/search/available-categories said; null until it is loaded. */
+    availableCategories = $state<AvailableCategories | null>(null);
     searchLoading = $state(false);
     /** The result the arrow keys picked; -1 is none (Enter asks the assistant). */
     activeResult = $state(-1);
@@ -113,40 +135,55 @@ export class BoxSearchState {
     readonly searching = $derived(this.searchText.length >= MIN_SEARCH_LENGTH);
     /** A conversation is on screen: the results stand in for the thread, and no quick answer is asked. */
     readonly overConversation = $derived.by(() => this.searching && this.inputs.messageCount() > 0);
-    readonly activeFilter = $derived.by<SearchFilter>(
-        () =>
-            this.chosenFilter ?? filterFromText(this.searchText, this.inputs.hasLiveTv()) ?? 'all',
+    /** The search operators in the text (`year:`, `rating:`, `genre:`, `-term`) and the plain rest. */
+    readonly operators = $derived(parseSearchOperators(this.searchText));
+    /** Year, rating or genre narrow the catalog only: books, requests and the guide have none. */
+    readonly hasCatalogFilters = $derived(
+        this.operators.yearMin !== undefined ||
+            this.operators.yearMax !== undefined ||
+            this.operators.ratingMin !== undefined ||
+            (this.operators.genres?.length ?? 0) > 0,
     );
     /**
-     * On screen: the last results, kept while the next ones load (no flicker).
-     * Under "All" a series is not buried under its own episodes.
+     * The categories searched: what the user picked, else what the text asks
+     * for ("Folge 3" → episodes), else none (every category).
      */
-    readonly grouped = $derived(
-        this.searching && this.searchResults
-            ? this.activeFilter === 'all'
-                ? groupEpisodes(this.searchResults, SEARCH_RESULT_LIMIT)
-                : { items: this.searchResults, hiddenEpisodes: 0 }
-            : null,
+    readonly categories = $derived.by<string[]>(() => {
+        if (this.chosenCategories) return this.chosenCategories;
+        const hint = filterFromText(this.searchText, this.inputs.hasLiveTv());
+        return hint && hint !== 'all' ? [CATEGORY_OF_FILTER[hint]] : [];
+    });
+    /** The categories with a chip: the core catalog, and what this user's install has. */
+    readonly searchableKeys = $derived.by(() =>
+        searchableCategoryKeys(this.availableCategories, this.inputs.hasLiveTv()),
     );
+    readonly displayCategories = $derived(displayCategoriesFor(this.searchableKeys));
+    /**
+     * On screen: the last results, kept while the next ones load (no flicker).
+     * Under "All" a series is not buried under its own episodes, and description
+     * matches follow the title matches.
+     */
+    readonly grouped = $derived.by(() => {
+        if (!this.searching || !this.searchResults) return null;
+        if (this.categories.length > 0) return { items: this.searchResults, hiddenEpisodes: 0 };
+        const primary = this.searchResults.filter((item) => !isBroaderMatch(item));
+        const broader = this.searchResults.filter(isBroaderMatch).slice(0, DESCRIPTION_EXTRA_LIMIT);
+        const titles = groupEpisodes(primary, SEARCH_RESULT_LIMIT);
+        return { items: [...titles.items, ...broader], hiddenEpisodes: titles.hiddenEpisodes };
+    });
     /** Library titles first, titles it lacks last (their own heading in the list). */
     readonly shownResults = $derived(this.grouped ? libraryFirst(this.grouped.items) : null);
-    /** What `resultsFor` reads when the results on screen are those of this text and filter. */
-    readonly resultsKey = $derived(
-        this.activeFilter === 'all' ? this.searchText : `${this.activeFilter}:${this.searchText}`,
-    );
-    readonly filters = $derived.by<SearchFilter[]>(() => [
-        'all',
-        'series',
-        'episode',
-        'movie',
-        'music',
-        ...(this.inputs.hasLiveTv() ? (['tv'] as const) : []),
-    ]);
+    /** What `resultsFor` reads when the results on screen are those of this text and categories. */
+    readonly resultsKey = $derived(this.keyFor(this.categories, this.searchText));
     /** The results of exactly this text: what the quick pass decides on. */
     readonly exactResults = $derived(
         this.searching && this.resultsFor === this.searchText ? this.searchResults : null,
     );
     readonly questions = $derived(instantQuestions(this.shownResults ?? []));
+
+    private keyFor(categories: readonly string[], text: string): string {
+        return categories.length === 0 ? text : `${[...categories].sort().join('+')}:${text}`;
+    }
 
     constructor(inputs: SearchInputs) {
         this.inputs = inputs;
@@ -168,33 +205,59 @@ export class BoxSearchState {
                 this.resultsFor = '';
                 this.programResults = [];
                 this.searchLoading = false;
+                this.descriptionsLoading = false;
                 return;
             }
-            const filter = this.activeFilter;
+            const categories = this.categories;
+            const narrowed = categories.length > 0;
+            const filter = filterOfCategories(categories);
+            const operators = this.operators;
+            const catalogOnly = this.hasCatalogFilters;
+            const fulltext = this.fulltext;
             const hasLiveTv = this.inputs.hasLiveTv();
-            const parsed = parseSearchText(text, filter);
+            // The operators are not part of the text that is looked up; year,
+            // rating and genre leave only movies and series to look in.
+            const parsed = parseSearchText(operators.query || text, filter);
             const numbered = parsed.season !== undefined || parsed.episode !== undefined;
-            const withLibrary = filter !== 'tv';
-            const withGuide = hasLiveTv && (filter === 'all' || filter === 'tv');
+            const libraryCategories = catalogOnly
+                ? narrowed
+                    ? categories.filter((key) => key === 'movie' || key === 'tv')
+                    : ['movie', 'tv']
+                : categories.filter((key) => key !== 'livetv_program');
+            const withLibrary = narrowed || catalogOnly ? libraryCategories.length > 0 : true;
+            const withGuide =
+                hasLiveTv && !catalogOnly && (!narrowed || categories.includes('livetv_program'));
+            const types = searchTypesFor(libraryCategories);
+            const limit =
+                !narrowed && !catalogOnly
+                    ? SEARCH_FETCH_LIMIT
+                    : numbered
+                      ? NUMBERED_EPISODE_LIMIT
+                      : FILTERED_RESULT_LIMIT;
+            const descriptionCategories = (
+                narrowed || catalogOnly
+                    ? libraryCategories
+                    : ['movie', 'tv', 'episode', 'audiobook']
+            ).filter((key) => DESCRIPTION_CATEGORIES.has(key));
+            const withDescriptions = fulltext && withLibrary && descriptionCategories.length > 0;
             const controller = new AbortController();
             const timer = setTimeout(async () => {
                 this.searchLoading = true;
-                const [library, guide, episodeNumbers] = await Promise.all([
+                this.descriptionsLoading = withDescriptions;
+                const [library, guide, episodeNumbers, descriptions] = await Promise.all([
                     withLibrary
                         ? contentApi
-                              .search(parsed.query, {
-                                  limit:
-                                      filter === 'all'
-                                          ? SEARCH_FETCH_LIMIT
-                                          : numbered
-                                            ? NUMBERED_EPISODE_LIMIT
-                                            : FILTERED_RESULT_LIMIT,
-                                  types: filter === 'all' ? undefined : FILTER_TYPES[filter],
+                              .search(parsed.query || '*', {
+                                  limit,
+                                  types,
+                                  operators,
                                   signal: controller.signal,
                               })
                               .catch(() => null)
                         : Promise.resolve({ data: { items: [] } }),
-                    withGuide ? searchPrograms(text, 30).catch(() => null) : Promise.resolve(null),
+                    withGuide
+                        ? searchPrograms(operators.query || text, 30).catch(() => null)
+                        : Promise.resolve(null),
                     // Season and episode numbers, for "Folge 8" and the row labels.
                     filter === 'episode'
                         ? searchEpisodeNumbers(parsed.query, {
@@ -202,31 +265,47 @@ export class BoxSearchState {
                               signal: controller.signal,
                           }).catch(() => null)
                         : Promise.resolve(null),
+                    // The description pass: matches on the description or a keyword,
+                    // which the title search does not find.
+                    withDescriptions
+                        ? contentApi
+                              .search(parsed.query || '*', {
+                                  limit,
+                                  types: searchTypesFor(descriptionCategories),
+                                  operators,
+                                  fulltext: true,
+                                  signal: controller.signal,
+                              })
+                              .catch(() => null)
+                        : Promise.resolve(null),
                 ]);
                 if (controller.signal.aborted) return;
                 this.activeResult = -1;
                 const fetched = library?.data?.items
                     ? withEpisodeNumbers(library.data.items, episodeNumbers?.data?.items ?? [])
                     : undefined;
-                const items = fetched
-                    ? rankNumberedEpisodes(fetched, parsed).slice(
-                          0,
-                          filter === 'all' ? SEARCH_FETCH_LIMIT : FILTERED_RESULT_LIMIT,
-                      )
+                const ranked = fetched
+                    ? rankNumberedEpisodes(fetched, parsed).slice(0, limit)
                     : undefined;
+                // Title matches stay where they are; description-only matches follow.
+                const known = (ranked ?? []).map((item) => item.id);
+                const extras = (descriptions?.data?.items ?? [])
+                    .filter((item) => !known.includes(item.id))
+                    .sort((a, b) => Number(isBroaderMatch(a)) - Number(isBroaderMatch(b)));
+                const items = ranked ? [...ranked, ...extras] : undefined;
                 this.searchResults = items ?? [];
                 // A failed search is not "nothing matches": leave it undecided, so
                 // the quick pass does not take it for a title missing from the library.
                 // A narrowed list says nothing about the rest of the library either.
-                this.resultsFor =
-                    items && filter === 'all' ? text : items ? `${filter}:${text}` : '';
+                this.resultsFor = items ? this.keyFor(categories, text) : '';
                 this.programResults = guide?.data
                     ? groupProgramAirings(guide.data.items).slice(
                           0,
-                          filter === 'tv' ? PROGRAM_FILTER_LIMIT : PROGRAM_RESULT_LIMIT,
+                          narrowed ? PROGRAM_FILTER_LIMIT : PROGRAM_RESULT_LIMIT,
                       )
                     : [];
                 this.searchLoading = false;
+                this.descriptionsLoading = false;
             }, SEARCH_DEBOUNCE_MS);
             return () => {
                 clearTimeout(timer);
@@ -316,6 +395,57 @@ export class BoxSearchState {
             }
         }
         return false;
+    }
+
+    private preferenceLoaded = false;
+    private preferenceSave: Promise<void> = Promise.resolve();
+
+    /**
+     * When the panel opens: which categories this install can search, and the
+     * user's "Full-text search by default" setting (read once; a toggle in
+     * the box wins from then on).
+     */
+    async loadOnOpen(): Promise<void> {
+        void loadAvailableCategories().then((available) => {
+            if (available) this.availableCategories = available;
+        });
+        if (this.preferenceLoaded) return;
+        try {
+            const { data } = await userApi.getSearchPreference();
+            if (!this.preferenceLoaded && typeof data?.fulltextSearch === 'boolean') {
+                this.fulltext = data.fulltextSearch;
+            }
+        } catch (error) {
+            console.warn('Failed to load search preference:', error);
+        }
+        this.preferenceLoaded = true;
+    }
+
+    /** The descriptions toggle: search descriptions too, and remember the choice like the ⌘F search did. */
+    toggleFulltext(): void {
+        this.preferenceLoaded = true;
+        this.fulltext = !this.fulltext;
+        const value = this.fulltext;
+        this.preferenceSave = this.preferenceSave.then(async () => {
+            try {
+                await userApi.updateSearchPreference({ fulltextSearch: value });
+            } catch (error) {
+                console.warn('Failed to save search preference:', error);
+            }
+        });
+    }
+
+    /** A chip: categories combine (Movies + Series searches both). */
+    toggleCategory(key: string): void {
+        const current = this.categories;
+        this.chosenCategories = current.includes(key)
+            ? current.filter((value) => value !== key)
+            : [...current, key];
+    }
+
+    /** "All": every category, even when the text asks for one. */
+    clearCategories(): void {
+        this.chosenCategories = [];
     }
 
     /** Escape over a conversation: the thread comes back, the text stays. */
