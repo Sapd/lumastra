@@ -218,7 +218,12 @@ export const HOME_CHIP_FIXED_KEYS = [
 ] as const;
 export type HomeChipFixedKey = (typeof HOME_CHIP_FIXED_KEYS)[number];
 
-export const HOME_CHIP_HISTORY_TEMPLATES = ['continue', 'similar', 'new_this_week'] as const;
+export const HOME_CHIP_HISTORY_TEMPLATES = [
+    'continue',
+    'similar',
+    'new_this_week',
+    'list_new',
+] as const;
 export type HomeChipHistoryTemplate = (typeof HOME_CHIP_HISTORY_TEMPLATES)[number];
 
 /**
@@ -259,13 +264,23 @@ export type HomeChip =
  * chips carry): the poster comes from its ids, a click plays or opens it with
  * the handlers a card in an answer uses. `continue`: the next episode of a
  * series in progress; `new`: a lately watched series with a new episode; `pick`:
- * an unwatched title of the library.
+ * an unwatched title of the library; `list`: a title of the curated list the
+ * second row shows (library title, or a requestable one: `actionType: 'request'`).
  */
-export const HOME_TILE_KINDS = ['continue', 'new', 'pick'] as const;
+export const HOME_TILE_KINDS = ['continue', 'new', 'pick', 'list'] as const;
 export type HomeTileKind = (typeof HOME_TILE_KINDS)[number];
 export interface HomeTile {
     kind: HomeTileKind;
     movie: RecommendedMovie;
+}
+
+/** The second poster row: one curated list of the day, with the name its heading shows. */
+export interface HomeListRow {
+    /** The list's id (a group of lists, see the server's curated-list-groups). */
+    id: string;
+    /** Without emoji; the heading and the "What's new in …?" chip say it. */
+    name: string;
+    tiles: HomeTile[];
 }
 
 export interface HomeAssistantData {
@@ -273,6 +288,8 @@ export interface HomeAssistantData {
     chips: HomeChip[];
     /** Poster tiles for the modal's empty state; absent or fewer than two: no row. */
     tiles?: HomeTile[];
+    /** Second row of the modal's empty state: today's curated list; absent or under two tiles: none. */
+    listRow?: HomeListRow | null;
     /** Earlier turns a follow-up sends (the operator's context size); absent: 6. */
     historyTurns?: number;
     /**

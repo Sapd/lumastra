@@ -14,7 +14,7 @@
 <script lang="ts">
     import { Icon, MagnifyingGlass, ArrowUturnLeft } from 'svelte-hero-icons';
     import * as m from '$lib/paraglide/messages.js';
-    import type { HomeChip, HomeTile } from '$lib/schemas/assistant-ui.js';
+    import type { HomeChip, HomeListRow, HomeTile } from '$lib/schemas/assistant-ui.js';
     import { chipLabel } from '$lib/components/ai-assistant/assistant-ui-text.js';
     import BoxTiles from './BoxTiles.svelte';
     import { MIN_TILES, chipsUnderTiles } from './box-tiles';
@@ -36,6 +36,10 @@
         oncontinue: () => void;
         onchip: (chip: HomeChip) => void;
         ontile?: (tile: HomeTile) => void;
+        /** Today's curated list, a second row under the first; fewer than two tiles: none. */
+        listRow?: HomeListRow | null;
+        /** A phone: the list row shows three posters at most. */
+        compact?: boolean;
         onrecent: (query: string) => void;
         onclearrecent: () => void;
     }
@@ -48,11 +52,15 @@
         oncontinue,
         onchip,
         ontile,
+        listRow = null,
+        compact = false,
         onrecent,
         onclearrecent,
     }: Props = $props();
 
     const showTiles = $derived(tiles.length >= MIN_TILES && !!ontile);
+    const listTiles = $derived(listRow ? listRow.tiles.slice(0, compact ? 3 : 6) : []);
+    const showList = $derived(listTiles.length >= MIN_TILES && !!ontile);
     const shownChips = $derived(showTiles ? chipsUnderTiles(chips, tiles) : chips);
     const recent = $derived(recentSearches.slice(0, MAX_RECENT));
 </script>
@@ -73,6 +81,14 @@
 <p class="text-surface-400 text-sm">{m.home_assistant_empty()}</p>
 {#if showTiles && ontile}
     <BoxTiles {tiles} {ontile} />
+{/if}
+{#if showList && ontile && listRow}
+    <BoxTiles
+        tiles={listTiles}
+        {ontile}
+        heading={listRow.name}
+        label={m.home_assistant_list_row({ list: listRow.name })}
+        testid="home-assistant-list-row" />
 {/if}
 <!-- The slot's chips sit under the panel, so the empty panel repeats them. -->
 {#if shownChips.length > 0}

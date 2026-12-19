@@ -134,6 +134,8 @@ export function chipLabel(chip: HomeChip): string {
             return m.home_assistant_chip_similar({ title: chip.title ?? '' });
         case 'new_this_week':
             return m.home_assistant_chip_new_this_week();
+        case 'list_new':
+            return m.home_assistant_chip_list_new({ list: chip.title ?? '' });
     }
 }
 

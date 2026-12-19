@@ -219,9 +219,18 @@ export type GetHistoryArgs = z.infer<typeof getHistoryArgsSchema>;
 
 export const getListsArgsSchema = z.object({
     kind: z
-        .enum(['watchlist', 'playlists', 'playlist_items', 'ratings', 'requests', 'libraries'])
-        .describe('playlists = names; playlist_items = ONE playlist (pass name).'),
-    name: z.string().min(1).max(120).optional().describe('Playlist name, for playlist_items.'),
+        .enum([
+            'watchlist',
+            'playlists',
+            'playlist_items',
+            'ratings',
+            'requests',
+            'libraries',
+            'curated',
+            'curated_items',
+        ])
+        .describe('playlists = names; playlist_items / curated_items = ONE list (pass name).'),
+    name: z.string().min(1).max(120).optional().describe('Playlist or curated list name.'),
     mediaType: mediaType().optional(),
     minRating: z.number().int().min(1).max(10).optional().describe('For ratings, 1-10.'),
     limit: limit('entries'),

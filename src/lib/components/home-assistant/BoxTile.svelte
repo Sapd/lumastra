@@ -36,7 +36,12 @@
     let failed = $state(false);
 </script>
 
-<button type="button" class="tile" data-kind={tile.kind} aria-label="{title}, {line}" {onclick}>
+<button
+    type="button"
+    class="tile"
+    data-kind={tile.kind}
+    aria-label={line ? `${title}, ${line}` : title}
+    {onclick}>
     <span class="poster" class:loaded>
         {#if src && !failed}
             <img
@@ -53,7 +58,9 @@
         {/if}
     </span>
     <span class="title">{title}</span>
-    <span class="line">{line}</span>
+    {#if line}
+        <span class="line" class:badge={tile.kind === 'list'}>{line}</span>
+    {/if}
 </button>
 
 <style>
@@ -131,6 +138,17 @@
     .line {
         font-size: 0.75rem;
         color: var(--color-surface-300);
+    }
+
+    /* "Request": the title is not in the library yet. */
+    .line.badge {
+        align-self: flex-start;
+        padding: 0 0.375rem;
+        border-radius: 9999px;
+        border: 1px solid var(--color-primary-500);
+        color: var(--color-primary-200);
+        font-size: 0.6875rem;
+        line-height: 1.25rem;
     }
 
     @media (prefers-reduced-motion: reduce) {

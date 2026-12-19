@@ -12,6 +12,7 @@
 
 import { ASSISTANT_TOOL_NAMES } from '../../../schemas/assistant-tools.js';
 import { getListsArgsSchema, type GetListsArgs } from '../../../schemas/assistant-merged-tools.js';
+import { untrustedInline } from './untrusted-text.js';
 import { getLibrariesTool } from './get-libraries.tool.js';
 import { getMyRatingsTool } from './get-my-ratings.tool.js';
 import { getMyRequestsTool } from './get-my-requests.tool.js';
@@ -24,7 +25,7 @@ import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } 
 export const getListsTool: AssistantTool<GetListsArgs> = {
     name: ASSISTANT_TOOL_NAMES.GET_LISTS,
     description:
-        "The user's own lists: watchlist, playlists, playlist_items, ratings, requests (with status), libraries. Never describe what is on a playlist from its name and count.",
+        'The user\'s own lists: watchlist, playlists, playlist_items, ratings, requests (with status), libraries. Never describe what is on a playlist from its name and count. For "new on <service>": curated, then curated_items.',
     argsSchema: getListsArgsSchema,
 
     async execute(
@@ -62,6 +63,85 @@ export const getListsTool: AssistantTool<GetListsArgs> = {
                 return getMyRequestsTool.execute({}, ctx);
             case 'libraries':
                 return getLibrariesTool.execute({}, ctx);
+            case 'curated':
+                return curatedNames(ctx);
+            case 'curated_items':
+                return curatedItems(args.name, clampLimit(ctx, args.limit, CURATED_LIMIT), ctx);
         }
     },
 };
+
+const CURATED_LIMIT = 12;
+
+function refuse(reason: string, note: string): AssistantToolExecuteResult {
+    return { summaryForModel: JSON.stringify({ ok: false, reason, note }) };
+}
+
+async function curatedNames(ctx: AssistantToolContext): Promise<AssistantToolExecuteResult> {
+    if (ctx.user.isAgeRestricted)
+        return refuse('not_available', 'Curated lists are not available.');
+    const { listCuratedLists } = await import('../curated-list-cards.js');
+    const lists = (await listCuratedLists()).filter((list) => list.itemCount > 0);
+    return {
+        summaryForModel: JSON.stringify({
+            ok: true,
+            lists: lists.map((list) => ({ id: list.id, name: list.name, items: list.itemCount })),
+            note: 'Call kind "curated_items" with a name to see one list.',
+        }),
+    };
+}
+
+async function curatedItems(
+    name: string | undefined,
+    limit: number,
+    ctx: AssistantToolContext,
+): Promise<AssistantToolExecuteResult> {
+    if (!name) {
+        return refuse(
+            'missing_name',
+            'kind "curated_items" needs the list name. Call kind "curated" first to see the names.',
+        );
+    }
+    if (ctx.user.isAgeRestricted)
+        return refuse('not_available', 'Curated lists are not available.');
+    const { resolveCuratedGroup, loadCuratedListCards } = await import('../curated-list-cards.js');
+    const group = await resolveCuratedGroup(name);
+    if (!group) {
+        return refuse('unknown_list', 'No curated list has that name. Call kind "curated" first.');
+    }
+    const cards = await loadCuratedListCards(ctx.sql, ctx.user, ctx.accessCtx, group, {
+        limit,
+        includeWatched: true,
+    });
+    if (cards.length === 0) {
+        return {
+            summaryForModel: JSON.stringify({
+                ok: true,
+                list: group.label,
+                items: [],
+                note: 'Nothing on this list is in the library or can be requested by this user.',
+            }),
+        };
+    }
+    return {
+        summaryForModel: JSON.stringify({
+            ok: true,
+            list: group.label,
+            items: cards.map((card) => ({
+                title: untrustedInline(card.title, 120),
+                type: card.mediaType,
+                inLibrary: card.isAvailable,
+                ...(card.isAvailable ? {} : { requestable: true }),
+            })),
+            note: 'The cards are on screen. Do not repeat every title in prose. Titles with requestable: true are not in the library yet.',
+        }),
+        ui: [
+            {
+                type: 'cards',
+                layout: 'carousel',
+                title: untrustedInline(group.label, 80),
+                items: cards,
+            },
+        ],
+    };
+}

@@ -13443,6 +13443,8 @@
     "home_assistant_chip_continue": "{title} weiterschauen",
     "home_assistant_chip_similar": "Etwas wie {title}",
     "home_assistant_chip_new_this_week": "Was ist diese Woche neu?",
+    "home_assistant_chip_list_new": "Was gibt es Neues in {list}?",
+    "home_assistant_list_row": "{list}",
     "home_assistant_chip_continue_episode": "Weiter mit {title} · {episode}",
     "home_assistant_chip_new_episode": "{title}: neue Folge {when}",
     "home_assistant_chip_new_episode_out": "{title}: neue Folge ist da",

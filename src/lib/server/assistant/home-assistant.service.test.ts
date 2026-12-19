@@ -23,6 +23,7 @@ const scheduleAiChips = vi.fn();
 const getProviderHealth = vi.fn(() => state.health);
 const buildAccess = vi.fn();
 const getChatProvider = vi.fn();
+const buildCuratedListRow = vi.fn();
 
 vi.mock('$lib/server/config', () => ({
     config: {
@@ -56,7 +57,8 @@ vi.mock('$lib/server/cache', () => ({
 }));
 vi.mock('$lib/server/utils/search-access-context.js', () => ({
     buildSearchAccessContext: (...a: unknown[]) => buildAccess(...a),
-    scopedCacheKey: (prefix: string) => `${prefix}|scope`,
+    scopedCacheKey: (prefix: string, _ctx: unknown, extras: string[] = []) =>
+        `${[prefix, ...extras].join(':')}|scope`,
 }));
 vi.mock('./assistant-health.js', () => ({ getProviderHealth: () => getProviderHealth() }));
 vi.mock('./home-chips.service.js', async () => ({
@@ -66,15 +68,22 @@ vi.mock('./home-chips.service.js', async () => ({
     mixChips: (
         history: Array<Record<string, unknown>>,
         ai: string[],
-        opts: { liveTv: boolean; requests: boolean },
+        opts: { liveTv: boolean; requests: boolean; listLabel?: string },
     ) => [
         ...history.slice(0, 2),
+        ...(opts.listLabel
+            ? [{ kind: 'history', template: 'list_new', title: opts.listLabel }]
+            : []),
         ...ai.map((text) => ({ kind: 'ai', text })),
         ...(opts.liveTv ? [{ kind: 'fixed', key: 'tv_tonight' }] : []),
         { kind: 'fixed', key: 'what_to_watch' },
         { kind: 'fixed', key: 'surprise_me' },
         ...(opts.requests ? [{ kind: 'fixed', key: 'request_something' }] : []),
     ],
+}));
+vi.mock('./curated-list-row.js', () => ({
+    buildCuratedListRow: (...a: unknown[]) => buildCuratedListRow(...a),
+    curatedCardKey: (movie: { title: string }) => movie.title,
 }));
 vi.mock('./ai-chips.service.js', () => ({
     getCachedAiChips: (...a: unknown[]) => getCachedAiChips(...a),
@@ -90,8 +99,9 @@ import { loadHomeAssistant, withoutHeroTile } from './home-assistant.service.js'
 
 const sql = {} as postgres.Sql;
 const user = assistantTestUser({ hasRequestPermission: true });
-const KEY = `v2:history-chips:${user.userId}:en|scope`;
-const KEY_DE = `v2:history-chips:${user.userId}:de|scope`;
+// The user may request, so the key carries `req`.
+const KEY = `v2:history-chips:${user.userId}:en:req|scope`;
+const KEY_DE = `v2:history-chips:${user.userId}:de:req|scope`;
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
@@ -110,6 +120,7 @@ beforeEach(() => {
         tiles: [],
     });
     lastFinishedSeriesKey.mockResolvedValue('series-1');
+    buildCuratedListRow.mockResolvedValue(null);
     getCachedAiChips.mockResolvedValue([]);
 });
 
@@ -165,6 +176,7 @@ describe('loadHomeAssistant: chips', () => {
             historyTurns: 6,
             persona: { seed: expect.any(Number) },
             tiles: [],
+            listRow: null,
             chips: [
                 { kind: 'fixed', key: 'tv_tonight' },
                 { kind: 'fixed', key: 'what_to_watch' },
@@ -188,6 +200,7 @@ describe('loadHomeAssistant: chips', () => {
             {
                 chips: [{ kind: 'history', template: 'continue', title: 'The Long Harbour' }],
                 tiles: [tile],
+                listRow: null,
                 fingerprint: 'series-1',
             },
             900_000,
@@ -215,8 +228,54 @@ describe('loadHomeAssistant: chips', () => {
         expect(buildHistoryChipsAndTiles).toHaveBeenCalledTimes(1);
     });
 
-    it('does not rebuild an entry that has its tiles', async () => {
+    it('rebuilds an entry written before the curated list row existed', async () => {
         store.set(KEY, { chips: [], tiles: [], fingerprint: 'series-1' });
+        const data = await loadHomeAssistant({ user, sql });
+        expect(data!.listRow).toBeNull();
+        expect(buildHistoryChipsAndTiles).toHaveBeenCalledTimes(1);
+    });
+
+    it('caches the list row built with the top row excluded, and serves it with its chip', async () => {
+        const tile = {
+            kind: 'pick',
+            movie: { title: 'Quillon Harbour', externalIds: { internal: 'm-1' } },
+        };
+        const row = {
+            id: 'harbour-plus',
+            name: 'Harbour Plus',
+            tiles: [{ kind: 'list', movie: { title: 'Glass Orchard' } }],
+        };
+        buildHistoryChipsAndTiles.mockResolvedValue({ chips: [], tiles: [tile] });
+        buildCuratedListRow.mockResolvedValue(row);
+        await loadHomeAssistant({ user, sql });
+        await flush();
+        const args = buildCuratedListRow.mock.calls[0][0] as { exclude: Set<string>; day: string };
+        expect([...args.exclude]).toEqual(['Quillon Harbour']);
+        expect(args.day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        const data = await loadHomeAssistant({ user, sql });
+        expect(data!.listRow).toEqual(row);
+        expect(data!.chips).toContainEqual({
+            kind: 'history',
+            template: 'list_new',
+            title: 'Harbour Plus',
+        });
+    });
+
+    it('keeps entries of a user with and without request permission apart', async () => {
+        const without = assistantTestUser({ hasRequestPermission: false });
+        buildHistoryChipsAndTiles.mockResolvedValue({ chips: [], tiles: [] });
+        await loadHomeAssistant({ user: without, sql });
+        await flush();
+        expect(cacheSet.mock.calls.map((c) => c[0])).toEqual([
+            `v2:history-chips:${without.userId}:en|scope`,
+        ]);
+        // The entry the other user wrote is not served to the one with the permission.
+        await loadHomeAssistant({ user, sql });
+        expect(buildHistoryChipsAndTiles).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not rebuild an entry that has its tiles', async () => {
+        store.set(KEY, { chips: [], tiles: [], listRow: null, fingerprint: 'series-1' });
         await loadHomeAssistant({ user, sql });
         expect(buildHistoryChipsAndTiles).not.toHaveBeenCalled();
     });
@@ -235,6 +294,7 @@ describe('loadHomeAssistant: chips', () => {
             expect(Object.keys(call[1] as object).sort()).toEqual([
                 'chips',
                 'fingerprint',
+                'listRow',
                 'tiles',
             ]);
         }
@@ -250,6 +310,7 @@ describe('loadHomeAssistant: chips', () => {
         store.set(KEY_DE, {
             chips: [{ kind: 'history', template: 'similar', title: 'Glass Orchard' }],
             tiles: [],
+            listRow: null,
             fingerprint: 'series-7',
         });
         getCachedAiChips.mockResolvedValue(['A short film tonight']);
@@ -271,6 +332,7 @@ describe('loadHomeAssistant: chips', () => {
         store.set(KEY, {
             chips: [{ kind: 'history', template: 'similar', title: 'Glass Orchard' }],
             tiles: [],
+            listRow: null,
             fingerprint: 'series-7',
         });
         getCachedAiChips.mockResolvedValue(['A short film tonight']);

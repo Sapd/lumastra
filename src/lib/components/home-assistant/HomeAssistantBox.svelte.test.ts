@@ -3014,6 +3014,163 @@ describe('poster row on the first screen', () => {
     });
 });
 
+describe('curated list row on the first screen', () => {
+    const poster = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
+        kind: 'list' as const,
+        movie: {
+            externalIds: { internal: id },
+            title,
+            mediaType: 'movie' as const,
+            overview: '',
+            genres: [],
+            isAvailable: true,
+            canRequest: false,
+            actionUrl: `/watch/${id}`,
+            actionType: 'watch' as const,
+            ...extra,
+        },
+    });
+    const requestable = poster('', 'Lantern Bay', {
+        externalIds: { tmdb: '4242' },
+        isAvailable: false,
+        canRequest: true,
+        actionUrl: 'https://requests.example/movie/4242',
+        actionType: 'request' as const,
+    });
+    const listRow = {
+        id: 'harbour-plus',
+        name: 'Harbour Plus',
+        tiles: [
+            poster('m-1', 'Seashell Winter'),
+            poster('m-2', 'Glass Orchard'),
+            requestable,
+            poster('m-4', 'Copper Meadow'),
+            poster('m-5', 'Pale Lantern'),
+        ],
+    };
+    const withRow: HomeAssistantData = {
+        chatbotName: 'Lumi',
+        chips: [
+            { kind: 'history', template: 'list_new', title: 'Harbour Plus' },
+            { kind: 'fixed', key: 'surprise_me' },
+        ],
+        listRow,
+    };
+    const row = () => screen.findByTestId('home-assistant-list-row');
+
+    it('shows the list name as heading and one poster per title', async () => {
+        render(HomeAssistantBox, { data: withRow });
+        await fireEvent.click(slotInput());
+        const group = await row();
+        expect(screen.getByTestId('home-assistant-list-row-heading').textContent).toBe(
+            'Harbour Plus',
+        );
+        const tiles = [...group.querySelectorAll('button.tile')];
+        expect(tiles.map((tile) => tile.querySelector('.title')?.textContent)).toEqual([
+            'Seashell Winter',
+            'Glass Orchard',
+            'Lantern Bay',
+            'Copper Meadow',
+            'Pale Lantern',
+        ]);
+    });
+
+    it('marks a requestable poster with a Request badge, and only that one', async () => {
+        render(HomeAssistantBox, { data: withRow });
+        await fireEvent.click(slotInput());
+        const tiles = [...(await row()).querySelectorAll('button.tile')];
+        expect(tiles[2].querySelector('.badge')?.textContent).toBe('Request');
+        expect(tiles[2].getAttribute('aria-label')).toBe('Lantern Bay, Request');
+        expect(screen.getAllByText('Request')).toHaveLength(1);
+    });
+
+    it('plays a library poster and starts the request for a requestable one', async () => {
+        const { handleRequestAction } = await import('$lib/utils/modal-utils');
+        vi.mocked(handleRequestAction).mockClear();
+        render(HomeAssistantBox, { data: withRow });
+        await fireEvent.click(slotInput());
+        const tiles = (await row()).querySelectorAll('button.tile');
+        await fireEvent.click(tiles[2]);
+        expect(handleRequestAction).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'Lantern Bay' }),
+            expect.anything(),
+            expect.anything(),
+            expect.anything(),
+        );
+        expect(navigateToWatch).not.toHaveBeenCalled();
+        await fireEvent.click(tiles[0]);
+        expect(navigateToWatch).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows no row for fewer than two posters, and none when the data has no row', async () => {
+        render(HomeAssistantBox, {
+            data: { ...withRow, listRow: { ...listRow, tiles: [listRow.tiles[0]] } },
+        });
+        await fireEvent.click(slotInput());
+        await screen.findByTestId('home-assistant-panel-chips');
+        expect(screen.queryByTestId('home-assistant-list-row')).toBeNull();
+        cleanup();
+        render(HomeAssistantBox, { data: { ...withRow, listRow: null } });
+        await fireEvent.click(slotInput());
+        await screen.findByTestId('home-assistant-panel-chips');
+        expect(screen.queryByTestId('home-assistant-list-row')).toBeNull();
+    });
+
+    it('is hidden while a lookup is typed', async () => {
+        searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+        render(HomeAssistantBox, { data: withRow });
+        await fireEvent.click(slotInput());
+        await row();
+        const panel = await screen.findByTestId('home-assistant-panel');
+        await fireEvent.input(panel.querySelector('textarea') as HTMLTextAreaElement, {
+            target: { value: 'Quillon' },
+        });
+        await screen.findAllByRole('option');
+        expect(screen.queryByTestId('home-assistant-list-row')).toBeNull();
+    });
+
+    it('is gone once a question is asked', async () => {
+        render(HomeAssistantBox, { data: withRow });
+        await fireEvent.click(slotInput());
+        await row();
+        await fireEvent.click(
+            within(screen.getByTestId('home-assistant-panel-chips')).getByRole('button', {
+                name: 'Surprise me',
+            }),
+        );
+        await waitFor(() => expect(sent).toHaveLength(1));
+        await waitFor(() => expect(screen.queryByTestId('home-assistant-list-row')).toBeNull());
+    });
+
+    it('asks "What\'s new in <list>?" when its chip is clicked', async () => {
+        render(HomeAssistantBox, { data: withRow });
+        await fireEvent.click(slotInput());
+        await row();
+        const chip = within(screen.getByTestId('home-assistant-panel-chips')).getByRole('button', {
+            name: "What's new in Harbour Plus?",
+        });
+        await fireEvent.click(chip);
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(sent[0].payload.message).toBe("What's new in Harbour Plus?");
+    });
+
+    describe('on a phone', () => {
+        const original = window.innerWidth;
+        beforeEach(() =>
+            Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 }),
+        );
+        afterEach(() =>
+            Object.defineProperty(window, 'innerWidth', { configurable: true, value: original }),
+        );
+
+        it('shows three posters at most', async () => {
+            render(HomeAssistantBox, { data: withRow });
+            await fireEvent.click(slotInput());
+            expect((await row()).querySelectorAll('button.tile')).toHaveLength(3);
+        });
+    });
+});
+
 describe('recent searches, compact', () => {
     it('lists five at most and keeps Clear', async () => {
         localStorage.setItem(

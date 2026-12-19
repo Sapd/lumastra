@@ -383,16 +383,18 @@ describe('token budget of one question', () => {
     // sentence fits but a new paragraph does not. Raise it only on purpose.
     // 2026-12-16: +100 tokens for `series_progress` (76 measured), which answers
     // "where am I / next episode" in one call instead of the 5-8 it took before.
+    // 2026-12-19: +50 tokens (about 35 measured) for the curated list kinds of
+    // `get_lists`: "what's new on <service>" in two calls instead of a guess.
     it.runIf(MERGED)('keeps the system prompt plus tool schemas under budget', async () => {
         const m = await measure('find Interstellar', FIND_TITLE);
         expect(m.systemTokens).toBeLessThanOrEqual(2_000);
-        expect(m.toolSchemaTokens).toBeLessThanOrEqual(3_800);
-        expect(m.fixedPerRound).toBeLessThanOrEqual(5_700);
+        expect(m.toolSchemaTokens).toBeLessThanOrEqual(3_850);
+        expect(m.fixedPerRound).toBeLessThanOrEqual(5_750);
     });
 
     // "find Interstellar" cost 27,541 input tokens before (two rounds); 11,206 now.
     it.runIf(MERGED)(
-        'a two-round question on a fresh conversation costs under 12.3k input tokens',
+        'a two-round question on a fresh conversation costs under 12.35k input tokens',
         async () => {
             const m = await measure('find Interstellar', FIND_TITLE);
             // 12.1k since 2026-12-16: the no-invented-endings rule (a real
@@ -401,7 +403,8 @@ describe('token budget of one question', () => {
             // answers, "the similarity search fell back") are worth their ~80 tokens.
             // 12.3k since 2026-12-17: one line telling the model to answer once
             // tools returned (fewer rounds) is worth its ~15 tokens per round.
-            expect(m.totalInput).toBeLessThanOrEqual(12_300);
+            // 12.35k since 2026-12-19: the curated list kinds of `get_lists` (two rounds).
+            expect(m.totalInput).toBeLessThanOrEqual(12_350);
         },
     );
 

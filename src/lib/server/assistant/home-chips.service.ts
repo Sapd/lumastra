@@ -635,7 +635,11 @@ function continueSeriesTitle(chip: HomeResolvedChip): string | null {
 export function mixChips(
     history: readonly HomeChip[],
     ai: readonly string[],
-    opts: { liveTv: boolean; requests: boolean },
+    opts: {
+        liveTv: boolean;
+        requests: boolean;
+        /** The day's curated list row: its "What's new in …?" chip. */ listLabel?: string | null;
+    },
 ): HomeChip[] {
     const fixedKeys: HomeChipFixedKey[] = ['what_to_watch', 'surprise_me'];
     if (opts.liveTv) fixedKeys.unshift('tv_tonight');
@@ -678,6 +682,9 @@ export function mixChips(
     const chips: HomeChip[] = [
         ...answeredChips,
         ...historyChips,
+        ...(opts.listLabel
+            ? [{ kind: 'history', template: 'list_new', title: opts.listLabel } satisfies HomeChip]
+            : []),
         ...aiChips.map((text): HomeChip => ({ kind: 'ai', text })),
         ...fixedKeys.map((key): HomeChip => ({ kind: 'fixed', key })),
     ];

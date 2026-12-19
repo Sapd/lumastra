@@ -588,6 +588,42 @@ describe('mixChips', () => {
         ]);
     });
 
+    it('adds the curated list chip after the history chips and before the AI ones', () => {
+        const chips = mixChips(history, ['Ask one'], {
+            liveTv: false,
+            requests: false,
+            listLabel: 'Harbour Plus',
+        });
+        expect(chips.slice(0, 4)).toEqual([
+            history[0],
+            history[1],
+            { kind: 'history', template: 'list_new', title: 'Harbour Plus' },
+            { kind: 'ai', text: 'Ask one' },
+        ]);
+        // Without a row there is no chip, and an empty label counts as none.
+        for (const listLabel of [undefined, null, '']) {
+            expect(
+                mixChips(history, [], { liveTv: false, requests: false, listLabel }).some(
+                    (chip) => chip.kind === 'history' && chip.template === 'list_new',
+                ),
+            ).toBe(false);
+        }
+    });
+
+    it('keeps the list chip within the eight-chip cap', () => {
+        const chips = mixChips(history, ['a', 'b', 'c', 'd', 'e', 'f'], {
+            liveTv: true,
+            requests: true,
+            listLabel: 'Harbour Plus',
+        });
+        expect(chips).toHaveLength(8);
+        expect(chips).toContainEqual({
+            kind: 'history',
+            template: 'list_new',
+            title: 'Harbour Plus',
+        });
+    });
+
     it('leaves out chips for features the user does not have', () => {
         expect(mixChips([], [], { liveTv: false, requests: false })).toEqual([
             { kind: 'fixed', key: 'what_to_watch' },

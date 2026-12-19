@@ -106,3 +106,29 @@ describe('chipsUnderTiles', () => {
         expect(chipsUnderTiles(chips, [])).toBe(chips);
     });
 });
+
+describe('the curated list chip under the poster row', () => {
+    const listChip: HomeChip = { kind: 'history', template: 'list_new', title: 'Harbour Plus' };
+    const tiles = [tile('pick', 'm-1', 'Seashell Winter'), tile('new', 'm-2', 'Quillon Harbour')];
+
+    it('stays under the row, after the history chips', () => {
+        const chips: HomeChip[] = [
+            { kind: 'history', template: 'similar', title: 'Seashell Winter' },
+            listChip,
+            { kind: 'fixed', key: 'what_to_watch' },
+        ];
+        expect(chipsUnderTiles(chips, tiles)).toEqual(chips);
+    });
+
+    it('counts toward the four chips kept under the row', () => {
+        const chips: HomeChip[] = [
+            { kind: 'history', template: 'similar', title: 'A' },
+            { kind: 'history', template: 'new_this_week' },
+            { kind: 'ai', text: 'One' },
+            { kind: 'ai', text: 'Two' },
+            listChip,
+        ];
+        expect(chipsUnderTiles(chips, tiles)).toHaveLength(4);
+        expect(chipsUnderTiles(chips, tiles)).not.toContainEqual(listChip);
+    });
+});

@@ -20,28 +20,52 @@
     interface Props {
         tiles: readonly HomeTile[];
         ontile: (tile: HomeTile) => void;
+        /** A heading over the row (the curated list's name); the first row has none. */
+        heading?: string;
+        /** Accessible name of the row; default "Watch next". */
+        label?: string;
+        /** Tiles shown at most (a phone shows fewer); default all. */
+        max?: number;
+        testid?: string;
     }
-    let { tiles, ontile }: Props = $props();
+    let {
+        tiles,
+        ontile,
+        heading = '',
+        label = m.home_assistant_tiles(),
+        max = Number.POSITIVE_INFINITY,
+        testid = 'home-assistant-tiles',
+    }: Props = $props();
+    const shown = $derived(tiles.slice(0, max));
 
     function line(tile: HomeTile): string {
+        // A requestable title of a list says so; a library one needs no second line.
+        if (tile.kind === 'list') {
+            return tile.movie.actionType === 'request' ? m.request() : '';
+        }
         if (tile.kind === 'pick') return m.home_assistant_tile_pick();
         if (tile.kind === 'new') return m.home_assistant_tile_new();
         return tileEpisodeCode(tile) ?? m.home_assistant_tile_new();
     }
 </script>
 
-<div
-    class="tiles"
-    role="group"
-    aria-label={m.home_assistant_tiles()}
-    data-testid="home-assistant-tiles"
-    use:dragScroll>
-    {#each tiles as tile (tile.kind + (getExternalIdFor(tile.movie.externalIds, 'internal') ?? tile.movie.title))}
+{#if heading}
+    <h3 class="heading" data-testid="{testid}-heading">{heading}</h3>
+{/if}
+<div class="tiles" role="group" aria-label={label} data-testid={testid} use:dragScroll>
+    {#each shown as tile (tile.kind + (getExternalIdFor(tile.movie.externalIds, 'internal') ?? tile.movie.title))}
         <BoxTile {tile} line={line(tile)} onclick={() => ontile(tile)} />
     {/each}
 </div>
 
 <style>
+    .heading {
+        margin: 0.25rem 0 -0.25rem;
+        font-size: 0.75rem;
+        font-weight: 500;
+        color: var(--color-surface-300);
+    }
+
     .tiles {
         display: flex;
         gap: 0.625rem;

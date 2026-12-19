@@ -21,7 +21,12 @@
  */
 
 import type postgres from 'postgres';
-import type { HomeAssistantData, HomeChip, HomeTile } from '$lib/schemas/assistant-ui.js';
+import type {
+    HomeAssistantData,
+    HomeChip,
+    HomeListRow,
+    HomeTile,
+} from '$lib/schemas/assistant-ui.js';
 import { cacheManager, CACHE_NAMESPACES } from '$lib/server/cache';
 import { config, features } from '$lib/server/config';
 import { getAiConfig } from '$lib/server/config/domains/ai.js';
@@ -42,6 +47,7 @@ import {
     lastFinishedSeriesKey,
     mixChips,
 } from './home-chips.service.js';
+import { buildCuratedListRow, curatedCardKey } from './curated-list-row.js';
 
 const logger = Logger.for('HomeAssistant');
 
@@ -52,6 +58,11 @@ interface CachedHistoryChips {
     chips: HomeChip[];
     /** Poster tiles for the modal; absent in entries written before they existed. */
     tiles?: HomeTile[];
+    /**
+     * Today's curated list row: null when no list had enough, absent in entries
+     * written before the row existed.
+     */
+    listRow?: HomeListRow | null;
     /** Identifies the series finished most recently; drives AI chip regeneration. */
     fingerprint: string;
 }
@@ -82,11 +93,20 @@ function refreshHistoryChips(
                 buildHistoryChipsAndTiles(chipArgs),
                 lastFinishedSeriesKey(chipArgs),
             ]);
+            // One curated list a day per user; the top row's titles are not repeated in it.
+            const listRow = await buildCuratedListRow({
+                sql: args.sql,
+                user: args.user,
+                accessCtx: args.accessCtx,
+                seed: hashSeed(String(args.user.userId)),
+                day: new Date().toISOString().slice(0, 10),
+                exclude: new Set(tiles.map((tile) => curatedCardKey(tile.movie))),
+            });
             await cacheManager
                 .for(CACHE_NAMESPACES.assistantHomeChips)
                 .set(
                     key,
-                    { chips, tiles, fingerprint } satisfies CachedHistoryChips,
+                    { chips, tiles, listRow, fingerprint } satisfies CachedHistoryChips,
                     HISTORY_CHIPS_TTL_MS,
                     String(args.user.userId),
                 );
@@ -123,14 +143,20 @@ export async function loadHomeAssistant(
         const accessCtx = await buildSearchAccessContext(sql, user);
         // The answered chips are written in the request locale, so each locale has its own entry.
         const locale = args.locale?.toLowerCase().startsWith('de') ? 'de' : 'en';
-        const key = scopedCacheKey(`v2:history-chips:${user.userId}:${locale}`, accessCtx);
+        // Request permission decides whether requestable posters are cached: part of the key.
+        const key = scopedCacheKey(
+            `v2:history-chips:${user.userId}:${locale}`,
+            accessCtx,
+            user.hasRequestPermission ? ['req'] : undefined,
+        );
         const cached = await cacheManager
             .for(CACHE_NAMESPACES.assistantHomeChips)
             .get<CachedHistoryChips>(key, String(user.userId))
             .catch(() => null);
-        // An entry written before the poster tiles existed has none: rebuild it
-        // now rather than show the modal without its row for up to 15 minutes.
-        if (!cached || cached.tiles === undefined) {
+        // An entry written before the poster tiles (or the curated list row) existed
+        // lacks them: rebuild it now rather than show the modal without its rows for
+        // up to 15 minutes.
+        if (!cached || cached.tiles === undefined || cached.listRow === undefined) {
             refreshHistoryChips(key, { sql, user, accessCtx, locale });
         }
 
@@ -159,7 +185,9 @@ export async function loadHomeAssistant(
             // The time of day is the browser's business: cached chips must not carry it.
             persona: { seed: hashSeed(String(user.userId)) },
             tiles: cached?.tiles ?? [],
+            listRow: cached?.listRow ?? null,
             chips: mixChips(cached?.chips ?? [], aiChips, {
+                listLabel: cached?.listRow?.name,
                 liveTv: accessCtx.liveTvAllowed,
                 requests: Boolean(user.hasRequestPermission) && config.FEATURE_ASSISTANT_WRITES,
             }),

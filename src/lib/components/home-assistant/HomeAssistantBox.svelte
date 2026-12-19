@@ -146,6 +146,7 @@
 
     const chatbotName = $derived(data.chatbotName);
     const tiles = $derived(data.tiles ?? []);
+    const listRow = $derived(data.listRow ?? null);
 
     // The user's own clock (the server does not know their zone): set after mount, so the
     // server-rendered chips stay plain and nothing mismatches. Once per page load.
@@ -430,9 +431,10 @@
         })();
     }
 
-    /** A poster tile does what the same card does in an answer: play it, or open its details. */
+    /** A poster tile does what the same card does in an answer: play it, request it, or open its details. */
     function chooseTile(tile: HomeTile): void {
         if (tile.movie.actionType === 'watch') cards.play({ movie: tile.movie });
+        else if (tile.movie.actionType === 'request') cards.request({ movie: tile.movie });
         else cards.open({ movie: tile.movie });
     }
 
@@ -843,6 +845,8 @@
                     <BoxEmpty
                         {chips}
                         {tiles}
+                        {listRow}
+                        compact={phone}
                         greeting={personal?.greeting}
                         canContinue={!!chat.earlier}
                         {recentSearches}
