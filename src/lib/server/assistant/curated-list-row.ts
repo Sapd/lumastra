@@ -87,8 +87,12 @@ export interface CuratedRowArgs {
  */
 export const MIXED_ID = 'mixed';
 const MIXED_NAME = 'Mixed';
-/** Services whose usable titles are looked at (each costs availability queries). */
-export const SERVICES_CHECKED = 6;
+/**
+ * Services whose usable titles are looked at (each costs availability
+ * queries). High enough for every list the sync knows today: a lower cap let
+ * generic lists crowd out services the user's library does have titles of.
+ */
+export const SERVICES_CHECKED = 24;
 
 type Cards = RecommendedMovie[];
 
@@ -161,8 +165,27 @@ const tilesOf = (cards: Cards, source?: string): HomeTile[] =>
     }));
 
 /**
+ * Movies and series by turns, starting with the kind of the first tile; each
+ * kind keeps its order, and the rest of the longer kind follows at the end.
+ */
+export function alternateKinds(tiles: readonly HomeTile[]): HomeTile[] {
+    const kindOf = (t: HomeTile) => (t.kind === 'list' ? t.movie.mediaType : 'movie');
+    if (tiles.length === 0) return [];
+    const first = kindOf(tiles[0]);
+    const a = tiles.filter((t) => kindOf(t) === first);
+    const b = tiles.filter((t) => kindOf(t) !== first);
+    const out: HomeTile[] = [];
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        if (i < a.length) out.push(a[i]);
+        if (i < b.length) out.push(b[i]);
+    }
+    return out;
+}
+
+/**
  * The blend: one title of each service in turn (rotation order), a title that
- * two services share once, at most {@link ROW_MAX_TILES}. Each tile names its
+ * two services share once, then movies and series by turns
+ * ({@link alternateKinds}), at most {@link ROW_MAX_TILES}. Each tile names its
  * service. Reuses the cards already loaded; null when fewer than two services
  * qualify or the blend is too short.
  */
@@ -170,20 +193,21 @@ export function mixCards(qualified: readonly Qualified[]): HomeTile[] | null {
     if (qualified.length < 2) return null;
     const seen = new Set<string>();
     const tiles: HomeTile[] = [];
-    for (let i = 0; tiles.length < ROW_MAX_TILES; i++) {
+    for (let i = 0; ; i++) {
         let any = false;
         for (const { group, cards } of qualified) {
             const movie = cards[i];
             if (!movie) continue;
             any = true;
             const key = curatedCardKey(movie);
-            if (seen.has(key) || tiles.length >= ROW_MAX_TILES) continue;
+            if (seen.has(key)) continue;
             seen.add(key);
             tiles.push(...tilesOf([movie], group.label));
         }
         if (!any) break;
     }
-    return tiles.length >= ROW_MIN_TILES ? tiles : null;
+    const mixed = alternateKinds(tiles).slice(0, ROW_MAX_TILES);
+    return mixed.length >= ROW_MIN_TILES ? mixed : null;
 }
 
 /**

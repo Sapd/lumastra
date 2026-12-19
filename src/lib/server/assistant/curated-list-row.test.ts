@@ -39,6 +39,7 @@ vi.mock('./curated-list-cards.js', () => ({
 import { assistantTestUser } from './assistant-tools/test-context.js';
 import { groupCuratedLists } from './curated-list-groups.js';
 import {
+    alternateKinds,
     buildCuratedListRow,
     loadChoiceTiles,
     listWeight,
@@ -284,18 +285,17 @@ describe('choices (the pills)', () => {
         expect(row!.id).toBe('quiet');
     });
 
-    it('checks only the first six services of the rotation', async () => {
+    it('checks every service, so generic lists never crowd one out', async () => {
         const extra = [1, 2, 3, 4].map((n) => ({ list_id: `extra-${n}`, name: `Extra ${n}` }));
         DEFS.push(...extra);
         try {
             loadCounts.mockResolvedValue(new Map(DEFS.map((d) => [d.list_id, 5])));
             const row = await buildCuratedListRow(args());
-            expect(SERVICES_CHECKED).toBe(6);
-            expect(loadCards).toHaveBeenCalledTimes(6);
-            expect(new Set(loadCards.mock.calls.map((c) => c[3].id)).size).toBe(6);
-            // 6 services + the blend.
-            expect(row!.choices).toHaveLength(7);
-            // Availability work is limited to those 6; the other 2 are never loaded.
+            expect(SERVICES_CHECKED).toBeGreaterThanOrEqual(8);
+            expect(loadCards).toHaveBeenCalledTimes(8);
+            expect(new Set(loadCards.mock.calls.map((c) => c[3].id)).size).toBe(8);
+            // 8 services + the blend.
+            expect(row!.choices).toHaveLength(9);
             expect(loadItems).toHaveBeenCalledTimes(8);
         } finally {
             DEFS.splice(DEFS.length - extra.length, extra.length);
@@ -387,6 +387,25 @@ describe('mixCards', () => {
         expect(tiles.every((t) => t.kind === 'list')).toBe(true);
     });
 
+    it('alternates movies and series even when the first titles are all movies', () => {
+        const series = (name: string, count: number) =>
+            served(name, count).map((m) => ({ ...m, mediaType: 'series' as const }));
+        const tiles = mixCards([
+            q('a', 'Alpha', [...served('a', 3), ...series('as', 3)]),
+            q('b', 'Beta', [...served('b', 3), ...series('bs', 3)]),
+        ])!;
+        expect(tiles).toHaveLength(ROW_MAX_TILES);
+        expect(tiles.map((t) => t.movie.mediaType)).toEqual(
+            Array.from({ length: ROW_MAX_TILES }, (_, i) => (i % 2 ? 'series' : 'movie')),
+        );
+        expect(tiles.slice(0, 4).map((t) => `${t.movie.title}|${t.source}`)).toEqual([
+            'a 1|Alpha',
+            'as 1|Alpha',
+            'b 1|Beta',
+            'bs 1|Beta',
+        ]);
+    });
+
     it('caps at 10 and needs two services', () => {
         const many = mixCards([q('a', 'A', served('a', 10)), q('b', 'B', served('b', 10))])!;
         expect(many).toHaveLength(ROW_MAX_TILES);
@@ -401,6 +420,29 @@ describe('mixCards', () => {
         ])!;
         expect(tiles[0].movie.actionType).toBe('request');
         expect(tiles[0].source).toBe('A');
+    });
+});
+
+describe('alternateKinds', () => {
+    const tile = (title: string, mediaType: 'movie' | 'series') => ({
+        kind: 'list' as const,
+        movie: card(0, { title, mediaType }),
+    });
+
+    it('starts with the kind of the first tile and appends the rest of the longer kind', () => {
+        const out = alternateKinds([
+            tile('S1', 'series'),
+            tile('S2', 'series'),
+            tile('S3', 'series'),
+            tile('M1', 'movie'),
+        ]);
+        expect(out.map((t) => (t.kind === 'list' ? t.movie.title : ''))).toEqual([
+            'S1',
+            'M1',
+            'S2',
+            'S3',
+        ]);
+        expect(alternateKinds([])).toEqual([]);
     });
 });
 
