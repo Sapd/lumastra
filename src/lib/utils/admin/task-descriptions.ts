@@ -128,6 +128,7 @@ const TASK_DESCRIPTIONS: Partial<Record<string, TaskDescriptionMessage>> = {
     'watch-history-retention': m.admin_task_desc_watch_history_retention,
     'unavailable-media-retention': m.admin_task_desc_unavailable_media_retention,
     'never-owned-media-gc': m.admin_task_desc_never_owned_media_gc,
+    'folder-identity-audit': m.admin_task_desc_folder_identity_audit,
     'artwork-reaper': m.admin_task_desc_artwork_reaper,
     'stage-sweep': m.admin_task_desc_stage_sweep,
 
@@ -252,6 +253,7 @@ const TASK_IMPACTS: Partial<Record<string, TaskDescriptionMessage>> = {
     'watch-history-retention': m.admin_task_impact_watch_history_retention,
     'unavailable-media-retention': m.admin_task_impact_unavailable_media_retention,
     'never-owned-media-gc': m.admin_task_impact_never_owned_media_gc,
+    'folder-identity-audit': m.admin_task_impact_folder_identity_audit,
     'artwork-reaper': m.admin_task_impact_artwork_reaper,
     'stage-sweep': m.admin_task_impact_stage_sweep,
 

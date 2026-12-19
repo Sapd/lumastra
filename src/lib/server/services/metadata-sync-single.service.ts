@@ -10,6 +10,7 @@
  * the metadata provider from external_ids and uses the shared plugin interface.
  */
 
+import { toProviderMediaType } from '$lib/shared/media-type-domain';
 import type postgres from 'postgres';
 import { registerImageCandidate } from '$lib/server/database/queries/image-candidates.queries.js';
 import { deriveImageProvider } from '$lib/shared/image-provenance.js';
@@ -161,6 +162,7 @@ export function resolveEpisodeTitleBindings(
 interface ExternalIdRow {
     provider: string;
     external_id: string;
+    media_type: string;
 }
 
 export interface MediaItemCurrentRow {
@@ -239,7 +241,7 @@ export async function resolveMediaTmdb(
             WHERE id = ${mediaItemId}
         `,
         sql<ExternalIdRow[]>`
-            SELECT provider, external_id
+            SELECT provider, external_id, media_type
             FROM external_ids
             WHERE media_id = ${mediaItemId}
         `,
@@ -250,7 +252,13 @@ export async function resolveMediaTmdb(
         return null;
     }
 
-    const tmdbRow = externalIdRows.find((r) => r.provider === 'tmdb');
+    // TMDB ids are unique per media type (movie 1429 and series 1429 differ), and
+    // an item can hold a stray TMDB id of another type. Fetch with the id of the
+    // item's own type; only without one fall back to any TMDB row.
+    const ownType = toProviderMediaType(currentRows[0].media_type);
+    const tmdbRow =
+        externalIdRows.find((r) => r.provider === 'tmdb' && r.media_type === ownType) ??
+        externalIdRows.find((r) => r.provider === 'tmdb');
     if (!tmdbRow) {
         logger.info('No TMDB external ID for item — skipping sync', {
             mediaItemId,
@@ -463,7 +471,11 @@ async function syncSingleItemInternal(
         try {
             await applyNationalAgeRating(sql, mediaItemId, nationalCertification.certification);
         } catch (err) {
-            logger.warn('Failed to apply national age rating', { mediaItemId, tmdbId }, err as Error);
+            logger.warn(
+                'Failed to apply national age rating',
+                { mediaItemId, tmdbId },
+                err as Error,
+            );
         }
     }
 

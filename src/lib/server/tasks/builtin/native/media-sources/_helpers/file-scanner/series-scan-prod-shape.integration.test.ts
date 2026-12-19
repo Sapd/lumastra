@@ -480,8 +480,8 @@ describe('series scan, prod-shaped Shorefolk 2001/2026 (real matcher, cache, PG,
             };
         });
 
-        async function movieFile(): Promise<string> {
-            const dir = join(movieLibrary.path, `Dawn (2021) [imdbid-${DAWN.imdb}]`);
+        async function movieFile(extraTag = ''): Promise<string> {
+            const dir = join(movieLibrary.path, `Dawn (2021) [imdbid-${DAWN.imdb}]${extraTag}`);
             await mkdir(dir, { recursive: true });
             const filePath = join(dir, 'Dawn (2021).mp4');
             await copyFile(FIXTURE, filePath);
@@ -524,6 +524,55 @@ describe('series scan, prod-shaped Shorefolk 2001/2026 (real matcher, cache, PG,
             const filePath = await movieFile();
             expect(await scanMovie(filePath)).toBe('added');
             expect(await movieIds(filePath)).toEqual({ tmdb: DAWN.tmdb, imdb: DAWN.imdb });
+        });
+
+        /** A movie row that already holds the folder's imdb id and the given TMDB id. */
+        async function movieRowHolding(tmdbId: string): Promise<string> {
+            const [row] = await sql<{ id: string }[]>`
+                INSERT INTO media_items (title, media_type, year) VALUES ('Dawn', 'movie', 2021) RETURNING id
+            `;
+            const catalog = createCatalogService(sql);
+            await catalog.upsertExternalIdDetailed(row.id, {
+                provider: 'imdb',
+                id: DAWN.imdb,
+                mediaType: 'movie',
+            });
+            await catalog.upsertExternalIdDetailed(row.id, {
+                provider: 'tmdb',
+                id: tmdbId,
+                mediaType: 'movie',
+                source: 'migration',
+            });
+            return row.id;
+        }
+
+        it('an imdb tag that finds a row holding another TMDB id than the folder tmdbid tag is refused, not reused', async () => {
+            await movieRowHolding('999001');
+            const filePath = await movieFile(` [tmdbid-${DAWN.tmdb}]`);
+            expect(await scanMovie(filePath)).toBe('error');
+            const [{ count }] = await sql<
+                { count: number }[]
+            >`SELECT count(*)::int AS count FROM media_file_items`;
+            expect(count).toBe(0);
+            const issues = await listScanIssues(sql);
+            expect(issues.map((row) => row.file_path)).toEqual([filePath]);
+            expect(issues[0].issues).toEqual([
+                expect.objectContaining({
+                    type: 'movie_identity_conflict',
+                    detail: expect.stringContaining(`holds tmdb 999001`),
+                }),
+            ]);
+        });
+
+        it('an imdb tag that finds a row holding the folder tmdbid tag links to it', async () => {
+            const rowId = await movieRowHolding(DAWN.tmdb);
+            const filePath = await movieFile(` [tmdbid-${DAWN.tmdb}]`);
+            expect(await scanMovie(filePath)).toBe('added');
+            const links = await sql<{ media_item_id: string }[]>`
+                SELECT mfi.media_item_id FROM media_files mf
+                JOIN media_file_items mfi ON mfi.file_id = mf.id WHERE mf.file_path = ${filePath}
+            `;
+            expect(links.map((row) => row.media_item_id)).toEqual([rowId]);
         });
 
         it('a provider item naming a different IMDb id is refused and shown on the Ingest Map', async () => {

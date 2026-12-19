@@ -24,6 +24,8 @@ import { ApiProblem } from '$lib/server/api/problem.js';
 import { adminMediaId } from '$lib/server/utils/admin-media-id.js';
 import { getDb } from '$lib/server/database/connection.js';
 import { createCatalogService } from '$lib/server/services/catalog.service.js';
+import { MediaLifecycleService } from '$lib/server/services/media-lifecycle.service.js';
+import { Logger } from '$lib/server/utils/logger.js';
 import { ExternalIdOwnedByAnotherItemError } from '$lib/server/services/catalog.service.js';
 import type { MediaType } from '$lib/server/providers/provider-types.js';
 import {
@@ -37,6 +39,8 @@ import {
 // Request schema (response schemas are single-sourced from
 // $lib/schemas/api-media-responses; also used by the v1 _openapi.ts).
 // ---------------------------------------------------------------------------
+
+const logger = Logger.for('AdminExternalIds');
 
 export {
     ExternalIdsGetResponseSchema,
@@ -115,6 +119,7 @@ export const def = defineEndpoint({
 
             const catalogService = createCatalogService(sql);
             let updated: boolean;
+            let changed: boolean;
             try {
                 // An admin editing an id by hand is operator intent, and
                 // upsertExternalId skips a disagreeing write while the current row is
@@ -124,12 +129,14 @@ export const def = defineEndpoint({
                 // rather than assumed: this endpoint used to answer `{updated: true}`
                 // unconditionally, which is how a silently dropped write looked
                 // identical to a successful one.
-                updated = await catalogService.upsertExternalId(internalId, {
+                const written = await catalogService.upsertExternalIdDetailed(internalId, {
                     provider,
                     id: externalId,
                     mediaType: mediaItem.media_type as MediaType,
                     source: 'manual',
                 });
+                updated = written.written;
+                changed = written.changed;
             } catch (err) {
                 // The id is already held by a DIFFERENT media item — the unique key
                 // forbids taking it. This is the commonest admin correction (moving an
@@ -142,6 +149,31 @@ export const def = defineEndpoint({
                     );
                 }
                 throw err;
+            }
+
+            // A new or replaced TMDB id means the item is another title now: fetch its
+            // metadata (title, overview, children) from the new id, exactly as an admin
+            // match does. Relying on the external_ids event alone left a series with
+            // the previous show's title: its stage is `series-sync`, not the movie-only
+            // `tmdb-metadata-sync` that a stage re-evaluation names.
+            if (changed && provider === 'tmdb') {
+                try {
+                    await MediaLifecycleService.afterMatched(
+                        internalId,
+                        mediaItem.media_type,
+                        {
+                            enqueueMetadataSync: true,
+                            manual: true,
+                            match: { provider, externalId },
+                        },
+                        sql,
+                    );
+                } catch (err) {
+                    logger.warn('Metadata re-sync after a manual TMDB id change failed', {
+                        mediaId: internalId,
+                        error: err instanceof Error ? err.message : String(err),
+                    });
+                }
             }
 
             return json(ExternalIdMutateResponseSchema.parse({ updated }));

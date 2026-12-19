@@ -152,6 +152,7 @@ async function initializeBuiltins(): Promise<void> {
         ['library-storage-snapshot', () => import('./native/library-storage-snapshot.js')],
         ['unavailable-media-retention', () => import('./native/unavailable-media-retention.js')],
         ['never-owned-media-gc', () => import('./native/never-owned-media-gc.js')],
+        ['folder-identity-audit', () => import('./native/folder-identity-audit.js')],
         ['watch-sync-pull', () => import('./native/watch-sync-pull.js')],
         ['watch-sync-push', () => import('./native/watch-sync-push.js')],
         ['jellyfin-file-inventory', () => import('./native/jellyfin-file-inventory.js')],

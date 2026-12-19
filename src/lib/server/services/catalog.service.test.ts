@@ -177,7 +177,7 @@ describe('CatalogService', () => {
             );
 
             // Lock chain + SELECT existing + SELECT live-rival + DELETE + INSERT
-            expect(txSql).toHaveBeenCalledTimes(5);
+            expect(txSql).toHaveBeenCalledTimes(6);
         });
 
         it('applies the convergence guard to jellyfin, not just metadata providers', async () => {
@@ -223,7 +223,7 @@ describe('CatalogService', () => {
                 false,
             );
 
-            expect(txSql).toHaveBeenCalledTimes(5);
+            expect(txSql).toHaveBeenCalledTimes(6);
         });
 
         it('does not throw when the existing row belongs to the same media item (idempotent upsert)', async () => {
@@ -268,7 +268,7 @@ describe('CatalogService', () => {
                 true,
             );
 
-            expect(txSql).toHaveBeenCalledTimes(5);
+            expect(txSql).toHaveBeenCalledTimes(6);
         });
 
         it('uses default isPrimary=false when not specified', async () => {
@@ -300,7 +300,7 @@ describe('CatalogService', () => {
                 ),
             ).resolves.toBe(true);
 
-            expect(txSql).toHaveBeenCalledTimes(5);
+            expect(txSql).toHaveBeenCalledTimes(6);
         });
 
         // Regression: artist-enrichment and ai-sync construct CatalogService
@@ -351,7 +351,7 @@ describe('CatalogService', () => {
             ).resolves.toBe(true);
 
             expect(savepoint).toHaveBeenCalledTimes(1);
-            expect(txInner).toHaveBeenCalledTimes(5);
+            expect(txInner).toHaveBeenCalledTimes(6);
         });
     });
 

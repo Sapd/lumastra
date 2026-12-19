@@ -256,6 +256,31 @@ class SeriesIdentityConflictError extends IdentityConflictError {
     }
 }
 
+/**
+ * Refuse (as an identity conflict, recorded as a scan issue) to reuse the row an
+ * imdb tag resolved to when the folder's tmdbid tag names another TMDB id than
+ * the row holds. A row without a TMDB id, or no tmdbid tag, is no conflict.
+ */
+async function assertFolderTmdbTagMatchesRow(
+    sql: postgres.Sql,
+    rowId: string,
+    dbMediaType: string,
+    folderTmdbId: string | undefined,
+    imdbId: string,
+): Promise<void> {
+    if (!folderTmdbId) return;
+    const providerType = toProviderMediaType(dbMediaType);
+    if (!providerType) return;
+    const held = (await createCatalogService(sql).getExternalIds(rowId)).find(
+        (entry) => entry.provider === 'tmdb' && entry.mediaType === providerType,
+    );
+    if (!held || held.id === folderTmdbId) return;
+    const movie = providerType === 'movie';
+    const message = `Conflicting ${movie ? 'movie' : 'series'} identity evidence: the folder names tmdb ${folderTmdbId} and imdb ${imdbId}, but the item that imdb id belongs to holds tmdb ${held.id}`;
+    if (movie) throw new IdentityConflictError(message, 'movie_identity_conflict');
+    throw new SeriesIdentityConflictError(message);
+}
+
 function describeEvidence(evidence: [string, string][]): string {
     return evidence.map(([provider, id]) => `${provider} ${id}`).join(', ');
 }
@@ -4230,6 +4255,17 @@ async function processVideoFileInner(
     if (imdbId) {
         const existingId = await resolveExternalIdToUuid(sql, imdbId, dbMediaType, 'imdb');
         if (existingId) {
+            // The folder carries a tmdbid tag as well: the row this imdb id found
+            // must hold that TMDB id. A row with another one is a wrongly identified
+            // row (a migrated guess that later took the folder's imdb id) — reusing
+            // it would link the files to a different title.
+            await assertFolderTmdbTagMatchesRow(
+                sql,
+                existingId,
+                dbMediaType,
+                parsed.tmdbId,
+                imdbId,
+            );
             // TV files with IMDB match: route through hierarchy so files link
             // to episode items, not the series item the IMDB ID resolves to.
             if (dbMediaType === 'tv') {

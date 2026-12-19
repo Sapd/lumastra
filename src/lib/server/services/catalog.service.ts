@@ -423,11 +423,7 @@ export class CatalogService {
             // A national certification supplied by the provider (Jellyfin
             // OfficialRating) sets the age rating, winning over MDBList.
             if (aggregated?.certification) {
-                await applyNationalAgeRating(
-                    executor,
-                    item.id as string,
-                    aggregated.certification,
-                );
+                await applyNationalAgeRating(executor, item.id as string, aggregated.certification);
             }
 
             logger.info(`Created media item`, {
@@ -1314,6 +1310,34 @@ export class CatalogService {
                     provider,
                 });
             }
+            if (externalId.source !== 'manual') {
+                // An operator's id is never replaced by an automated writer, however
+                // old it is (the convergence window below only protects fresh rows).
+                // The same id may be re-confirmed: the upsert keeps its manual source.
+                const manualHeld = await executor<Array<{ external_id: string }>>`
+                    SELECT external_id FROM external_ids
+                    WHERE media_id = ${mediaId}
+                      AND provider = ${provider}
+                      AND media_type = ${mediaType}
+                      AND source = 'manual'
+                      AND external_id != ${externalIdValue}
+                `;
+                if (manualHeld.length > 0) {
+                    logger.warn(
+                        'Skipping external-id write: this item holds a manually set id for the ' +
+                            'same provider; automated writers never replace it.',
+                        {
+                            mediaId,
+                            provider,
+                            mediaType,
+                            keeping: manualHeld[0].external_id,
+                            skipped: externalIdValue,
+                            skippedSource: externalId.source ?? 'api',
+                        },
+                    );
+                    return;
+                }
+            }
             const liveRival =
                 externalId.source === 'manual'
                     ? []
@@ -1367,7 +1391,9 @@ export class CatalogService {
                 ON CONFLICT (provider, external_id, media_type) DO UPDATE SET
                     media_id = EXCLUDED.media_id,
                     confidence = GREATEST(external_ids.confidence, EXCLUDED.confidence),
-                    source = COALESCE(EXCLUDED.source, external_ids.source)
+                    source = CASE WHEN external_ids.source = 'manual' AND EXCLUDED.source IS DISTINCT FROM 'manual'
+                        THEN external_ids.source
+                        ELSE COALESCE(EXCLUDED.source, external_ids.source) END
             `;
             didWrite = true;
         });
@@ -1877,6 +1903,29 @@ export class CatalogService {
             });
         }
 
+        return deleted.length;
+    }
+
+    /**
+     * Delete one item's external_ids of the given providers that carry the given
+     * `source` tag (e.g. the anilist/mal ids the anime mapper derived from a TMDB
+     * id that has since been corrected). Other sources, a manual id included, stay.
+     *
+     * @returns Number of external_id rows deleted
+     */
+    async deleteExternalIdsForMediaBySource(
+        mediaId: string,
+        providers: string[],
+        source: string,
+    ): Promise<number> {
+        if (providers.length === 0) return 0;
+        const deleted = await this.sql<Array<{ id: number }>>`
+            DELETE FROM external_ids
+            WHERE media_id = ${mediaId}
+              AND provider = ANY(${providers})
+              AND source = ${source}
+            RETURNING id
+        `;
         return deleted.length;
     }
 

@@ -88,6 +88,7 @@ const TASK_NAMES: Partial<Record<string, TaskNameMessage>> = {
     'watch-history-retention': m.admin_task_name_watch_history_retention,
     'unavailable-media-retention': m.admin_task_name_unavailable_media_retention,
     'never-owned-media-gc': m.admin_task_name_never_owned_media_gc,
+    'folder-identity-audit': m.admin_task_name_folder_identity_audit,
     'album-enrichment': m.admin_task_name_album_enrichment,
     'artist-enrichment': m.admin_task_name_artist_enrichment,
     'discovery-embeddings': m.admin_task_name_discovery_embeddings,
