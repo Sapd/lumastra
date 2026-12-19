@@ -4,8 +4,8 @@
 /**
  * What the homepage box does while the user types, before Enter: the library
  * and guide search (results, filter, keyboard pick) and the quick answer after
- * a pause. In a running conversation a draft that looks like a title lookup is
- * searched too, and its results take the place of the thread while it is typed. Runes state and
+ * a pause. Only a NEW question searches: once a conversation exists, what is
+ * typed is a follow-up and never swaps the thread for results. Runes state and
  * the effects that feed it; the pure rules live in box-search.ts.
  *
  * Create it while the component initialises: the constructor registers the
@@ -42,7 +42,6 @@ import {
     QuickAnswerCache,
     QuickPassBudget,
     SEARCH_DEBOUNCE_MS,
-    looksLikeLookup,
     SEARCH_RESULT_LIMIT,
     filterFromText,
     groupEpisodes,
@@ -107,9 +106,6 @@ export class BoxSearchState {
     /** Off for this page after the assistant said it cannot answer (limit, unavailable). */
     quickOff = $state(false);
 
-    /** Escape hid the results over a conversation for this text; typing on shows them again. */
-    hiddenFor = $state('');
-
     private readonly inputs: SearchInputs;
     private readonly quickCache = new QuickAnswerCache();
     private readonly quickBudget = new QuickPassBudget();
@@ -122,21 +118,17 @@ export class BoxSearchState {
     private quickController: AbortController | null = null;
 
     /**
-     * The text being searched: what is typed into a NEW question, and during a
-     * conversation a draft that looks like a title lookup (anything else is a
-     * follow-up, not a search). Escape hides the results of a text for good.
+     * The text being searched: what is typed into a NEW question. Once a
+     * conversation exists the draft is a follow-up, whatever its length: it is
+     * not searched, so the thread is never replaced by results while typing
+     * (short drafts used to flash the results in until the fifth word).
      */
     readonly searchText = $derived.by(() => {
         if (!this.inputs.isOpen() || this.inputs.waiting()) return '';
-        const text = this.inputs.draft().trim();
-        if (this.inputs.messageCount() === 0) return text;
-        return text.length >= MIN_SEARCH_LENGTH && looksLikeLookup(text) && this.hiddenFor !== text
-            ? text
-            : '';
+        if (this.inputs.messageCount() > 0) return '';
+        return this.inputs.draft().trim();
     });
     readonly searching = $derived(this.searchText.length >= MIN_SEARCH_LENGTH);
-    /** A conversation is on screen: the results stand in for the thread, and no quick answer is asked. */
-    readonly overConversation = $derived.by(() => this.searching && this.inputs.messageCount() > 0);
     /** The search operators in the text (`year:`, `rating:`, `genre:`, `-term`) and the plain rest. */
     readonly operators = $derived(parseSearchOperators(this.searchText));
     /** Year, rating or genre narrow the catalog only: books, requests and the guide have none. */
@@ -208,11 +200,6 @@ export class BoxSearchState {
         this.inputs = inputs;
 
         $effect(() => () => this.quickController?.abort());
-
-        // An emptied input forgets Escape: the same text typed again shows its results.
-        $effect(() => {
-            if (!this.inputs.draft().trim()) this.hiddenFor = '';
-        });
 
         // Library and guide results for the text, shortly after each keystroke.
         // Earlier results stay on screen until the new ones arrive.
@@ -336,8 +323,7 @@ export class BoxSearchState {
         // title the results already show (see shouldAutoAsk). The pause counts
         // from the last keystroke, not from when the results arrived.
         $effect(() => {
-            // Only for a new question: asking the model for every lookup in a conversation costs a call each.
-            const text = this.searching && !this.overConversation ? this.searchText : '';
+            const text = this.searching ? this.searchText : '';
             const results = this.exactResults;
             const off = this.quickOff;
             if (text !== this.quickFor) {
@@ -496,12 +482,6 @@ export class BoxSearchState {
     /** "All": every category, even when the text asks for one. */
     clearCategories(): void {
         this.chosenCategories = [];
-    }
-
-    /** Escape over a conversation: the thread comes back, the text stays. */
-    hideResults(): void {
-        this.hiddenFor = this.inputs.draft().trim();
-        this.activeResult = -1;
     }
 
     /**

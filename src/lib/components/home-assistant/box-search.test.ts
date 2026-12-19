@@ -22,7 +22,6 @@ import {
     hasTitleMatch,
     instantQuestions,
     looksLikeQuestion,
-    looksLikeLookup,
     canPlayResult,
     rowMatchedTitle,
     rowSubtitle,
@@ -287,19 +286,6 @@ describe('withEpisodeNumbers', () => {
         const ranked = rankNumberedEpisodes(filled, { query: 'Q', episode: 8 });
         expect(ranked[0].title).toBe('Q 08');
     });
-});
-
-describe('looksLikeLookup', () => {
-    it.each(['dune', 'the long harbour', 'a b c d'])('treats %s as a lookup', (text) => {
-        expect(looksLikeLookup(text)).toBe(true);
-    });
-
-    it.each(['why is that one so long?', 'is it good?', 'tell me more about the second one', ''])(
-        'treats %s as a sentence',
-        (text) => {
-            expect(looksLikeLookup(text)).toBe(false);
-        },
-    );
 });
 
 describe('canPlayResult', () => {

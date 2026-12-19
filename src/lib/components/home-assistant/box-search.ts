@@ -554,21 +554,6 @@ export function episodeLabel(item: SearchResultItem): string {
     return season != null ? `S${season} E${episode}` : `E${episode}`;
 }
 
-/** More words than this is a sentence for the assistant, not a lookup (during a conversation). */
-export const STRIP_MAX_WORDS = 4;
-
-/**
- * The draft looks like a lookup ("dune", "the long harbour") rather than a
- * sentence or a question: worth a results strip while a conversation is on
- * screen. Searching is cheap and read-only, so the rule only keeps the strip
- * from flashing under every follow-up.
- */
-export function looksLikeLookup(text: string): boolean {
-    if (text.includes('?')) return false;
-    const count = words(text).length;
-    return count > 0 && count <= STRIP_MAX_WORDS;
-}
-
 /** Video kinds the Play button starts directly (a series opens its details). */
 const PLAYABLE_TYPES = new Set([
     'movie',

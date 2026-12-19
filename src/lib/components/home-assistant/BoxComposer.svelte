@@ -12,7 +12,7 @@
   the bottom on a phone, next to the keyboard), and BoxHeader takes the toggle
   and the close button. It is the one node in both places: only its flex `order`
   and its look change, so focus, caret and the combobox wiring stay; the owner
-  animates the move. While a results list or the strip is open the textarea is
+  animates the move. While a results list is open the textarea is
   a combobox for it (the rows are picked with the arrow keys through
   aria-activedescendant); HomeAssistantBox owns the keys and the ids.
 -->

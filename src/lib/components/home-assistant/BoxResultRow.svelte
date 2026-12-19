@@ -7,8 +7,7 @@
   One library result in the homepage box, as rich as a row of the search
   overlay: poster, type icon, year, "S2 E8 · Series title", availability and a
   Play button that starts playback without opening the details. The row itself
-  opens the details. Used by the results list and the strip above the input
-  during a conversation. Keyboard users pick rows from the input
+  opens the details. Used by the results list. Keyboard users pick rows from the input
   (aria-activedescendant), so the Play button is a pointer target only; the
   keyboard plays the picked row with Ctrl/⌘+Enter (aria-keyshortcuts on the option).
 -->

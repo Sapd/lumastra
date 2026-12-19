@@ -13,6 +13,7 @@
  *
  * Example titles are invented.
  */
+import { flushSync } from 'svelte';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantStreamHandlers, AssistantStreamPayload } from '$lib/api/ai';
@@ -1742,9 +1743,6 @@ describe('search as the one door', () => {
         const panel = screen.getByTestId('home-assistant-panel');
         return panel.querySelector('textarea') as HTMLTextAreaElement;
     };
-    const rows = () => [
-        ...screen.getByTestId('home-assistant-results').querySelectorAll('[role="option"]'),
-    ];
     const threadHidden = () =>
         screen.getByRole('dialog').querySelector('.thread-wrap')!.hasAttribute('hidden');
     const dune = () => ({
@@ -1785,102 +1783,62 @@ describe('search as the one door', () => {
         expect(openHandler).not.toHaveBeenCalled();
     });
 
-    it('replaces the thread with the results while a lookup is typed, and brings the thread back when it is emptied', async () => {
-        const input = await talk();
-        expect(threadHidden()).toBe(false);
-        searchLibrary.mockResolvedValue(dune());
-        await fireEvent.input(input, { target: { value: 'dune' } });
-        await waitFor(() => expect(rows()).toHaveLength(2));
-        expect(threadHidden()).toBe(true);
-        // One list in the panel's one scroll area: no strip with a scroll box of its own.
-        expect(screen.queryByTestId('home-assistant-strip')).toBeNull();
-        const scroller = screen.getByRole('dialog').querySelector('.panel-scroll')!;
-        expect(scroller.contains(screen.getByTestId('home-assistant-search'))).toBe(true);
-        expect(searchLibrary).toHaveBeenCalledWith('dune', expect.anything());
-
-        await fireEvent.input(input, { target: { value: '' } });
-        await waitFor(() => expect(screen.queryByTestId('home-assistant-search')).toBeNull());
-        expect(threadHidden()).toBe(false);
-        expect(screen.getByRole('dialog').textContent).toContain('An answer.');
-    });
-
-    it('brings the thread back scrolled where it was', async () => {
-        const input = await talk();
-        const scroller = screen.getByRole('dialog').querySelector('.panel-scroll') as HTMLElement;
-        scroller.scrollTop = 140;
-        searchLibrary.mockResolvedValue(dune());
-        await fireEvent.input(input, { target: { value: 'dune' } });
-        await waitFor(() => expect(rows()).toHaveLength(2));
-        expect(scroller.scrollTop).toBe(0);
-        await fireEvent.input(input, { target: { value: '' } });
-        await waitFor(() => expect(threadHidden()).toBe(false));
-        await waitFor(() => expect(scroller.scrollTop).toBe(140));
-    });
-
-    it('does not search a sentence or a question during a conversation', async () => {
+    it('never swaps the thread for results while a follow-up is typed, not even for one render', async () => {
         const input = await talk();
         searchLibrary.mockClear();
-        await fireEvent.input(input, { target: { value: 'why is that one so long?' } });
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        expect(searchLibrary).not.toHaveBeenCalled();
-        expect(screen.queryByTestId('home-assistant-search')).toBeNull();
+        searchLibrary.mockResolvedValue(dune());
+        const dialog = screen.getByRole('dialog');
+        const searchNodes =
+            '[data-testid="home-assistant-search"], [data-testid="home-assistant-results"], [role="option"]';
+        // Every DOM change is recorded, so a result list that exists for one tick is caught.
+        let seen = 0;
+        const observer = new MutationObserver((records) => {
+            for (const record of records) {
+                for (const node of record.addedNodes) {
+                    if (
+                        node instanceof Element &&
+                        (node.matches(searchNodes) || node.querySelector(searchNodes))
+                    )
+                        seen++;
+                }
+            }
+        });
+        observer.observe(dialog, { childList: true, subtree: true });
+        // The old rule searched up to four words without a "?": type that, then a sentence.
+        let draftText = '';
+        for (const char of 'dune two the long harbour is it good') {
+            draftText += char;
+            await fireEvent.input(input, { target: { value: draftText } });
+            flushSync();
+            expect(dialog.querySelector(searchNodes)).toBeNull();
+            expect(threadHidden()).toBe(false);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        observer.takeRecords().forEach(() => seen++);
+        observer.disconnect();
+        expect(seen).toBe(0);
+        expect(dialog.querySelector(searchNodes)).toBeNull();
         expect(threadHidden()).toBe(false);
-    });
-
-    it('picks a row with the arrows and opens it with Enter, over a conversation too', async () => {
-        const input = await talk();
-        searchLibrary.mockResolvedValue(dune());
-        await fireEvent.input(input, { target: { value: 'dune' } });
-        await waitFor(() => expect(rows()).toHaveLength(2));
-        expect(input.getAttribute('role')).toBe('combobox');
-        expect(input.getAttribute('aria-controls')).toBe('home-assistant-results');
-        await fireEvent.keyDown(input, { key: 'ArrowDown' });
-        await fireEvent.keyDown(input, { key: 'ArrowDown' });
-        expect(input.getAttribute('aria-activedescendant')).toBe('home-assistant-results-1');
-        await fireEvent.keyDown(input, { key: 'Enter' });
-        expect(openHandler).toHaveBeenCalledWith(
-            expect.objectContaining({ title: 'Dune Two' }),
-            expect.anything(),
-        );
-        expect(sent).toHaveLength(1);
-    });
-
-    it('Enter without a picked row sends the text as a follow-up, and the thread is back', async () => {
-        const input = await talk();
-        searchLibrary.mockResolvedValue(dune());
-        await fireEvent.input(input, { target: { value: 'dune' } });
-        await waitFor(() => expect(rows()).toHaveLength(2));
+        expect(dialog.textContent).toContain('An answer.');
+        expect(searchLibrary).not.toHaveBeenCalled();
+        // The draft is a follow-up: Enter sends it, the thread stays.
         await fireEvent.keyDown(input, { key: 'Enter' });
         await waitFor(() => expect(sent).toHaveLength(2));
-        expect(sent[1].payload).toMatchObject({ message: 'dune' });
-        await waitFor(() => expect(threadHidden()).toBe(false));
-        expect(screen.queryByTestId('home-assistant-search')).toBeNull();
+        expect(sent[1].payload).toMatchObject({ message: draftText });
+        expect(threadHidden()).toBe(false);
     });
 
     it('asks no quick answer over a conversation, however long the draft rests', async () => {
         const input = await talk();
-        searchLibrary.mockResolvedValue(dune());
         await fireEvent.input(input, { target: { value: 'dune' } });
-        await waitFor(() => expect(rows()).toHaveLength(2));
         await new Promise((resolve) => setTimeout(resolve, 1500));
         expect(sent).toHaveLength(1);
         expect(screen.queryByTestId('home-assistant-quick')).toBeNull();
     });
 
-    it('Escape sends the results away and brings the thread back (the modal stays); typing on shows them again', async () => {
+    it('Escape over a conversation closes the modal, as there are no results to send away', async () => {
         const input = await talk();
-        searchLibrary.mockResolvedValue(dune());
         await fireEvent.input(input, { target: { value: 'dune' } });
-        await waitFor(() => expect(rows()).toHaveLength(2));
-        await fireEvent.keyDown(input, { key: 'Escape' });
-        expect(screen.queryByTestId('home-assistant-search')).toBeNull();
-        expect(threadHidden()).toBe(false);
-        expect(screen.queryByRole('dialog')).not.toBeNull();
-        await fireEvent.input(input, { target: { value: 'dunes' } });
-        await waitFor(() => expect(rows()).toHaveLength(2));
-        // A second Escape leaves again; a third closes the modal only with nothing to hide.
-        await fireEvent.keyDown(input, { key: 'Escape' });
-        expect(threadHidden()).toBe(false);
         await fireEvent.keyDown(input, { key: 'Escape' });
         await waitFor(() => expect(screen.queryByTestId('home-assistant-layer')).toBeNull());
     });

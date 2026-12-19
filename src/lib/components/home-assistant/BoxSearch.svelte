@@ -8,7 +8,7 @@
   answer (when the pause asked for one), questions about the top result, and
   the library and TV guide results. Presentation only: HomeAssistantBox owns
   the searching, the quick pass and the keyboard. It is the panel's only
-  content while typing (over a conversation too), in the panel's one scroll
+  content while a new question is typed, in the panel's one scroll
   area. `compact` (a phone): no question chips and the filters in one sideways
   row, so the first result starts near the top of the sheet.
 -->

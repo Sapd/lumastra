@@ -48,9 +48,8 @@
     (none with `prefers-reduced-motion`).
   - The first screen shows a row of poster tiles (continue, new episodes, picks)
     above a few text chips the posters cannot say (BoxEmpty).
-  - Typing a title lookup over a conversation hides the thread and shows only
-    the results, in the panel's one scroll area; emptying the input, Escape or
-    Enter brings the thread back, scrolled where it was.
+  - Typing over a conversation never searches: the draft is a follow-up and
+    the thread stays on screen (only a new question searches while typed).
   - "New conversation" clears at once and offers Undo for six seconds in the
     header; undo restores the way "Continue earlier conversation" does.
 -->
@@ -384,8 +383,6 @@
         if (event.key === 'Escape') {
             event.stopPropagation();
             if (drill.isActive) drillBack();
-            // Over a conversation, Escape sends the results away and brings the thread back.
-            else if (search.overConversation) search.hideResults();
             else closePanel();
         }
     }
@@ -930,8 +927,7 @@
                         ontip={draft.trim() === '' ? insertTip : undefined} />
                 {/if}
 
-                <!-- Typing a lookup over a conversation hides the thread (it keeps its place)
-                     and shows only the results; `display: contents` otherwise. -->
+                <!-- The drill list replaces the thread (it keeps its place); `display: contents` otherwise. -->
                 <div class="thread-wrap" hidden={showResults && chat.messages.length > 0}>
                     <BoxThread
                         {chat}
