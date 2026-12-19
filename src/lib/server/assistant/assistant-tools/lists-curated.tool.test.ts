@@ -59,7 +59,7 @@ describe('get_lists: curated', () => {
         expect(
             getListsArgsSchema.safeParse({ kind: 'curated_items', name: 'Harbour Plus' }).success,
         ).toBe(true);
-        expect(getListsTool.description).toMatch(/curated, then curated_items/);
+        expect(getListsTool.description).toMatch(/curated_items with that name/);
     });
 
     it('curated lists the names and ids of lists that have items, without items', async () => {
@@ -70,6 +70,13 @@ describe('get_lists: curated', () => {
         });
         expect(res.ui).toBeUndefined();
         expect(loadCuratedListCards).not.toHaveBeenCalled();
+    });
+
+    it('curated with a name answers with that list, in one round', async () => {
+        const res = await getListsTool.execute({ kind: 'curated', name: 'Harbour Plus' }, ctx);
+        expect(resolveCuratedGroup).toHaveBeenCalledWith('Harbour Plus');
+        expect(parse(res.summaryForModel)).toMatchObject({ ok: true, list: 'Harbour Plus' });
+        expect(res.ui?.[0]).toMatchObject({ type: 'cards' });
     });
 
     it('curated_items needs a name', async () => {
@@ -111,7 +118,11 @@ describe('get_lists: curated', () => {
     it('curated_items says so when the list is unknown or has nothing for this user', async () => {
         resolveCuratedGroup.mockResolvedValue(null);
         const unknown = await getListsTool.execute({ kind: 'curated_items', name: 'Nope' }, ctx);
-        expect(parse(unknown.summaryForModel).reason).toBe('unknown_list');
+        // The names come along, so the model can retry without another round.
+        expect(parse(unknown.summaryForModel)).toMatchObject({
+            reason: 'unknown_list',
+            lists: ['Harbour Plus'],
+        });
         resolveCuratedGroup.mockResolvedValue(group);
         loadCuratedListCards.mockResolvedValue([]);
         const empty = await getListsTool.execute(

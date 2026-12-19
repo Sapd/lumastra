@@ -25,7 +25,7 @@ import type { AssistantTool, AssistantToolContext, AssistantToolExecuteResult } 
 export const getListsTool: AssistantTool<GetListsArgs> = {
     name: ASSISTANT_TOOL_NAMES.GET_LISTS,
     description:
-        'The user\'s own lists: watchlist, playlists, playlist_items, ratings, requests (with status), libraries. Never describe what is on a playlist from its name and count. For "new on <service>": curated, then curated_items.',
+        'The user\'s own lists: watchlist, playlists, playlist_items, ratings, requests (with status), libraries. Never describe what is on a playlist from its name and count. For "new on <service>": curated_items with that name.',
     argsSchema: getListsArgsSchema,
 
     async execute(
@@ -64,7 +64,11 @@ export const getListsTool: AssistantTool<GetListsArgs> = {
             case 'libraries':
                 return getLibrariesTool.execute({}, ctx);
             case 'curated':
-                return curatedNames(ctx);
+                // A name means one list: the model often asks this way, and a
+                // second round for the items is one it may not get.
+                return args.name
+                    ? curatedItems(args.name, clampLimit(ctx, args.limit, CURATED_LIMIT), ctx)
+                    : curatedNames(ctx);
             case 'curated_items':
                 return curatedItems(args.name, clampLimit(ctx, args.limit, CURATED_LIMIT), ctx);
         }
@@ -107,7 +111,19 @@ async function curatedItems(
     const { resolveCuratedGroup, loadCuratedListCards } = await import('../curated-list-cards.js');
     const group = await resolveCuratedGroup(name);
     if (!group) {
-        return refuse('unknown_list', 'No curated list has that name. Call kind "curated" first.');
+        // The names come along, so the retry needs no extra round.
+        const { listCuratedLists } = await import('../curated-list-cards.js');
+        const names = (await listCuratedLists().catch(() => []))
+            .filter((list) => list.itemCount > 0)
+            .map((list) => list.name);
+        return {
+            summaryForModel: JSON.stringify({
+                ok: false,
+                reason: 'unknown_list',
+                lists: names,
+                note: 'No curated list has that name. Call kind "curated_items" again with one of these names.',
+            }),
+        };
     }
     const cards = await loadCuratedListCards(ctx.sql, ctx.user, ctx.accessCtx, group, {
         limit,
