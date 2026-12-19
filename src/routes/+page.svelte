@@ -36,6 +36,7 @@
     import { isHolidayWidgetAvailable } from '$lib/config/home-widgets';
     import ForYou from '$lib/ForYou.svelte';
     import LiveTvWidget from '$lib/components/livetv/LiveTvWidget.svelte';
+    import LiveTvPicks from '$lib/components/livetv/LiveTvPicks.svelte';
     import WatchParties from '$lib/components/WatchParties.svelte';
     import TableOfContents from '$lib/components/TableOfContents.svelte';
     import CollapsibleSection from '$lib/components/ui/CollapsibleSection.svelte';
@@ -1270,6 +1271,16 @@
                         context={{ surface: pw.placement ?? 'home' }}
                         user={data?.pluginUser ?? null} />
                 {/each}
+            </div>
+        {/if}
+
+        <!-- Live TV picks: a programme this viewer probably wants, on now or
+             within two hours. Above the widget grid, so above Active Streams.
+             Only when the server sent picks (Live TV allowed, not a kids
+             profile); a stale seed (cached shell) re-fetches. -->
+        {#if data.liveTvPicks}
+            <div class="ml-8 mr-4">
+                <LiveTvPicks initialPicks={ssrSeedFresh ? data.liveTvPicks : null} />
             </div>
         {/if}
 

@@ -97,6 +97,8 @@
     "DELETE /me/links/{provider}": "unlinkAccount",
     "GET /me/links/{provider}": "getLinkedAccount",
     "POST /me/links/{provider}/authorize": "startAccountLink",
+    "GET /me/livetv-picks": "getMyLiveTvPicks",
+    "PUT /me/livetv-picks/dismissal": "dismissMyLiveTvPick",
     "GET /me/music/pinned-genres": "listPinnedGenres",
     "POST /me/music/pinned-genres": "pinGenre",
     "DELETE /me/music/pinned-genres/{genre}": "unpinGenre",

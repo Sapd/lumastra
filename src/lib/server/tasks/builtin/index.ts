@@ -120,6 +120,7 @@ async function initializeBuiltins(): Promise<void> {
     const coreModules: Array<[string, () => Promise<unknown>]> = [
         ['dummy-sync', () => import('./native/dummy-sync.js')],
         ['cache-cleanup', () => import('./native/cache-cleanup.js')],
+        ['livetv-picks', () => import('./native/livetv-picks.js')],
         ['oauth-cleanup', () => import('./native/oauth-cleanup.js')],
         ['task-history-retention', () => import('./native/task-history-retention.js')],
         ['episode-thumbnail-backfill', () => import('./native/episode-thumbnail-backfill.js')],

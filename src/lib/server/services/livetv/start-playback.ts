@@ -269,6 +269,10 @@ async function startPlaybackUnlocked(
         await recordChannelWatch(sql, locals.user.userId, channelId).catch((error: unknown) => {
             logger.warn('Failed to record accepted Live TV watch', { error: String(error) });
         });
+        // The programme on now, for the home-page picks (heartbeats keep it current).
+        void import('./livetv-picks/livetv-picks.service.js')
+            .then((picks) => picks.noteLiveProgrammeView(session))
+            .catch(() => {});
     }
     return json(
         {

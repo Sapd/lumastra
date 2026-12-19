@@ -182,6 +182,18 @@ export const UserDataExportSchema = z
             "user_assistant_dossier row — the subject's assistant knowledge settings (disabled, hidden sections and lines, narrative, narrative_built_at, updated_at).",
         ),
 
+        livetv_programme_views: TruncatedSectionSchema.describe(
+            'livetv_programme_views rows — Live TV programmes the subject had on (title, description, genres, programme_start, programme_end, channel_id, first_seen_at, last_seen_at).',
+        ),
+
+        livetv_picks: TruncatedSectionSchema.describe(
+            "user_livetv_picks rows — home-page Live TV picks computed from the subject's viewing (title, description, start_time, end_time, channel_ids, reason, reason_label, competition, home, away, score, computed_at).",
+        ),
+
+        livetv_pick_dismissals: TruncatedSectionSchema.describe(
+            'user_livetv_pick_dismissals rows — airings the subject marked "not interested" (title_key, start_time, dismissed_at).',
+        ),
+
         language_wishes: TruncatedSectionSchema.describe(
             'arr_language_wishes rows the subject owns — audio and subtitle languages wanted for a requested title (media_type, tmdb_id, request_id, audio_languages, subtitle_languages, created_at, updated_at).',
         ),

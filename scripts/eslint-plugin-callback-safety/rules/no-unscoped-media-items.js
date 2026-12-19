@@ -253,6 +253,9 @@ const EXEMPT_PATH_FRAGMENTS = [
     '/src/lib/server/database/queries/jellyfin-item-detail.queries.ts',
     '/src/lib/server/database/queries/livetv-channels.queries.ts',
     '/src/lib/server/database/queries/livetv-programs.queries.ts',
+    // Live TV picks: media_items rows are channels (name, logo), filtered by the lineup
+    // visibility rule; callers check the viewer's Live TV permission first.
+    '/src/lib/server/database/queries/livetv-picks.queries.ts',
     '/src/lib/server/database/queries/livetv-setup.queries.ts',
     '/src/lib/server/database/queries/media-artwork.queries.ts',
     '/src/lib/server/database/queries/media-details.queries.ts',

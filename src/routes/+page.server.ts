@@ -10,6 +10,10 @@
  */
 
 import {
+    loadLiveTvPicks,
+    picksAllowed,
+} from '$lib/server/services/livetv/livetv-picks/livetv-picks.service.js';
+import {
     loadHomeAssistant,
     withoutHeroTile,
 } from '$lib/server/assistant/home-assistant.service.js';
@@ -538,6 +542,27 @@ export const load: PageServerLoad = async ({ locals, request, depends, url }) =>
     // reads caches only: no model call, no provider request, and a cold chip
     // cache is rebuilt in the background. Per-user, never part of a shared
     // cache entry. loadHomeAssistant never throws.
+    // Live TV picks ("on now / soon, for you"): precomputed hourly, this only
+    // reads the viewer's stored rows (short per-user cache). Null for viewers
+    // without Live TV and for age-restricted profiles; never throws.
+    const liveTvPicksViewer = locals.user
+        ? {
+              userId: locals.user.userId,
+              hasLiveTvPermission: locals.user.hasLiveTvPermission === true,
+              isAgeRestricted: locals.user.isAgeRestricted === true,
+          }
+        : null;
+    const liveTvPicksSql = getDb();
+    const liveTvPicksPromise =
+        picksAllowed(liveTvPicksViewer) && liveTvPicksSql
+            ? loadLiveTvPicks(liveTvPicksSql, liveTvPicksViewer, 'internal')
+                  .then((r) => r.picks)
+                  .catch((err: unknown) => {
+                      logger.warn('Live TV picks failed', { error: String(err) });
+                      return null;
+                  })
+            : Promise.resolve(null);
+
     const homeAssistantPromise = loadHomeAssistant({
         user: locals.user,
         sql: getDb(),
@@ -552,6 +577,7 @@ export const load: PageServerLoad = async ({ locals, request, depends, url }) =>
         widgetOrderResult,
         pinnedAnnouncements,
         homeAssistant,
+        liveTvPicks,
     ] = await Promise.all([
         liveTvPromise,
         heroStatePromise,
@@ -560,6 +586,7 @@ export const load: PageServerLoad = async ({ locals, request, depends, url }) =>
         widgetOrderPromise,
         pinnedAnnouncementsPromise,
         homeAssistantPromise,
+        liveTvPicksPromise,
     ]);
 
     return {
@@ -572,6 +599,8 @@ export const load: PageServerLoad = async ({ locals, request, depends, url }) =>
         ssrRenderedAt: Date.now(),
         pluginWidgets,
         liveTvSection,
+        // Live TV picks card above the widget grid (null = none / not allowed).
+        liveTvPicks,
         // Synopses are trimmed to what the rail cards can actually render
         // (see RAIL_OVERVIEW_MAX_CHARS). The hero slide below keeps its full
         // overview — it renders three clamped lines, not a card subtitle.

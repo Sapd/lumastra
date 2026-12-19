@@ -111,6 +111,7 @@ const TASK_DESCRIPTIONS: Partial<Record<string, TaskDescriptionMessage>> = {
 
     // Maintenance
     'cache-cleanup': m.admin_task_desc_cache_cleanup,
+    'livetv-picks': m.admin_task_desc_livetv_picks,
     'database-cleanup': m.admin_task_desc_database_cleanup,
     'library-storage-snapshot': m.admin_task_desc_library_storage_snapshot,
     'health-invariants': m.admin_task_desc_health_invariants,
@@ -236,6 +237,7 @@ const TASK_IMPACTS: Partial<Record<string, TaskDescriptionMessage>> = {
 
     // Maintenance
     'cache-cleanup': m.admin_task_impact_cache_cleanup,
+    'livetv-picks': m.admin_task_impact_livetv_picks,
     'database-cleanup': m.admin_task_impact_database_cleanup,
     'library-storage-snapshot': m.admin_task_impact_library_storage_snapshot,
     'health-invariants': m.admin_task_impact_health_invariants,

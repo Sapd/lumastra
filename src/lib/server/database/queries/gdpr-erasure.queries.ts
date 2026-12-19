@@ -508,6 +508,27 @@ export const ERASURE_TABLE_REGISTRY: readonly ErasureTableEntry[] = [
         note: "requester_user_id CASCADE removes the subject's wishes; updated_by is attribution only and goes NULL (ON DELETE SET NULL).",
     },
     {
+        table: 'livetv_programme_views',
+        keyColumn: 'user_id',
+        keyType: 'uuid',
+        strategy: 'cascade',
+        note: 'Live TV programmes the subject watched (migration 16.480.0). Direct ON DELETE CASCADE FK → users(id).',
+    },
+    {
+        table: 'user_livetv_picks',
+        keyColumn: 'user_id',
+        keyType: 'uuid',
+        strategy: 'cascade',
+        note: 'Home-page Live TV picks (migration 16.480.0). Direct ON DELETE CASCADE FK → users(id); the cached read is dropped with deleteUserCache.',
+    },
+    {
+        table: 'user_livetv_pick_dismissals',
+        keyColumn: 'user_id',
+        keyType: 'uuid',
+        strategy: 'cascade',
+        note: 'Dismissed Live TV picks (migration 16.480.0). Direct ON DELETE CASCADE FK → users(id).',
+    },
+    {
         table: 'user_assistant_dossier',
         keyColumn: 'user_id',
         keyType: 'uuid',

@@ -40,6 +40,7 @@ import { migration_16_476_0 } from './migrations/16.476.0_series_follow_mute_exc
 import { migration_16_477_0 } from './migrations/16.477.0_arr_language_wishes.js';
 import { migration_16_478_0 } from './migrations/16.478.0_user_assistant_dossier.js';
 import { migration_16_479_0 } from './migrations/16.479.0_repair_series_watched_from_migration_backfill.js';
+import { migration_16_480_0 } from './migrations/16.480.0_livetv_programme_views_and_picks.js';
 import { BASE_SCHEMA_MIGRATION } from './base-schema.js';
 import { Logger } from '../utils/logger';
 import { EMBEDDING_SOURCE } from '../utils/embedding-source.js';
@@ -68,6 +69,7 @@ export const MIGRATIONS: Migration[] = [
     migration_16_477_0,
     migration_16_478_0,
     migration_16_479_0,
+    migration_16_480_0,
     // Append new migrations above this line, one per line.
 ];
 

@@ -54100,6 +54100,938 @@ paths:
                   - error
                   - status
                 additionalProperties: false
+  /api/v1/me/livetv-picks:
+    get:
+      tags:
+        - Me
+      summary: Get my Live TV picks
+      x-stability: beta
+      description: Up to two Live TV programmes the caller probably wants, on now or starting within two hours, derived from
+        their own Live TV viewing. `channel.id` plays with the Live TV start endpoint. Empty for callers without Live TV
+        access and for age-restricted profiles. Requires `FEATURE_LIVETV`.
+      security: *a2
+      x-required-grant: read
+      operationId: getMyLiveTvPicks
+      responses:
+        "200":
+          description: Picks, best first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  picks:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        titleKey:
+                          type: string
+                          description: Normalised programme title; with `start` it identifies the airing for a dismissal.
+                        title:
+                          type: string
+                          description: Programme title from the TV guide.
+                        description:
+                          description: Guide description, shortened.
+                          type: string
+                        start:
+                          type: string
+                          format: date-time
+                          pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
+                          description: Start of the airing (ISO 8601).
+                        end:
+                          type: string
+                          format: date-time
+                          pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
+                          description: End of the airing (ISO 8601).
+                        live:
+                          type: boolean
+                          description: On now.
+                        reason:
+                          type: string
+                          enum:
+                            - club
+                            - competition
+                            - show
+                            - slot
+                          description: "Why it was picked: a club the viewer follows plays, a followed league or cup, a programme they watch
+                            regularly, or the channel they usually have on at this time."
+                        reasonLabel:
+                          description: The club, competition or programme name the pick matched.
+                          type: string
+                        competition:
+                          description: League or cup, for sport.
+                          type: string
+                        home:
+                          description: First team named, for a match.
+                          type: string
+                        away:
+                          description: Second team named, for a match.
+                          type: string
+                        channel:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              format: uuid
+                              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                              description: "Live TV channel id: play it with the Live TV start endpoint."
+                            name:
+                              type: string
+                            logoHref:
+                              description: Channel logo URL.
+                              type: string
+                          required:
+                            - id
+                            - name
+                          additionalProperties: false
+                          description: The channel to watch it on.
+                      required:
+                        - titleKey
+                        - title
+                        - start
+                        - end
+                        - live
+                        - reason
+                        - channel
+                      additionalProperties: false
+                      description: One Live TV programme picked for the viewer.
+                    description: At most two, best first. Empty when nothing fits right now.
+                required:
+                  - picks
+                additionalProperties: false
+                description: Live TV picks for the home page.
+        "401":
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    enum:
+                      - unauthorized
+                      - invalid_token
+                      - invalid_grant
+                      - ip_mismatch
+                      - forbidden
+                      - scope_required
+                      - not_found
+                      - conflict
+                      - gone
+                      - payload_too_large
+                      - validation_failed
+                      - quota_exceeded
+                      - rate_limited
+                      - internal_error
+                      - bad_gateway
+                      - server_id_unavailable
+                      - dependency_unavailable
+                      - shutting_down
+                      - stream_limit
+                      - cap_unavailable
+                      - channel_offline
+                      - provider_auth_failed
+                      - provider_connection_limit
+                      - provider_unreachable
+                      - geo_blocked
+                      - no_video
+                      - encoder_failed
+                      - all_feeds_failed
+                      - upstream_stalled
+                      - ip_restricted
+                      - plugin_denied
+                      - prefetch_requires_current_session
+                      - route_retired
+                      - source_incompatible
+                      - transcode_not_allowed
+                    description: Stable, machine-parseable error code (switch on this).
+                    example: unauthorized
+                  error:
+                    type: string
+                    description: Human-readable description — display only.
+                  status:
+                    type: integer
+                    description: HTTP status code, mirrored into the body.
+                    example: 401
+                  details:
+                    description: "Structured detail: field-level validation errors, quota info, or a freeform string."
+                    anyOf:
+                      - type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            message:
+                              type: string
+                            value: {}
+                          required:
+                            - field
+                            - message
+                          additionalProperties: false
+                      - type: object
+                        properties:
+                          bucket:
+                            type: string
+                          limit:
+                            type: integer
+                          used:
+                            type: integer
+                          remaining:
+                            type:
+                              - integer
+                              - "null"
+                        required:
+                          - bucket
+                          - limit
+                          - used
+                          - remaining
+                        additionalProperties: false
+                      - type: string
+                  requestId:
+                    description: Correlation ID, when available.
+                    type: string
+                  retryAfter:
+                    description: Seconds until retry (mirrors Retry-After header).
+                    type: integer
+                required:
+                  - code
+                  - error
+                  - status
+                additionalProperties: false
+        "404":
+          description: Live TV not enabled
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    enum:
+                      - unauthorized
+                      - invalid_token
+                      - invalid_grant
+                      - ip_mismatch
+                      - forbidden
+                      - scope_required
+                      - not_found
+                      - conflict
+                      - gone
+                      - payload_too_large
+                      - validation_failed
+                      - quota_exceeded
+                      - rate_limited
+                      - internal_error
+                      - bad_gateway
+                      - server_id_unavailable
+                      - dependency_unavailable
+                      - shutting_down
+                      - stream_limit
+                      - cap_unavailable
+                      - channel_offline
+                      - provider_auth_failed
+                      - provider_connection_limit
+                      - provider_unreachable
+                      - geo_blocked
+                      - no_video
+                      - encoder_failed
+                      - all_feeds_failed
+                      - upstream_stalled
+                      - ip_restricted
+                      - plugin_denied
+                      - prefetch_requires_current_session
+                      - route_retired
+                      - source_incompatible
+                      - transcode_not_allowed
+                    description: Stable, machine-parseable error code (switch on this).
+                    example: not_found
+                  error:
+                    type: string
+                    description: Human-readable description — display only.
+                  status:
+                    type: integer
+                    description: HTTP status code, mirrored into the body.
+                    example: 404
+                  details:
+                    description: "Structured detail: field-level validation errors, quota info, or a freeform string."
+                    anyOf:
+                      - type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            message:
+                              type: string
+                            value: {}
+                          required:
+                            - field
+                            - message
+                          additionalProperties: false
+                      - type: object
+                        properties:
+                          bucket:
+                            type: string
+                          limit:
+                            type: integer
+                          used:
+                            type: integer
+                          remaining:
+                            type:
+                              - integer
+                              - "null"
+                        required:
+                          - bucket
+                          - limit
+                          - used
+                          - remaining
+                        additionalProperties: false
+                      - type: string
+                  requestId:
+                    description: Correlation ID, when available.
+                    type: string
+                  retryAfter:
+                    description: Seconds until retry (mirrors Retry-After header).
+                    type: integer
+                required:
+                  - code
+                  - error
+                  - status
+                additionalProperties: false
+        "500":
+          description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    enum:
+                      - unauthorized
+                      - invalid_token
+                      - invalid_grant
+                      - ip_mismatch
+                      - forbidden
+                      - scope_required
+                      - not_found
+                      - conflict
+                      - gone
+                      - payload_too_large
+                      - validation_failed
+                      - quota_exceeded
+                      - rate_limited
+                      - internal_error
+                      - bad_gateway
+                      - server_id_unavailable
+                      - dependency_unavailable
+                      - shutting_down
+                      - stream_limit
+                      - cap_unavailable
+                      - channel_offline
+                      - provider_auth_failed
+                      - provider_connection_limit
+                      - provider_unreachable
+                      - geo_blocked
+                      - no_video
+                      - encoder_failed
+                      - all_feeds_failed
+                      - upstream_stalled
+                      - ip_restricted
+                      - plugin_denied
+                      - prefetch_requires_current_session
+                      - route_retired
+                      - source_incompatible
+                      - transcode_not_allowed
+                    description: Stable, machine-parseable error code (switch on this).
+                    example: internal_error
+                  error:
+                    type: string
+                    description: Human-readable description — display only.
+                  status:
+                    type: integer
+                    description: HTTP status code, mirrored into the body.
+                    example: 500
+                  details:
+                    description: "Structured detail: field-level validation errors, quota info, or a freeform string."
+                    anyOf:
+                      - type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            message:
+                              type: string
+                            value: {}
+                          required:
+                            - field
+                            - message
+                          additionalProperties: false
+                      - type: object
+                        properties:
+                          bucket:
+                            type: string
+                          limit:
+                            type: integer
+                          used:
+                            type: integer
+                          remaining:
+                            type:
+                              - integer
+                              - "null"
+                        required:
+                          - bucket
+                          - limit
+                          - used
+                          - remaining
+                        additionalProperties: false
+                      - type: string
+                  requestId:
+                    description: Correlation ID, when available.
+                    type: string
+                  retryAfter:
+                    description: Seconds until retry (mirrors Retry-After header).
+                    type: integer
+                required:
+                  - code
+                  - error
+                  - status
+                additionalProperties: false
+        "503":
+          description: Database unavailable
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    enum:
+                      - unauthorized
+                      - invalid_token
+                      - invalid_grant
+                      - ip_mismatch
+                      - forbidden
+                      - scope_required
+                      - not_found
+                      - conflict
+                      - gone
+                      - payload_too_large
+                      - validation_failed
+                      - quota_exceeded
+                      - rate_limited
+                      - internal_error
+                      - bad_gateway
+                      - server_id_unavailable
+                      - dependency_unavailable
+                      - shutting_down
+                      - stream_limit
+                      - cap_unavailable
+                      - channel_offline
+                      - provider_auth_failed
+                      - provider_connection_limit
+                      - provider_unreachable
+                      - geo_blocked
+                      - no_video
+                      - encoder_failed
+                      - all_feeds_failed
+                      - upstream_stalled
+                      - ip_restricted
+                      - plugin_denied
+                      - prefetch_requires_current_session
+                      - route_retired
+                      - source_incompatible
+                      - transcode_not_allowed
+                    description: Stable, machine-parseable error code (switch on this).
+                    example: dependency_unavailable
+                  error:
+                    type: string
+                    description: Human-readable description — display only.
+                  status:
+                    type: integer
+                    description: HTTP status code, mirrored into the body.
+                    example: 503
+                  details:
+                    description: "Structured detail: field-level validation errors, quota info, or a freeform string."
+                    anyOf:
+                      - type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            message:
+                              type: string
+                            value: {}
+                          required:
+                            - field
+                            - message
+                          additionalProperties: false
+                      - type: object
+                        properties:
+                          bucket:
+                            type: string
+                          limit:
+                            type: integer
+                          used:
+                            type: integer
+                          remaining:
+                            type:
+                              - integer
+                              - "null"
+                        required:
+                          - bucket
+                          - limit
+                          - used
+                          - remaining
+                        additionalProperties: false
+                      - type: string
+                  requestId:
+                    description: Correlation ID, when available.
+                    type: string
+                  retryAfter:
+                    description: Seconds until retry (mirrors Retry-After header).
+                    type: integer
+                required:
+                  - code
+                  - error
+                  - status
+                additionalProperties: false
+  /api/v1/me/livetv-picks/dismissal:
+    put:
+      tags:
+        - Me
+      summary: Dismiss a Live TV pick
+      x-stability: beta
+      description: Stops suggesting one airing (the `titleKey` and `start` of a pick). Requires `FEATURE_LIVETV`.
+      security: *a2
+      x-required-grant: write
+      operationId: dismissMyLiveTvPick
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                titleKey:
+                  type: string
+                  minLength: 1
+                  maxLength: 300
+                start:
+                  type: string
+                  format: date-time
+                  pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
+              required:
+                - titleKey
+                - start
+              description: The airing to stop suggesting.
+      responses:
+        "204":
+          description: Dismissed
+        "401":
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    enum:
+                      - unauthorized
+                      - invalid_token
+                      - invalid_grant
+                      - ip_mismatch
+                      - forbidden
+                      - scope_required
+                      - not_found
+                      - conflict
+                      - gone
+                      - payload_too_large
+                      - validation_failed
+                      - quota_exceeded
+                      - rate_limited
+                      - internal_error
+                      - bad_gateway
+                      - server_id_unavailable
+                      - dependency_unavailable
+                      - shutting_down
+                      - stream_limit
+                      - cap_unavailable
+                      - channel_offline
+                      - provider_auth_failed
+                      - provider_connection_limit
+                      - provider_unreachable
+                      - geo_blocked
+                      - no_video
+                      - encoder_failed
+                      - all_feeds_failed
+                      - upstream_stalled
+                      - ip_restricted
+                      - plugin_denied
+                      - prefetch_requires_current_session
+                      - route_retired
+                      - source_incompatible
+                      - transcode_not_allowed
+                    description: Stable, machine-parseable error code (switch on this).
+                    example: unauthorized
+                  error:
+                    type: string
+                    description: Human-readable description — display only.
+                  status:
+                    type: integer
+                    description: HTTP status code, mirrored into the body.
+                    example: 401
+                  details:
+                    description: "Structured detail: field-level validation errors, quota info, or a freeform string."
+                    anyOf:
+                      - type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            message:
+                              type: string
+                            value: {}
+                          required:
+                            - field
+                            - message
+                          additionalProperties: false
+                      - type: object
+                        properties:
+                          bucket:
+                            type: string
+                          limit:
+                            type: integer
+                          used:
+                            type: integer
+                          remaining:
+                            type:
+                              - integer
+                              - "null"
+                        required:
+                          - bucket
+                          - limit
+                          - used
+                          - remaining
+                        additionalProperties: false
+                      - type: string
+                  requestId:
+                    description: Correlation ID, when available.
+                    type: string
+                  retryAfter:
+                    description: Seconds until retry (mirrors Retry-After header).
+                    type: integer
+                required:
+                  - code
+                  - error
+                  - status
+                additionalProperties: false
+        "404":
+          description: Live TV not enabled
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    enum:
+                      - unauthorized
+                      - invalid_token
+                      - invalid_grant
+                      - ip_mismatch
+                      - forbidden
+                      - scope_required
+                      - not_found
+                      - conflict
+                      - gone
+                      - payload_too_large
+                      - validation_failed
+                      - quota_exceeded
+                      - rate_limited
+                      - internal_error
+                      - bad_gateway
+                      - server_id_unavailable
+                      - dependency_unavailable
+                      - shutting_down
+                      - stream_limit
+                      - cap_unavailable
+                      - channel_offline
+                      - provider_auth_failed
+                      - provider_connection_limit
+                      - provider_unreachable
+                      - geo_blocked
+                      - no_video
+                      - encoder_failed
+                      - all_feeds_failed
+                      - upstream_stalled
+                      - ip_restricted
+                      - plugin_denied
+                      - prefetch_requires_current_session
+                      - route_retired
+                      - source_incompatible
+                      - transcode_not_allowed
+                    description: Stable, machine-parseable error code (switch on this).
+                    example: not_found
+                  error:
+                    type: string
+                    description: Human-readable description — display only.
+                  status:
+                    type: integer
+                    description: HTTP status code, mirrored into the body.
+                    example: 404
+                  details:
+                    description: "Structured detail: field-level validation errors, quota info, or a freeform string."
+                    anyOf:
+                      - type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            message:
+                              type: string
+                            value: {}
+                          required:
+                            - field
+                            - message
+                          additionalProperties: false
+                      - type: object
+                        properties:
+                          bucket:
+                            type: string
+                          limit:
+                            type: integer
+                          used:
+                            type: integer
+                          remaining:
+                            type:
+                              - integer
+                              - "null"
+                        required:
+                          - bucket
+                          - limit
+                          - used
+                          - remaining
+                        additionalProperties: false
+                      - type: string
+                  requestId:
+                    description: Correlation ID, when available.
+                    type: string
+                  retryAfter:
+                    description: Seconds until retry (mirrors Retry-After header).
+                    type: integer
+                required:
+                  - code
+                  - error
+                  - status
+                additionalProperties: false
+        "500":
+          description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    enum:
+                      - unauthorized
+                      - invalid_token
+                      - invalid_grant
+                      - ip_mismatch
+                      - forbidden
+                      - scope_required
+                      - not_found
+                      - conflict
+                      - gone
+                      - payload_too_large
+                      - validation_failed
+                      - quota_exceeded
+                      - rate_limited
+                      - internal_error
+                      - bad_gateway
+                      - server_id_unavailable
+                      - dependency_unavailable
+                      - shutting_down
+                      - stream_limit
+                      - cap_unavailable
+                      - channel_offline
+                      - provider_auth_failed
+                      - provider_connection_limit
+                      - provider_unreachable
+                      - geo_blocked
+                      - no_video
+                      - encoder_failed
+                      - all_feeds_failed
+                      - upstream_stalled
+                      - ip_restricted
+                      - plugin_denied
+                      - prefetch_requires_current_session
+                      - route_retired
+                      - source_incompatible
+                      - transcode_not_allowed
+                    description: Stable, machine-parseable error code (switch on this).
+                    example: internal_error
+                  error:
+                    type: string
+                    description: Human-readable description — display only.
+                  status:
+                    type: integer
+                    description: HTTP status code, mirrored into the body.
+                    example: 500
+                  details:
+                    description: "Structured detail: field-level validation errors, quota info, or a freeform string."
+                    anyOf:
+                      - type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            message:
+                              type: string
+                            value: {}
+                          required:
+                            - field
+                            - message
+                          additionalProperties: false
+                      - type: object
+                        properties:
+                          bucket:
+                            type: string
+                          limit:
+                            type: integer
+                          used:
+                            type: integer
+                          remaining:
+                            type:
+                              - integer
+                              - "null"
+                        required:
+                          - bucket
+                          - limit
+                          - used
+                          - remaining
+                        additionalProperties: false
+                      - type: string
+                  requestId:
+                    description: Correlation ID, when available.
+                    type: string
+                  retryAfter:
+                    description: Seconds until retry (mirrors Retry-After header).
+                    type: integer
+                required:
+                  - code
+                  - error
+                  - status
+                additionalProperties: false
+        "503":
+          description: Database unavailable
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    enum:
+                      - unauthorized
+                      - invalid_token
+                      - invalid_grant
+                      - ip_mismatch
+                      - forbidden
+                      - scope_required
+                      - not_found
+                      - conflict
+                      - gone
+                      - payload_too_large
+                      - validation_failed
+                      - quota_exceeded
+                      - rate_limited
+                      - internal_error
+                      - bad_gateway
+                      - server_id_unavailable
+                      - dependency_unavailable
+                      - shutting_down
+                      - stream_limit
+                      - cap_unavailable
+                      - channel_offline
+                      - provider_auth_failed
+                      - provider_connection_limit
+                      - provider_unreachable
+                      - geo_blocked
+                      - no_video
+                      - encoder_failed
+                      - all_feeds_failed
+                      - upstream_stalled
+                      - ip_restricted
+                      - plugin_denied
+                      - prefetch_requires_current_session
+                      - route_retired
+                      - source_incompatible
+                      - transcode_not_allowed
+                    description: Stable, machine-parseable error code (switch on this).
+                    example: dependency_unavailable
+                  error:
+                    type: string
+                    description: Human-readable description — display only.
+                  status:
+                    type: integer
+                    description: HTTP status code, mirrored into the body.
+                    example: 503
+                  details:
+                    description: "Structured detail: field-level validation errors, quota info, or a freeform string."
+                    anyOf:
+                      - type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            message:
+                              type: string
+                            value: {}
+                          required:
+                            - field
+                            - message
+                          additionalProperties: false
+                      - type: object
+                        properties:
+                          bucket:
+                            type: string
+                          limit:
+                            type: integer
+                          used:
+                            type: integer
+                          remaining:
+                            type:
+                              - integer
+                              - "null"
+                        required:
+                          - bucket
+                          - limit
+                          - used
+                          - remaining
+                        additionalProperties: false
+                      - type: string
+                  requestId:
+                    description: Correlation ID, when available.
+                    type: string
+                  retryAfter:
+                    description: Seconds until retry (mirrors Retry-After header).
+                    type: integer
+                required:
+                  - code
+                  - error
+                  - status
+                additionalProperties: false
   /api/v1/me/music/pinned-genres:
     get:
       tags:

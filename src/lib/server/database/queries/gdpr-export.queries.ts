@@ -92,6 +92,10 @@ export const EXPORT_TABLE_ALLOWLIST: ReadonlyArray<string> = [
     'arr_language_wishes',
     // Assistant knowledge settings: off switch, deleted lines (migration 16.478.0)
     'user_assistant_dossier',
+    // Live TV programmes watched, home-page picks and their dismissals (migration 16.480.0)
+    'livetv_programme_views',
+    'user_livetv_picks',
+    'user_livetv_pick_dismissals',
     // user_excluded_series and user_notification_dismissals were folded into
     // user_media_flags in migration 16.108.0 — they no longer exist as tables.
     // user_media_flags (already listed above) covers their data.
@@ -468,6 +472,13 @@ export async function collectUserExport(
 
         assistantDossierRows,
         assistantDossierCount,
+
+        liveTvProgrammeViewRows,
+        liveTvProgrammeViewCount,
+        liveTvPickRows,
+        liveTvPickCount,
+        liveTvPickDismissalRows,
+        liveTvPickDismissalCount,
 
         playSessionRows,
         playSessionCount,
@@ -1010,6 +1021,41 @@ export async function collectUserExport(
             { count: string }[]
         >`SELECT COUNT(*)::text AS count FROM user_assistant_dossier WHERE user_id = ${userId}::uuid`,
 
+        // livetv_programme_views — Live TV programmes the subject had on, snapshotted at
+        // watch time (migration 16.480.0; FK → users.id ON DELETE CASCADE)
+        sql<Record<string, unknown>[]>`
+            SELECT title, description, genres, programme_start, programme_end, channel_id,
+                   first_seen_at, last_seen_at
+            FROM livetv_programme_views WHERE user_id = ${userId}::uuid
+            ORDER BY programme_start DESC
+            LIMIT ${PER_TABLE_LIMIT}
+        `,
+        sql<
+            { count: string }[]
+        >`SELECT COUNT(*)::text AS count FROM livetv_programme_views WHERE user_id = ${userId}::uuid`,
+
+        // user_livetv_picks — home-page Live TV picks computed from the subject's viewing
+        sql<Record<string, unknown>[]>`
+            SELECT title, description, start_time, end_time, channel_ids, reason, reason_label,
+                   competition, home, away, score, computed_at
+            FROM user_livetv_picks WHERE user_id = ${userId}::uuid
+            ORDER BY start_time
+            LIMIT ${PER_TABLE_LIMIT}
+        `,
+        sql<
+            { count: string }[]
+        >`SELECT COUNT(*)::text AS count FROM user_livetv_picks WHERE user_id = ${userId}::uuid`,
+
+        // user_livetv_pick_dismissals — airings the subject marked "not interested"
+        sql<Record<string, unknown>[]>`
+            SELECT title_key, start_time, dismissed_at
+            FROM user_livetv_pick_dismissals WHERE user_id = ${userId}::uuid
+            LIMIT ${PER_TABLE_LIMIT}
+        `,
+        sql<
+            { count: string }[]
+        >`SELECT COUNT(*)::text AS count FROM user_livetv_pick_dismissals WHERE user_id = ${userId}::uuid`,
+
         // play_sessions — primary viewing session log (capped); FK → users.id ON DELETE CASCADE
         sql<Record<string, unknown>[]>`
             SELECT id, media_id, user_id, device_id, user_agent, client_name, client_version,
@@ -1449,6 +1495,15 @@ export async function collectUserExport(
         ),
         language_wishes: toSection(languageWishRows, countOf(languageWishCount)),
         assistant_dossier: toSection(assistantDossierRows, countOf(assistantDossierCount)),
+        livetv_programme_views: toSection(
+            liveTvProgrammeViewRows,
+            countOf(liveTvProgrammeViewCount),
+        ),
+        livetv_picks: toSection(liveTvPickRows, countOf(liveTvPickCount)),
+        livetv_pick_dismissals: toSection(
+            liveTvPickDismissalRows,
+            countOf(liveTvPickDismissalCount),
+        ),
 
         play_sessions: toSection(playSessionRows, countOf(playSessionCount)),
         watch_state_sync_log: toSection(watchStateSyncRows, countOf(watchStateSyncCount)),

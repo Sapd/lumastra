@@ -1013,6 +1013,10 @@ const NOT_MEDIA_ID_COLUMNS: Record<string, string> = {
     'admin_media_change_receipts.after_state':
         'Exact after-state comparison guard for Undo, never a catalog identity.',
     'jellyfin_file_inventory.generation': 'Claim fencing token, not a media identity.',
+    'livetv_programme_views.channel_id':
+        'Live TV feed (livetv_channels.id) the programme was watched on; no FK so the history survives a lineup re-import.',
+    'user_livetv_picks.channel_ids':
+        'Live TV feeds (livetv_channels.id) airing a precomputed pick; rewritten every hour.',
     // jellyfin_file_inventory.candidates JSON holds observations, never ownership or restore authority.
     'quarantine_dispositions.previous_warning':
         'Forensic warning row snapshot: media/file IDs inside its JSON are observations, never live ownership or catalog restore authority.',

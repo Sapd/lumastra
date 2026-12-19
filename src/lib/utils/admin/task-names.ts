@@ -71,6 +71,7 @@ const TASK_NAMES: Partial<Record<string, TaskNameMessage>> = {
     'artwork-reaper': m.admin_task_name_artwork_reaper,
     'problem-derive': m.admin_task_name_problem_derive,
     'cache-cleanup': m.admin_task_name_cache_cleanup,
+    'livetv-picks': m.admin_task_name_livetv_picks,
     'database-cleanup': m.admin_task_name_database_cleanup,
     'library-storage-snapshot': m.admin_task_name_library_storage_snapshot,
     'health-invariants': m.admin_task_name_health_invariants,

@@ -321,6 +321,11 @@ export function createLiveTvSessionService(): LiveTvSessionService {
             if (!client) return;
             const current = await client.get(playbackPointer(entry.viewerKey));
             if (String(current ?? '') !== entry.sessionId) return;
+            // Every heartbeat path ends here: remember the programme on now
+            // (throttled per session, never throws) for the home-page picks.
+            void import('./livetv-picks/livetv-picks.service.js')
+                .then((picks) => picks.noteLiveProgrammeView(entry))
+                .catch(() => {});
             await Promise.all([
                 client.expire(playbackKey(entry.sessionId), sessionTtl()),
                 client.expire(playbackPointer(entry.viewerKey), sessionTtl()),

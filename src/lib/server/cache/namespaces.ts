@@ -781,6 +781,21 @@ export const CACHE_NAMESPACES = {
     },
 
     /**
+     * Per-user Live TV picks for the home page ("on now / soon, for you").
+     * The rows are precomputed hourly by the livetv-picks task; this caches
+     * the per-user read for a few minutes. Keys are `v1:home:<surface>` with
+     * the cacheManager userId scope; a dismissal deletes the entry. Channel
+     * visibility is checked in the read query, so a channel hidden since is
+     * gone within the TTL.
+     */
+    liveTvPicks: {
+        name: 'livetv-picks-v1',
+        l1TTL: 60 * 1000, // 1 minute
+        l2TTL: 3 * 60 * 1000, // 3 minutes
+        description: 'Per-user Live TV picks for the home page',
+    },
+
+    /**
      * "What's On Now" carousel data for home page
      * Short TTL - programs change frequently, "time remaining" must stay fresh
      */

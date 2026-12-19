@@ -193,6 +193,11 @@ export const SYNC_IGNORED_TABLES: Readonly<Record<string, string>> = {
     user_widget_order: 'Outside the library sync projection: user widget order.',
     arr_language_wishes:
         'Outside the library sync projection: per-title language wishes of requests (admin *arr tools).',
+    livetv_programme_views:
+        'Outside the library sync projection: Live TV programmes a user watched (home-page picks input).',
+    user_livetv_picks: 'Outside the library sync projection: precomputed home-page Live TV picks.',
+    user_livetv_pick_dismissals:
+        'Outside the library sync projection: dismissed home-page Live TV picks.',
     user_assistant_dossier:
         'Outside the library sync projection: assistant knowledge settings (off switch, deleted lines).',
     user_year_in_review_dismissals:

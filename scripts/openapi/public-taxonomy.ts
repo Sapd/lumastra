@@ -141,6 +141,8 @@ export const PUBLIC_TAXONOMY: TaxonomyGroup[] = [
                     'GET /me/stats': 'getMyStats',
                     'GET /me/year-in-review': 'getMyYearInReview',
                     'PUT /me/year-in-review/dismissal': 'dismissMyYearInReview',
+                    'GET /me/livetv-picks': 'getMyLiveTvPicks',
+                    'PUT /me/livetv-picks/dismissal': 'dismissMyLiveTvPick',
                     'GET /me/privacy': 'getMyPrivacy',
                     'PATCH /me/privacy': 'updateMyPrivacy',
                     'GET /me/resume-handoff': 'getMyResumeHandoff',

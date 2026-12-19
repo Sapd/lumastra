@@ -1869,6 +1869,8 @@
 /api/me/assistant-knowledge GET user  <- /api/me/**
 /api/me/assistant-knowledge PATCH user  <- /api/me/**
 /api/me/downloads/slots GET user  <- /api/me/**
+/api/me/livetv-picks GET user  <- /api/me/**
+/api/me/livetv-picks/dismissal PUT user  <- /api/me/**
 /api/me/manual-runs GET user  <- /api/me/**
 /api/me/music/pinned-genres DELETE user  <- /api/me/**
 /api/me/music/pinned-genres GET user  <- /api/me/**
@@ -2644,6 +2646,8 @@
 /api/v1/me/links/[provider] DELETE user  <- /api/v1/me/**
 /api/v1/me/links/[provider] GET user  <- /api/v1/me/**
 /api/v1/me/links/[provider]/authorize POST user  <- /api/v1/me/**
+/api/v1/me/livetv-picks GET user  <- /api/v1/me/**
+/api/v1/me/livetv-picks/dismissal PUT user  <- /api/v1/me/**
 /api/v1/me/music/pinned-genres GET user  <- /api/v1/me/**
 /api/v1/me/music/pinned-genres POST user  <- /api/v1/me/**
 /api/v1/me/music/pinned-genres/[genre] DELETE user  <- /api/v1/me/**
