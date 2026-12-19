@@ -386,6 +386,15 @@ describe('a turn the user did not type (suggestion chip)', () => {
 });
 
 describe('UI blocks', () => {
+    const followupsTool = {
+        name: 'suggest_followups',
+        description: 'fake',
+        argsSchema: z.object({}),
+        execute: async () => ({
+            summaryForModel: '{"ok":true}',
+            ui: [{ type: 'followups' as const, chips: ['Something with boats?'] }],
+        }),
+    };
     const cardsTool = {
         name: 'show_cards',
         description: 'fake',
@@ -430,9 +439,46 @@ describe('UI blocks', () => {
             { message: 'recommend something' },
             { user, sql: {} as never, uiCapable: true },
         );
-        expect(result.uiBlocks).toHaveLength(1);
-        expect(result.uiBlocks[0].type).toBe('cards');
+        // The cards, then buttons about this answer (the model proposed none).
+        expect(result.uiBlocks.map((b) => b.type)).toEqual(['cards', 'followups']);
         expect(result.recommendedMovies.map((m) => m.title)).toEqual(['Chosen One', 'Chosen Two']);
+    });
+
+    it('rewrites a "Here are 8 picks" count to the cards that are shown', async () => {
+        buildAssistantTools.mockImplementation((_opts: unknown) => [cardsTool] as never);
+        createChat
+            .mockResolvedValueOnce({
+                ...answer(''),
+                toolCalls: [{ id: 'c1', name: 'show_cards', argumentsJson: '{}' }],
+            })
+            .mockResolvedValueOnce(answer('Here are 8 cosy picks for tonight.'));
+        const result = await runAssistant(
+            { message: 'recommend something' },
+            { user, sql: {} as never, uiCapable: true },
+        );
+        expect(result.recommendedMovies).toHaveLength(2);
+        expect(result.text).toBe('Here are 2 cosy picks for tonight.');
+    });
+
+    it('keeps the follow-ups the model proposed instead of deriving its own', async () => {
+        buildAssistantTools.mockImplementation(
+            (_opts: unknown) => [cardsTool, followupsTool] as never,
+        );
+        createChat
+            .mockResolvedValueOnce({
+                ...answer(''),
+                toolCalls: [
+                    { id: 'c1', name: 'show_cards', argumentsJson: '{}' },
+                    { id: 'c2', name: 'suggest_followups', argumentsJson: '{}' },
+                ],
+            })
+            .mockResolvedValueOnce(answer('here you go'));
+        const result = await runAssistant(
+            { message: 'recommend something' },
+            { user, sql: {} as never, uiCapable: true },
+        );
+        const followups = result.uiBlocks.filter((b) => b.type === 'followups');
+        expect(followups).toEqual([{ type: 'followups', chips: ['Something with boats?'] }]);
     });
 
     it('has no blocks for a plain answer', async () => {

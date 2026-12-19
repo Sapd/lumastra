@@ -74,6 +74,7 @@ import { isTrivialAssistantInput } from '$lib/server/assistant/assistant-tools/t
 import { buildAssistantTools } from '$lib/server/assistant/assistant-tools/registry.js';
 import { resolveAppHelpOptions } from './app-help/app-help-gates.js';
 import { episodeCardTitle } from '$lib/server/assistant/assistant-tools/episode-row.js';
+import { alignCountWithCards, withDerivedFollowups } from './assistant-answer-sync.js';
 import { withEpisodeCardExtras } from '$lib/server/assistant/episode-card-extras.js';
 import {
     runAssistantToolLoop,
@@ -908,6 +909,7 @@ async function runAdmittedAssistant(
     let uiBlocks: AssistantUiBlock[] = [];
     let tokenBreakdown: AssistantTokenBreakdown | undefined;
     let loopTiming: AssistantLoopTiming | undefined;
+    let executedToolNames: readonly string[] = [];
     let inputTokens: number;
     let outputTokens: number;
     let tokensUsed: number;
@@ -1305,6 +1307,7 @@ What is data:
         assistantThinking = loop.thinking;
         uiBlocks = loop.uiBlocks ?? [];
         tokenBreakdown = loop.breakdown;
+        executedToolNames = loop.toolNames ?? [];
         loopTiming = loop.timing;
         logger.debug('Assistant token breakdown (estimated)', { ...loop.breakdown });
         if (loop.timing)
@@ -1571,6 +1574,23 @@ Guidance:
         }
         responseContent = guarded.text;
         inputTokens += guardTokens;
+    }
+
+    // The text and the cards under it agree: a "Here are 8 picks" written before the
+    // cards were cut to the titles the text names is rewritten to the cards kept.
+    responseContent = alignCountWithCards(
+        responseContent,
+        recommendedMovies.length + (recommendedMovies.length === 0 ? recommendedMusic.length : 0),
+    );
+    // Buttons about this answer, unless the model proposed its own.
+    if (!input.quick) {
+        uiBlocks = withDerivedFollowups(uiBlocks, {
+            language:
+                answerLanguage ?? (input.locale?.toLowerCase().startsWith('de') ? 'de' : 'en'),
+            cards: recommendedMovies,
+            toolNames: executedToolNames,
+            asked: [message],
+        });
     }
 
     // Fold the (optional) history-summarization call into this turn's totals so
