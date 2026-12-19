@@ -10,6 +10,8 @@ import {
     drillKey,
     episodeAsResult,
     episodeMatches,
+    episodeProgress,
+    nextUpEpisodeId,
     nextUpEpisodeIndex,
     nextUpSeasonIndex,
     orderSeasons,
@@ -38,6 +40,7 @@ const episode = (number: number, extra: Partial<DrillEpisode> = {}): DrillEpisod
     durationMs: 45 * 60000,
     watched: false,
     playable: true,
+    progress: 0,
     item: {
         id: `e${number}`,
         type: 'episode',
@@ -46,6 +49,42 @@ const episode = (number: number, extra: Partial<DrillEpisode> = {}): DrillEpisod
         images: {},
     } as SearchResultItem,
     ...extra,
+});
+
+describe('episode progress and the episode that stands out', () => {
+    const withProgress = (progress: Record<string, unknown> | undefined) =>
+        ({
+            id: 'e',
+            type: 'episode',
+            ids: {},
+            title: 'x',
+            images: {},
+            progress,
+        }) as SearchResultItem;
+
+    it('counts only an episode that is started and not finished', () => {
+        expect(episodeProgress(withProgress(undefined))).toBe(0);
+        expect(episodeProgress(withProgress({ fraction: 0.4, finished: false }))).toBe(0.4);
+        expect(episodeProgress(withProgress({ fraction: 1, finished: true }))).toBe(0);
+        expect(episodeProgress(withProgress({ fraction: 0.005, finished: false }))).toBe(0);
+        expect(
+            episodeProgress(
+                withProgress({
+                    fraction: null,
+                    positionMs: 600000,
+                    durationMs: 2400000,
+                    finished: false,
+                }),
+            ),
+        ).toBe(0.25);
+    });
+
+    it('picks the first unwatched playable episode, none when all are watched', () => {
+        const list = [episode(1, { watched: true }), episode(2, { playable: false }), episode(3)];
+        expect(nextUpEpisodeId(list)).toBe('e3');
+        expect(nextUpEpisodeId([episode(1, { watched: true })])).toBeNull();
+        expect(nextUpEpisodeId([episode(1, { playable: false })])).toBe('e1');
+    });
 });
 
 describe('season order and next up', () => {

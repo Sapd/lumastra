@@ -29,8 +29,32 @@ export interface DrillEpisode {
     watched: boolean;
     /** Has a file: can be played from the list. */
     playable: boolean;
+    /** Share watched so far, 0..1: above 0 only for an episode in progress (not finished). */
+    progress: number;
     /** The episode as a search row, so it opens and plays like any other. */
     item: SearchResultItem;
+}
+
+/** Below this an episode counts as not started (a few seconds of a skipped intro). */
+export const DRILL_STARTED_MIN = 0.02;
+
+/** The in-progress share of an episode: 0 when finished, untouched or barely started. */
+export function episodeProgress(item: SearchResultItem): number {
+    const progress = item.progress;
+    if (!progress || progress.finished) return 0;
+    const fraction =
+        progress.fraction ??
+        (progress.positionMs != null && progress.durationMs
+            ? progress.positionMs / progress.durationMs
+            : 0);
+    return fraction >= DRILL_STARTED_MIN ? Math.min(1, fraction) : 0;
+}
+
+/** The id of the episode that stands out: the first unwatched one that can be played, else the first unwatched; null when all are watched. */
+export function nextUpEpisodeId(episodes: readonly DrillEpisode[]): string | null {
+    const open = episodes.find((episode) => !episode.watched && episode.playable);
+    const any = open ?? episodes.find((episode) => !episode.watched);
+    return any?.id ?? null;
 }
 
 /** Season order: 1, 2, 3 … with specials (season 0) last. */

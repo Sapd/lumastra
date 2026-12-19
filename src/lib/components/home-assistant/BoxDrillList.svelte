@@ -16,6 +16,10 @@
     import type { SearchResultItem } from '$lib/api/content';
     import type { DrillEpisode, DrillSeason } from './box-drill';
     import { DRILL_ID, drillOptionId, type BoxDrill } from './box-drill.svelte.js';
+    import { nextUpEpisodeId } from './box-drill';
+    import { episodeStill } from './box-result-poster';
+    import { getCategoryIcon } from '$lib/constants/search-categories';
+    import ResultPoster from './ResultPoster.svelte';
 
     interface Props {
         drill: BoxDrill;
@@ -36,6 +40,9 @@
         count === 1 ? m.home_drill_episodes_one() : m.home_drill_episodes_many({ count });
     const asSeason = (row: DrillSeason | DrillEpisode): DrillSeason => row as DrillSeason;
     const asEpisode = (row: DrillSeason | DrillEpisode): DrillEpisode => row as DrillEpisode;
+    // Over ALL episodes of the season, not the ones the typed filter leaves.
+    const nextUpId = $derived(nextUpEpisodeId(drill.episodes));
+    const episodeIcon = getCategoryIcon('episode');
 </script>
 
 <div class="drill" data-testid="home-assistant-drill">
@@ -51,11 +58,14 @@
         tabindex="-1"
         data-testid="home-assistant-drill-back"
         aria-label={m.home_drill_back_to({ title: drill.series?.title ?? '' })}
+        title={m.home_drill_back()}
         onclick={onback}>
-        <Icon src={ChevronLeft} class="h-4 w-4 shrink-0" aria-hidden="true" />
+        <Icon src={ChevronLeft} class="h-5 w-5 shrink-0" aria-hidden="true" />
         <span class="crumb-text" data-testid="home-assistant-drill-crumb">
             {drill.series?.title}{#if drill.level === 'episodes' && drill.season}
-                <span class="crumb-sep" aria-hidden="true"> / </span>{seasonName(drill.season)}{/if}
+                <span class="crumb-sep" aria-hidden="true"> / </span><span class="crumb-level">
+                    {seasonName(drill.season)}
+                </span>{/if}
         </span>
     </button>
 
@@ -117,6 +127,9 @@
                     </li>
                 {:else}
                     {@const episode = asEpisode(row)}
+                    {@const still = episodeStill(episode.item)}
+                    {@const isNext = episode.id === nextUpId}
+                    {@const percent = Math.round(episode.progress * 100)}
                     <!-- svelte-ignore a11y_click_events_have_key_events -->
                     <li
                         id={drillOptionId('episodes', index)}
@@ -129,14 +142,52 @@
                         class="row"
                         class:active={index === drill.active}
                         class:dim={!episode.playable}
+                        class:next-up={isNext}
                         data-testid="home-assistant-drill-episode"
+                        data-next-up={isNext}
                         onclick={() => onopen(episode.item)}>
-                        <span class="code tabular-nums">E{episode.number}</span>
+                        <span class="still-wrap">
+                            <ResultPoster
+                                class="still"
+                                src={still.src}
+                                color={still.color}
+                                tint="text-surface-400"
+                                icon={episodeIcon} />
+                            {#if episode.watched}
+                                <span class="watched" data-testid="home-assistant-drill-watched">
+                                    <Icon src={Check} class="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span class="sr-only">{m.home_drill_watched_episode()}</span>
+                                </span>
+                            {/if}
+                            {#if episode.progress > 0}
+                                <span
+                                    class="still-bar"
+                                    role="img"
+                                    aria-label={m.home_drill_percent_watched({ percent })}
+                                    data-testid="home-assistant-drill-episode-progress">
+                                    <span class="still-bar-fill" style:width="{percent}%"></span>
+                                </span>
+                            {/if}
+                        </span>
                         <span class="min-w-0 flex-1">
                             <span class="row-title block truncate font-medium">
+                                <span class="code tabular-nums">E{episode.number}</span>
                                 {episode.title}
                             </span>
                             <span class="meta">
+                                {#if episode.progress > 0}
+                                    <span
+                                        class="badge badge-next"
+                                        data-testid="home-assistant-drill-continue">
+                                        {m.home_drill_continue()}
+                                    </span>
+                                {:else if isNext}
+                                    <span
+                                        class="badge badge-next"
+                                        data-testid="home-assistant-drill-next-up">
+                                        {m.home_drill_next_up()}
+                                    </span>
+                                {/if}
                                 {#if episode.durationMs}
                                     <span class="tabular-nums">
                                         {m.modal_extras_runtime_min({
@@ -152,12 +203,6 @@
                                 {/if}
                             </span>
                         </span>
-                        {#if episode.watched}
-                            <span class="watched" data-testid="home-assistant-drill-watched">
-                                <Icon src={Check} class="h-4 w-4" aria-hidden="true" />
-                                <span class="sr-only">{m.home_drill_watched_episode()}</span>
-                            </span>
-                        {/if}
                         {#if episode.playable}
                             <button
                                 type="button"
@@ -207,21 +252,30 @@
         gap: 0.5rem;
     }
 
+    /* The way back, and the biggest thing in the drill: a pill, not a caption. */
     .crumb {
         display: flex;
         align-items: center;
         gap: 0.25rem;
         align-self: flex-start;
-        min-height: 2.25rem;
+        min-height: 2.5rem;
         max-width: 100%;
-        padding: 0 0.5rem 0 0.25rem;
-        border-radius: 0.5rem;
-        font-size: 0.8125rem;
-        color: var(--color-primary-300);
+        padding: 0 0.875rem 0 0.375rem;
+        border-radius: 9999px;
+        border: 1px solid rgb(129 140 248 / 0.3);
+        background: rgb(99 102 241 / 0.1);
+        font-size: 1rem;
+        font-weight: 600;
+        color: var(--color-primary-200);
+        transition: background-color 150ms ease;
     }
 
     .crumb:hover {
-        background: rgb(255 255 255 / 0.05);
+        background: rgb(99 102 241 / 0.2);
+    }
+
+    .crumb-level {
+        color: white;
     }
 
     .crumb-text {
@@ -272,10 +326,49 @@
     }
 
     .code {
-        flex: none;
-        min-width: 2.25rem;
+        margin-right: 0.25rem;
         font-size: 0.8125rem;
+        font-weight: 400;
         color: var(--color-surface-300);
+    }
+
+    /* A 16:9 still; the slot is reserved before the picture arrives. */
+    .still-wrap {
+        position: relative;
+        flex: none;
+        width: 7.5rem;
+    }
+
+    .still-wrap :global(.still) {
+        width: 100%;
+        aspect-ratio: 16 / 9;
+    }
+
+    .still-bar {
+        position: absolute;
+        inset: auto 0 0 0;
+        height: 0.25rem;
+        background: rgb(0 0 0 / 0.55);
+        border-radius: 0 0 0.375rem 0.375rem;
+        overflow: hidden;
+    }
+
+    .still-bar-fill {
+        display: block;
+        height: 100%;
+        background: rgb(129 140 248);
+    }
+
+    /* Next up: the row the eye should land on. */
+    .row.next-up:not(.active) {
+        border-color: rgb(129 140 248 / 0.3);
+        background: rgb(99 102 241 / 0.07);
+    }
+
+    .badge-next {
+        background: rgb(99 102 241 / 0.25);
+        color: var(--color-primary-200);
+        font-weight: 600;
     }
 
     .meta {
@@ -310,9 +403,17 @@
     }
 
     .watched {
+        position: absolute;
+        top: 0.25rem;
+        right: 0.25rem;
         display: flex;
-        flex: none;
-        color: rgb(134 239 172);
+        align-items: center;
+        justify-content: center;
+        width: 1.25rem;
+        height: 1.25rem;
+        border-radius: 9999px;
+        background: rgb(22 101 52 / 0.9);
+        color: rgb(187 247 208);
     }
 
     .play {
@@ -369,6 +470,10 @@
     }
 
     @media (min-width: 1440px) {
+        .still-wrap {
+            width: 9rem;
+        }
+
         .row-title {
             font-size: 1.0625rem;
         }
@@ -379,7 +484,8 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .row {
+        .row,
+        .crumb {
             transition: none;
         }
 

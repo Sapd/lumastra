@@ -20,6 +20,7 @@ import {
     commonPrefix,
     drillFilterText,
     episodeAsResult,
+    episodeProgress,
     episodeMatches,
     nextUpEpisodeIndex,
     nextUpSeasonIndex,
@@ -310,6 +311,7 @@ export class BoxDrill {
                 title: episode.title,
                 durationMs: episode.durationMs,
                 watched: episode.progress?.finished === true,
+                progress: episodeProgress(item),
                 playable:
                     episode.availability?.hasFile ?? episode.availability?.isAvailable ?? false,
                 item,
