@@ -5,10 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import type postgres from 'postgres';
 import { getTestDb, closeTestDb } from '../../../../../tests/integration/setup/test-database.js';
-import {
-    truncateTables,
-    TEST_TABLES,
-} from '../../../../../tests/integration/helpers/cleanup.js';
+import { truncateTables, TEST_TABLES } from '../../../../../tests/integration/helpers/cleanup.js';
 import { ensureTestUser } from '../../../../../tests/integration/fixtures/user.fixtures.js';
 import { toUserId } from '$lib/shared/user-id.js';
 import type { UserContext } from '$lib/server/types.js';
@@ -225,6 +222,8 @@ async function item(
 beforeAll(async () => {
     sql = getTestDb();
     vi.spyOn(config, 'SHOW_UNAVAILABLE_MEDIA', 'get').mockReturnValue(false);
+    // The homepage list-row endpoint answers 404 unless the box is on; its gating stays as it is.
+    vi.spyOn(config, 'FEATURE_HOME_ASSISTANT', 'get').mockReturnValue(true);
     // Known local TMDB identities need the provider enabled; no provider fetch
     // is involved in the DB-backed similarity lookup.
     vi.spyOn(tmdbApi, 'isAvailable').mockReturnValue(true);
@@ -239,6 +238,7 @@ beforeAll(async () => {
         'aiRecommendations',
         'musicAlchemy',
         'holidays',
+        'aiAssistant',
     ] as const)
         vi.spyOn(features, feature, 'get').mockReturnValue(true);
     await truncateTables(sql, [

@@ -92,6 +92,10 @@ export const surfaces: Surface[] = [
     surface('api/v1/audiobooks', ['audiobook']),
     surface('api/v1/lists/[id]', ['movie'], { $id: 'trending-movies' }),
     surface('api/lists/[list_id]', ['movie'], { $list_id: 'trending-movies' }),
+    // The homepage box's list row: a curated group (trending-movies + trending-shows) as poster tiles.
+    surface('api/(modules)/assistant/home/list-row/[groupId]', ['movie', 'tv'], {
+        $groupId: 'trending',
+    }),
     surface('api/me/series-follows', ['tv']),
     surface('api/user/series', ['tv']),
     surface('api/v1/music/downloads/candidates', ['track'], { lane: 'rotation', want: '50' }),
