@@ -203,6 +203,24 @@ describe('loadHomeAssistant: chips', () => {
         expect(second!.tiles).toEqual([tile]);
     });
 
+    it('rebuilds an entry written before the poster tiles existed', async () => {
+        store.set(KEY, {
+            chips: [{ kind: 'history', template: 'continue', title: 'The Long Harbour' }],
+            fingerprint: 'series-1',
+        });
+        const data = await loadHomeAssistant({ user, sql });
+        // The old entry still serves this render, and a rebuild starts.
+        expect(data!.chips[0]).toMatchObject({ title: 'The Long Harbour' });
+        expect(data!.tiles).toEqual([]);
+        expect(buildHistoryChipsAndTiles).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not rebuild an entry that has its tiles', async () => {
+        store.set(KEY, { chips: [], tiles: [], fingerprint: 'series-1' });
+        await loadHomeAssistant({ user, sql });
+        expect(buildHistoryChipsAndTiles).not.toHaveBeenCalled();
+    });
+
     it('hands the client a stable per-user seed and keeps the time of day out of the cache', async () => {
         const a = await loadHomeAssistant({ user, sql });
         const b = await loadHomeAssistant({ user, sql });
@@ -231,6 +249,7 @@ describe('loadHomeAssistant: chips', () => {
     it('puts cached AI chips after the history chips and schedules a refresh without waiting', async () => {
         store.set(KEY_DE, {
             chips: [{ kind: 'history', template: 'similar', title: 'Glass Orchard' }],
+            tiles: [],
             fingerprint: 'series-7',
         });
         getCachedAiChips.mockResolvedValue(['A short film tonight']);
@@ -251,6 +270,7 @@ describe('loadHomeAssistant: chips', () => {
         state.aiChips = false;
         store.set(KEY, {
             chips: [{ kind: 'history', template: 'similar', title: 'Glass Orchard' }],
+            tiles: [],
             fingerprint: 'series-7',
         });
         getCachedAiChips.mockResolvedValue(['A short film tonight']);

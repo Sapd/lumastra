@@ -128,7 +128,11 @@ export async function loadHomeAssistant(
             .for(CACHE_NAMESPACES.assistantHomeChips)
             .get<CachedHistoryChips>(key, String(user.userId))
             .catch(() => null);
-        if (!cached) refreshHistoryChips(key, { sql, user, accessCtx, locale });
+        // An entry written before the poster tiles existed has none: rebuild it
+        // now rather than show the modal without its row for up to 15 minutes.
+        if (!cached || cached.tiles === undefined) {
+            refreshHistoryChips(key, { sql, user, accessCtx, locale });
+        }
 
         // AI-written chips are an opt-in of their own: they cost model calls
         // that no user budget accounts for.
