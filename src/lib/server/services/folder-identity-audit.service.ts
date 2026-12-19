@@ -324,7 +324,10 @@ async function auditRow(
             await recordConflict(sql, row, target, holder.id);
             return mark('conflict-other-has-files');
         }
-        if (ctx.dryRun) return 'would-merge';
+        if (ctx.dryRun) {
+            logDryRun('would-merge', row, target, holder.id);
+            return 'would-merge';
+        }
         // Merging deletes a row; a scan in flight could re-create it. Wait for
         // the next run.
         if (await hasActiveLibraryScan(sql)) {
@@ -338,12 +341,34 @@ async function auditRow(
         return mergeTwin(sql, row, target, holder.id);
     }
 
-    if (ctx.dryRun) return 'would-replace';
+    if (ctx.dryRun) {
+        logDryRun('would-replace', row, target);
+        return 'would-replace';
+    }
     await ctx.beforeWrite?.();
     const outcome = await replaceId(sql, row, target);
     return outcome === 'replaced'
         ? mark(outcome, signatureOf(row, tags, { id: target, source: FOLDER_ID_AUDIT_SOURCE }))
         : outcome;
+}
+
+/** A dry run names what it would change, so a run can be checked before it writes. */
+function logDryRun(
+    outcome: 'would-merge' | 'would-replace',
+    row: FolderIdentityAuditRow,
+    target: string,
+    twinId?: string,
+): void {
+    logger.info('Folder identity audit dry run', {
+        outcome,
+        mediaId: row.id,
+        title: row.title,
+        mediaType: row.media_type,
+        fromTmdb: row.tmdb_id,
+        toTmdb: target,
+        folder: row.folders[0]?.top,
+        ...(twinId ? { twinId } : {}),
+    });
 }
 
 async function resolveTarget(
