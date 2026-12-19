@@ -350,13 +350,18 @@ describe('loadCuratedListCards', () => {
         expect(cards.map((c) => c.title)).toEqual(['Film 1']);
     });
 
-    it('reads only the -all list of a stem that has one', async () => {
+    it('reads every list of a stem, an -all list too, and shows a title once', async () => {
+        // An "-all" id can hold shows only: its movies come from the movies list.
         listItems.mockImplementation(async (id: string) =>
-            id === 'lantern-all' ? [item(id, 1, 'movie'), item(id, 2, 'tv')] : [],
+            id === 'lantern-all'
+                ? [item(id, 2, 'tv'), item(id, 1, 'movie')]
+                : id === 'lantern-movies'
+                  ? [item(id, 1, 'movie')]
+                  : [],
         );
         const cards = await load(user, access, 'lantern');
         expect(cards.map((c) => c.title)).toEqual(['Film 1', 'Series 2']);
-        expect(listItems.mock.calls.map((c) => c[0])).toEqual(['lantern-all']);
+        expect(new Set(listItems.mock.calls.map((c) => c[0]))).toContain('lantern-movies');
     });
 });
 

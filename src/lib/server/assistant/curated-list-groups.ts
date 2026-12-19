@@ -81,8 +81,8 @@ function groupLabel(id: string, lists: readonly CuratedGroupList[]): string {
 /**
  * The groups of `defs`, in the order their first list appears. A suffix makes a
  * stem only when at least two lists share that stem; a lone `<x>-movies` is a
- * group of its own with its full list id. A stem with an `-all` list keeps its
- * movies and shows lists too (see {@link groupSourceListIds}). Group ids are
+ * group of its own with its full list id. Every list of a group is read (see
+ * {@link groupSourceListIds}). Group ids are
  * unique.
  */
 export function groupCuratedLists(defs: readonly CuratedListDef[]): CuratedGroup[] {
@@ -122,10 +122,14 @@ export function groupCuratedLists(defs: readonly CuratedListDef[]): CuratedGroup
     });
 }
 
-/** The lists a group's titles come from: its `-all` list when it has one, else all of them. */
+/**
+ * The lists a group's titles come from: all of them. An `-all` id says nothing
+ * reliable about what a list holds (one was renamed to a shows-only list and
+ * kept its id), so none is read alone; the cards are deduplicated and
+ * interleaved by their own media type.
+ */
 export function groupSourceListIds(group: CuratedGroup): string[] {
-    const all = group.lists.find((list) => list.kind === 'all');
-    return all ? [all.id] : group.lists.map((list) => list.id);
+    return group.lists.map((list) => list.id);
 }
 
 /** The group a model or a person means: by group id, label, list id or list name. */

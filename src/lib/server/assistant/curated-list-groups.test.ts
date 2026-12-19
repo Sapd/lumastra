@@ -106,10 +106,14 @@ describe('group ids are unique', () => {
 
 describe('groupSourceListIds', () => {
     const groups = groupCuratedLists(DEFS);
-    it('prefers the -all list of a stem', () => {
-        expect(groupSourceListIds(groups[1])).toEqual(['lantern-all']);
+    it('reads every list of a stem, an -all list too (its id says nothing about its content)', () => {
+        expect(groupSourceListIds(groups[1])).toEqual([
+            'lantern-movies',
+            'lantern-shows',
+            'lantern-all',
+        ]);
     });
-    it('otherwise uses every list of the group', () => {
+    it('uses every list of the group', () => {
         expect(groupSourceListIds(groups[0])).toEqual(['harbour-movies', 'harbour-shows']);
     });
 });
