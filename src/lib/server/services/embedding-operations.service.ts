@@ -22,6 +22,7 @@ import type { MediaEmbedding } from '../database/connection.js';
 import { CatalogService } from './catalog.service.js';
 import { MediaLifecycleService } from './media-lifecycle.service.js';
 import { Logger } from '../utils/logger.js';
+import { normalizeGenreIds } from '../utils/genre-ids.js';
 import { parseEmbedding as parseEmbeddingVector } from '../utils/embedding-utils.js';
 import * as EmbeddingQueries from '../database/queries/embedding-operations.queries.js';
 import { upsertProviderMetadataUnlessLocked } from '../database/queries/media-upsert.js';
@@ -376,7 +377,7 @@ export class EmbeddingOperationsService {
             title: item.title,
             original_title: item.original_title as string | undefined,
             overview: meta.overview as string | undefined,
-            genres: (meta.genres as number[]) || [],
+            genres: normalizeGenreIds(meta.genres),
             release_date: undefined, // Stored as year now
             release_year: item.year ?? undefined,
             vote_average: meta.popularity as number | undefined,
@@ -528,7 +529,7 @@ export class EmbeddingOperationsService {
                 title: item.title,
                 original_title: item.original_title as string | undefined,
                 overview: meta.overview as string | undefined,
-                genres: (meta.genres as number[]) || [],
+                genres: normalizeGenreIds(meta.genres),
                 release_date: undefined,
                 release_year: item.year ?? undefined,
                 vote_average: meta.popularity as number | undefined,

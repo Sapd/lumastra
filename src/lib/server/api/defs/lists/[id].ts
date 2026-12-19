@@ -48,6 +48,7 @@ import { filterAccessibleMediaIds } from '$lib/server/utils/media-access-batch.j
 import { restrictedAccess } from '$lib/server/database/queries/builders/media-access-boundary.js';
 import { toPublicMediaType } from '$lib/shared/media-type-domain';
 import { TMDB_GENRE_MAP } from '$lib/constants/genres.js';
+import { normalizeGenreIds } from '$lib/server/utils/genre-ids.js';
 import { UUID_RE } from '$lib/utils/id-patterns.js';
 import type { CachedListItem } from '$lib/server/ai/list-sync.js';
 import type { MediaEmbedding } from '$lib/server/database/connection.js';
@@ -405,7 +406,7 @@ export const def = defineEndpoint({
                         // to `z.array(string) | z.array(number)` to accommodate
                         // the raw ids, which masked the mismatch rather than
                         // fixing it; clients were getting [28, 878] to render.
-                        genres: (metadata?.genres ?? []).map((g) => TMDB_GENRE_MAP[g] ?? String(g)),
+                        genres: normalizeGenreIds(metadata?.genres).map((g) => TMDB_GENRE_MAP[g] ?? String(g)),
                         // `item.score` is mdblist_score, stored 0-100
                         // (list-sync.ts:432) — this field is documented 0-10, so
                         // scale it rather than shipping e.g. 85 as a "rating".
