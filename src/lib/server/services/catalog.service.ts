@@ -1310,45 +1310,43 @@ export class CatalogService {
                     provider,
                 });
             }
-            if (externalId.source !== 'manual') {
-                // An operator's id is never replaced by an automated writer, however
-                // old it is (the convergence window below only protects fresh rows).
-                // The same id may be re-confirmed: the upsert keeps its manual source.
-                const manualHeld = await executor<Array<{ external_id: string }>>`
-                    SELECT external_id FROM external_ids
-                    WHERE media_id = ${mediaId}
-                      AND provider = ${provider}
-                      AND media_type = ${mediaType}
-                      AND source = 'manual'
-                      AND external_id != ${externalIdValue}
-                `;
-                if (manualHeld.length > 0) {
-                    logger.warn(
-                        'Skipping external-id write: this item holds a manually set id for the ' +
-                            'same provider; automated writers never replace it.',
-                        {
-                            mediaId,
-                            provider,
-                            mediaType,
-                            keeping: manualHeld[0].external_id,
-                            skipped: externalIdValue,
-                            skippedSource: externalId.source ?? 'api',
-                        },
-                    );
-                    return;
-                }
-            }
-            const liveRival =
+            // One read serves both guards, so an automated write that replaces nothing
+            // costs no extra query: any different id this item holds for the provider
+            // and type, with its source and whether it is still inside the window.
+            const rivals =
                 externalId.source === 'manual'
                     ? []
-                    : await executor<Array<{ external_id: string }>>`
-                SELECT external_id FROM external_ids
+                    : await executor<
+                          Array<{ external_id: string; source: string | null; fresh: boolean }>
+                      >`
+                SELECT external_id, source,
+                       created_at >= now() - ${`${IDENTITY_SWAP_MIN_AGE_SECONDS} seconds`}::interval AS fresh
+                FROM external_ids
                 WHERE media_id = ${mediaId}
                   AND provider = ${provider}
                   AND media_type = ${mediaType}
                   AND external_id != ${externalIdValue}
-                  AND created_at >= now() - ${`${IDENTITY_SWAP_MIN_AGE_SECONDS} seconds`}::interval
             `;
+            // An operator's id is never replaced by an automated writer, however old it
+            // is (the window below only protects fresh rows). Re-confirming the same id
+            // is fine: the upsert keeps its manual source.
+            const manualHeld = rivals.find((r) => r.source === 'manual');
+            if (manualHeld) {
+                logger.warn(
+                    'Skipping external-id write: this item holds a manually set id for the ' +
+                        'same provider; automated writers never replace it.',
+                    {
+                        mediaId,
+                        provider,
+                        mediaType,
+                        keeping: manualHeld.external_id,
+                        skipped: externalIdValue,
+                        skippedSource: externalId.source ?? 'api',
+                    },
+                );
+                return;
+            }
+            const liveRival = rivals.filter((r) => r.fresh);
             if (liveRival.length > 0) {
                 logger.warn(
                     'Skipping external-id write: this item already has a freshly-written id ' +

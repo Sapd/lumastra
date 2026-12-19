@@ -416,6 +416,13 @@ function classifyTmdbError(err: unknown): { retryable: boolean; retryAfterMs: nu
  * - Consistent response formatting
  * - Centralized configuration
  */
+export interface TmdbFindResponse {
+    movie_results: TMDBSearchResult[];
+    tv_results: TMDBSearchResult[];
+    tv_episode_results: TMDBSearchResult[];
+    tv_season_results: TMDBSearchResult[];
+}
+
 export class TMDBApiService {
     private readonly baseUrl = 'https://api.themoviedb.org/3';
     private readonly imageBaseUrl = 'https://image.tmdb.org/t/p';
@@ -1608,6 +1615,20 @@ export class TMDBApiService {
     // =========================================================================
 
     /**
+     * {@link findByExternalId} without the swallow: a failed request (HTTP error,
+     * 429, timeout) throws, so a caller that must tell "TMDB has nothing" from
+     * "TMDB could not answer" can. An empty answer is a real answer here.
+     */
+    async findByExternalIdStrict(
+        externalId: string,
+        source: 'imdb_id' | 'tvdb_id' | 'facebook_id' | 'instagram_id' | 'twitter_id',
+    ): Promise<TmdbFindResponse> {
+        return this.makeRequest<TmdbFindResponse>(`/find/${externalId}`, {
+            external_source: source,
+        });
+    }
+
+    /**
      * Find TMDB ID by external ID (IMDB, TVDB, etc.)
      * Uses TMDB's /find/{external_id} endpoint
      *
@@ -1618,16 +1639,9 @@ export class TMDBApiService {
     async findByExternalId(
         externalId: string,
         source: 'imdb_id' | 'tvdb_id' | 'facebook_id' | 'instagram_id' | 'twitter_id',
-    ): Promise<{
-        movie_results: TMDBSearchResult[];
-        tv_results: TMDBSearchResult[];
-        tv_episode_results: TMDBSearchResult[];
-        tv_season_results: TMDBSearchResult[];
-    }> {
+    ): Promise<TmdbFindResponse> {
         try {
-            return await this.makeRequest(`/find/${externalId}`, {
-                external_source: source,
-            });
+            return await this.findByExternalIdStrict(externalId, source);
         } catch (error) {
             logger.error('Failed to find by external ID', error as Error, {
                 externalId,

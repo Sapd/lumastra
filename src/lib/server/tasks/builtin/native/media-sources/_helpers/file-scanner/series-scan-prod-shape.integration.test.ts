@@ -527,7 +527,7 @@ describe('series scan, prod-shaped Shorefolk 2001/2026 (real matcher, cache, PG,
         });
 
         /** A movie row that already holds the folder's imdb id and the given TMDB id. */
-        async function movieRowHolding(tmdbId: string): Promise<string> {
+        async function movieRowHolding(tmdbId: string, source = 'migration'): Promise<string> {
             const [row] = await sql<{ id: string }[]>`
                 INSERT INTO media_items (title, media_type, year) VALUES ('Dawn', 'movie', 2021) RETURNING id
             `;
@@ -541,7 +541,7 @@ describe('series scan, prod-shaped Shorefolk 2001/2026 (real matcher, cache, PG,
                 provider: 'tmdb',
                 id: tmdbId,
                 mediaType: 'movie',
-                source: 'migration',
+                source,
             });
             return row.id;
         }
@@ -562,6 +562,17 @@ describe('series scan, prod-shaped Shorefolk 2001/2026 (real matcher, cache, PG,
                     detail: expect.stringContaining(`holds tmdb 999001`),
                 }),
             ]);
+        });
+
+        it('a manually set TMDB id on the row wins over a disagreeing folder tmdbid tag', async () => {
+            const rowId = await movieRowHolding('999002', 'manual');
+            const filePath = await movieFile(` [tmdbid-${DAWN.tmdb}]`);
+            expect(await scanMovie(filePath)).toBe('added');
+            const links = await sql<{ media_item_id: string }[]>`
+                SELECT mfi.media_item_id FROM media_files mf
+                JOIN media_file_items mfi ON mfi.file_id = mf.id WHERE mf.file_path = ${filePath}
+            `;
+            expect(links.map((row) => row.media_item_id)).toEqual([rowId]);
         });
 
         it('an imdb tag that finds a row holding the folder tmdbid tag links to it', async () => {

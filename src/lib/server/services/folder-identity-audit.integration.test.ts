@@ -95,14 +95,22 @@ describe('auditFolderIdentities (integration)', () => {
             SELECT external_id, source FROM external_ids
             WHERE media_id = ${mediaId} AND provider = ${provider} ORDER BY external_id`;
 
-    function fakeTmdb(answers: Record<string, Partial<TmdbFindAnswer> & { episodes?: unknown }>) {
+    function fakeTmdb(
+        answers: Record<string, Partial<TmdbFindAnswer>>,
+        opts: { failing?: string[]; missingIds?: string[] } = {},
+    ) {
         const calls: string[] = [];
         const deps: FolderIdentityAuditDeps = {
             isAvailable: () => true,
             find: async (source, id) => {
                 calls.push(`${source}:${id}`);
+                if (opts.failing?.includes(`${source}:${id}`)) throw new Error('TMDB 429');
                 const a = answers[`${source}:${id}`];
                 return { movie_results: a?.movie_results ?? [], tv_results: a?.tv_results ?? [] };
+            },
+            tmdbIdExists: async (type, id) => {
+                calls.push(`exists:${type}:${id}`);
+                return !opts.missingIds?.includes(`${type}:${id}`);
             },
         };
         return { deps, calls };
@@ -285,7 +293,7 @@ describe('auditFolderIdentities (integration)', () => {
         expect(file.health_issues.map((i) => i.type)).toEqual(['series_identity_conflict']);
     });
 
-    it('uses a tmdbid tag directly, without asking TMDB', async () => {
+    it('uses a tmdbid tag directly once TMDB has that id for the media type, without a /find', async () => {
         const row = await seed({
             title: 'Ember Court',
             type: 'movie',
@@ -296,7 +304,7 @@ describe('auditFolderIdentities (integration)', () => {
 
         await auditFolderIdentities(sql, {}, deps);
 
-        expect(calls).toEqual([]);
+        expect(calls).toEqual(['exists:movie:424242']);
         expect((await idsOf(row.id, 'tmdb')).map((r) => r.external_id)).toEqual(['424242']);
     });
 
@@ -389,5 +397,155 @@ describe('auditFolderIdentities (integration)', () => {
         await auditFolderIdentities(sql, {}, deps);
 
         expect(calls).toEqual(['imdb_id:tt1400014']);
+    });
+
+    it('ignores a tmdbid tag TMDB does not have for the row’s media type (a movie id in a series folder)', async () => {
+        const row = await seed({
+            title: 'Mistyped Tag',
+            type: 'tv',
+            folder: 'Mistyped Tag (2016) [tmdbid-8080]',
+            tmdb: '111',
+        });
+        const { deps } = fakeTmdb({}, { missingIds: ['tv:8080'] });
+
+        const result = await auditFolderIdentities(sql, {}, deps);
+
+        expect(result.outcomes['no-evidence']).toBe(1);
+        expect((await idsOf(row.id, 'tmdb')).map((r) => r.external_id)).toEqual(['111']);
+    });
+
+    it('defers a row when one tag lookup fails, even though another tag answered', async () => {
+        const row = await seed({
+            title: 'Half Answer',
+            type: 'tv',
+            folder: 'Half Answer (2016) [imdbid-tt1500015] [tvdbid-4242]',
+            tmdb: '111',
+        });
+        const { deps } = fakeTmdb(
+            { 'imdb_id:tt1500015': { tv_results: [{ id: 222 }] } },
+            { failing: ['tvdb_id:4242'] },
+        );
+
+        const result = await auditFolderIdentities(sql, {}, deps);
+
+        expect(result.outcomes.deferred).toBe(1);
+        expect((await idsOf(row.id, 'tmdb')).map((r) => r.external_id)).toEqual(['111']);
+        // A failed lookup is not remembered as empty: the next run asks again and repairs.
+        const healthy = fakeTmdb({
+            'imdb_id:tt1500015': { tv_results: [{ id: 222 }] },
+            'tvdb_id:4242': { tv_results: [{ id: 222 }] },
+        });
+        await auditFolderIdentities(sql, {}, healthy.deps);
+        expect((await idsOf(row.id, 'tmdb')).map((r) => r.external_id)).toEqual(['222']);
+    });
+
+    it('merges a dismissed fileless twin that holds the correct id', async () => {
+        const row = await seed({
+            title: 'Old Twin',
+            type: 'tv',
+            folder: 'Old Twin (2016) [imdbid-tt1600016]',
+            tmdb: '111',
+        });
+        const twin = await seed({
+            title: 'Old Twin',
+            type: 'tv',
+            folder: 'unused',
+            tmdb: '222',
+            files: false,
+        });
+        await sql`UPDATE media_items SET is_dismissed = true WHERE id = ${twin.id}`;
+        const { deps } = fakeTmdb({ 'imdb_id:tt1600016': { tv_results: [{ id: 222 }] } });
+
+        const result = await auditFolderIdentities(sql, {}, deps);
+
+        expect(result.outcomes.merged).toBe(1);
+        expect(await sql`SELECT 1 FROM media_items WHERE id = ${twin.id}`).toHaveLength(0);
+        expect((await idsOf(row.id, 'tmdb')).map((r) => r.external_id)).toEqual(['222']);
+    });
+
+    it('resumes: rows checked before the lookup budget ran out are not asked about again', async () => {
+        for (const n of [1, 2, 3]) {
+            await seed({
+                title: `Resume ${n}`,
+                type: 'movie',
+                folder: `Resume ${n} (2001) [imdbid-tt170001${n}]`,
+                tmdb: String(n),
+            });
+        }
+        const answers = Object.fromEntries(
+            [1, 2, 3].map((n) => [`imdb_id:tt170001${n}`, { movie_results: [{ id: n }] }]),
+        );
+        const first = fakeTmdb(answers);
+        const r1 = await auditFolderIdentities(sql, { maxLookups: 2 }, first.deps);
+        expect(r1.status).toBe('stopped');
+        expect(r1.lookups).toBeLessThan(4);
+
+        const second = fakeTmdb(answers);
+        const r2 = await auditFolderIdentities(sql, {}, second.deps);
+        expect(r2.status).toBe('completed');
+        // Every id was asked exactly once across the two runs.
+        expect([...first.calls, ...second.calls].sort()).toEqual(
+            [1, 2, 3].map((n) => `imdb_id:tt170001${n}`).sort(),
+        );
+        expect(r2.outcomes['already-checked']).toBeGreaterThan(0);
+
+        // A third run asks nothing: all three are marked.
+        const third = fakeTmdb(answers);
+        await auditFolderIdentities(sql, {}, third.deps);
+        expect(third.calls).toEqual([]);
+    });
+
+    it('does not replace an id an operator set after the audit listed the row', async () => {
+        const row = await seed({
+            title: 'Race Row',
+            type: 'tv',
+            folder: 'Race Row (2016) [imdbid-tt1800018]',
+            tmdb: '111',
+        });
+        const { deps } = fakeTmdb({ 'imdb_id:tt1800018': { tv_results: [{ id: 222 }] } });
+
+        const result = await auditFolderIdentities(
+            sql,
+            {
+                beforeWrite: async () => {
+                    await sql`UPDATE external_ids SET source = 'manual' WHERE media_id = ${row.id} AND provider = 'tmdb'`;
+                },
+            },
+            deps,
+        );
+
+        expect(result.outcomes.deferred).toBe(1);
+        expect(await idsOf(row.id, 'tmdb')).toEqual([{ external_id: '111', source: 'manual' }]);
+    });
+
+    it('does not merge when the row’s id turned manual after the audit listed it', async () => {
+        const row = await seed({
+            title: 'Race Merge',
+            type: 'tv',
+            folder: 'Race Merge (2016) [imdbid-tt1900019]',
+            tmdb: '111',
+        });
+        const twin = await seed({
+            title: 'Race Merge',
+            type: 'tv',
+            folder: 'unused',
+            tmdb: '222',
+            files: false,
+        });
+        const { deps } = fakeTmdb({ 'imdb_id:tt1900019': { tv_results: [{ id: 222 }] } });
+
+        const result = await auditFolderIdentities(
+            sql,
+            {
+                beforeWrite: async () => {
+                    await sql`UPDATE external_ids SET source = 'manual' WHERE media_id = ${row.id} AND provider = 'tmdb'`;
+                },
+            },
+            deps,
+        );
+
+        expect(result.outcomes.deferred).toBe(1);
+        expect(await sql`SELECT 1 FROM media_items WHERE id = ${twin.id}`).toHaveLength(1);
+        expect((await idsOf(row.id, 'tmdb')).map((r) => r.external_id)).toEqual(['111']);
     });
 });

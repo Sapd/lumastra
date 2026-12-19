@@ -21,6 +21,8 @@ export interface FolderIdentityAuditRow {
     tmdb_source: string | null;
     /** Distinct top folders (first path component below the library root) with one sample file each. */
     folders: { top: string; file: string }[];
+    /** What the last audit saw for this row (`sig`) and when; null before the first. */
+    audit_marker: { sig: string; at: string } | null;
 }
 
 /**
@@ -36,7 +38,7 @@ export async function listFolderIdentityAuditRows(
 ): Promise<FolderIdentityAuditRow[]> {
     return sql<FolderIdentityAuditRow[]>`
         WITH RECURSIVE items AS (
-            SELECT mi.id, mi.title, mi.media_type
+            SELECT mi.id, mi.title, mi.media_type, mi.processing_state -> 'folderIdAudit' AS audit_marker
             FROM media_items mi
             WHERE mi.media_type IN ('movie', 'tv')
               AND mi.status = 'active'
@@ -69,7 +71,7 @@ export async function listFolderIdentityAuditRows(
             ) lp ON true
             GROUP BY t.root_id, 2
         )
-        SELECT i.id, i.title, i.media_type,
+        SELECT i.id, i.title, i.media_type, i.audit_marker,
                tm.external_id AS tmdb_id,
                tm.source AS tmdb_source,
                COALESCE(
@@ -81,7 +83,7 @@ export async function listFolderIdentityAuditRows(
         LEFT JOIN tops ON tops.root_id = i.id
         LEFT JOIN external_ids tm
                ON tm.media_id = i.id AND tm.provider = 'tmdb' AND tm.media_type = i.media_type
-        GROUP BY i.id, i.title, i.media_type, tm.external_id, tm.source
+        GROUP BY i.id, i.title, i.media_type, i.audit_marker, tm.external_id, tm.source
         ORDER BY i.id
     `;
 }
@@ -107,4 +109,79 @@ export async function findTmdbIdHolder(
         LIMIT 1
     `;
     return rows[0] ?? null;
+}
+
+/**
+ * Remember what the audit saw for a row (tags, held TMDB id and source), so an
+ * unchanged row is not asked about again until the marker is old. This is also
+ * what makes a run that hit its budget resume where it stopped.
+ */
+export async function markFolderIdentityChecked(
+    sql: postgres.Sql,
+    mediaId: string,
+    sig: string,
+): Promise<void> {
+    await sql`
+        UPDATE media_items
+           SET processing_state = processing_state
+               || jsonb_build_object('folderIdAudit', jsonb_build_object('sig', ${sig}::text, 'at', now()))
+         WHERE id = ${mediaId}
+    `;
+}
+
+export interface MergeLockState {
+    keep: { media_type: string; status: string; is_dismissed: boolean; has_files: boolean } | null;
+    twin: { media_type: string; has_files: boolean } | null;
+    /** The keeper's TMDB id row as it is now, under lock. */
+    keepTmdb: { external_id: string; source: string | null } | null;
+    /** Whether the twin still holds the target TMDB id. */
+    twinHoldsTarget: boolean;
+}
+
+/**
+ * Lock the pair (in id order, after the same advisory key the merge itself takes)
+ * and the keeper's TMDB id row, and read what the merge decision rests on. Must
+ * run inside the merge transaction.
+ */
+export async function lockPairForIdentityMerge(
+    tx: postgres.Sql,
+    keepId: string,
+    twinId: string,
+    mediaType: 'movie' | 'tv',
+    target: string,
+): Promise<MergeLockState> {
+    await tx`
+        SELECT pg_advisory_xact_lock(
+            hashtextextended(LEAST(${keepId}, ${twinId}) || '|' || GREATEST(${keepId}, ${twinId}), 0)
+        )
+    `;
+    const rows = await tx<
+        {
+            id: string;
+            media_type: string;
+            status: string;
+            is_dismissed: boolean;
+            has_files: boolean;
+        }[]
+    >`
+        SELECT id, media_type, status, is_dismissed, has_files
+        FROM media_items WHERE id IN (${keepId}, ${twinId}) ORDER BY id FOR UPDATE
+    `;
+    const [keepTmdb] = await tx<{ external_id: string; source: string | null }[]>`
+        SELECT external_id, source FROM external_ids
+        WHERE media_id = ${keepId} AND provider = 'tmdb' AND media_type = ${mediaType}
+        FOR UPDATE
+    `;
+    const [held] = await tx<{ one: number }[]>`
+        SELECT 1 AS one FROM external_ids
+        WHERE media_id = ${twinId} AND provider = 'tmdb' AND media_type = ${mediaType}
+          AND external_id = ${target}
+        FOR UPDATE
+    `;
+    return {
+        keep: rows.find((r) => r.id === keepId) ?? null,
+        twin: rows.find((r) => r.id === twinId) ?? null,
+        keepTmdb: keepTmdb ?? null,
+        twinHoldsTarget: held !== undefined,
+    };
 }

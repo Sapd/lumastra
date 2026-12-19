@@ -177,7 +177,7 @@ describe('CatalogService', () => {
             );
 
             // Lock chain + SELECT existing + SELECT live-rival + DELETE + INSERT
-            expect(txSql).toHaveBeenCalledTimes(6);
+            expect(txSql).toHaveBeenCalledTimes(5);
         });
 
         it('applies the convergence guard to jellyfin, not just metadata providers', async () => {
@@ -198,7 +198,11 @@ describe('CatalogService', () => {
             // since the guard shipped. Resolution reaches the item by its metadata id
             // first, so the dropped library id costs reachability by that one id, not
             // an item split.
-            const txSql = setupTx([], [], [{ external_id: 'a-freshly-written-jellyfin-id' }]);
+            const txSql = setupTx(
+                [],
+                [],
+                [{ external_id: 'a-freshly-written-jellyfin-id', source: null, fresh: true }],
+            );
 
             await service.upsertExternalId(
                 'media-uuid-1',
@@ -223,7 +227,7 @@ describe('CatalogService', () => {
                 false,
             );
 
-            expect(txSql).toHaveBeenCalledTimes(6);
+            expect(txSql).toHaveBeenCalledTimes(5);
         });
 
         it('does not throw when the existing row belongs to the same media item (idempotent upsert)', async () => {
@@ -268,7 +272,7 @@ describe('CatalogService', () => {
                 true,
             );
 
-            expect(txSql).toHaveBeenCalledTimes(6);
+            expect(txSql).toHaveBeenCalledTimes(5);
         });
 
         it('uses default isPrimary=false when not specified', async () => {
@@ -300,7 +304,7 @@ describe('CatalogService', () => {
                 ),
             ).resolves.toBe(true);
 
-            expect(txSql).toHaveBeenCalledTimes(6);
+            expect(txSql).toHaveBeenCalledTimes(5);
         });
 
         // Regression: artist-enrichment and ai-sync construct CatalogService
@@ -351,7 +355,7 @@ describe('CatalogService', () => {
             ).resolves.toBe(true);
 
             expect(savepoint).toHaveBeenCalledTimes(1);
-            expect(txInner).toHaveBeenCalledTimes(6);
+            expect(txInner).toHaveBeenCalledTimes(5);
         });
     });
 

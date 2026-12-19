@@ -51,6 +51,7 @@ export const folderIdentityAuditTask = defineTask<
             status: result.status,
             dryRun: result.dryRun,
             examined: result.examined,
+            lookups: result.lookups,
             outcomes: result.outcomes,
         });
         const repaired = result.outcomes.replaced + result.outcomes.merged;

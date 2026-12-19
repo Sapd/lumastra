@@ -257,9 +257,22 @@ class SeriesIdentityConflictError extends IdentityConflictError {
 }
 
 /**
+ * The TMDB id (and its source) a row holds, for the folder-tag check below. A
+ * series is matched once per episode file, so the answer is remembered briefly
+ * instead of asked again for every file of the same folder.
+ */
+const FOLDER_TAG_ROW_TTL_MS = 30_000;
+const FOLDER_TAG_ROW_MAX = 500;
+const folderTagRowCache = new Map<
+    string,
+    { at: number; held: { id: string; source: string | null } | null }
+>();
+
+/**
  * Refuse (as an identity conflict, recorded as a scan issue) to reuse the row an
  * imdb tag resolved to when the folder's tmdbid tag names another TMDB id than
- * the row holds. A row without a TMDB id, or no tmdbid tag, is no conflict.
+ * the row holds. No conflict when the row has no TMDB id, there is no tmdbid tag,
+ * or the row's TMDB id is `manual`: an operator's decision wins over a folder tag.
  */
 async function assertFolderTmdbTagMatchesRow(
     sql: postgres.Sql,
@@ -271,10 +284,19 @@ async function assertFolderTmdbTagMatchesRow(
     if (!folderTmdbId) return;
     const providerType = toProviderMediaType(dbMediaType);
     if (!providerType) return;
-    const held = (await createCatalogService(sql).getExternalIds(rowId)).find(
-        (entry) => entry.provider === 'tmdb' && entry.mediaType === providerType,
-    );
-    if (!held || held.id === folderTmdbId) return;
+    const key = `${rowId}|${providerType}`;
+    let entry = folderTagRowCache.get(key);
+    if (!entry || Date.now() - entry.at > FOLDER_TAG_ROW_TTL_MS) {
+        const [row] = await sql<{ external_id: string; source: string | null }[]>`
+            SELECT external_id, source FROM external_ids
+            WHERE media_id = ${rowId} AND provider = 'tmdb' AND media_type = ${providerType}
+        `;
+        entry = { at: Date.now(), held: row ? { id: row.external_id, source: row.source } : null };
+        if (folderTagRowCache.size >= FOLDER_TAG_ROW_MAX) folderTagRowCache.clear();
+        folderTagRowCache.set(key, entry);
+    }
+    const held = entry.held;
+    if (!held || held.id === folderTmdbId || held.source === 'manual') return;
     const movie = providerType === 'movie';
     const message = `Conflicting ${movie ? 'movie' : 'series'} identity evidence: the folder names tmdb ${folderTmdbId} and imdb ${imdbId}, but the item that imdb id belongs to holds tmdb ${held.id}`;
     if (movie) throw new IdentityConflictError(message, 'movie_identity_conflict');
