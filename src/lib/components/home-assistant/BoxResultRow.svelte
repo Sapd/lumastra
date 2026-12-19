@@ -17,7 +17,8 @@
     import { getCategoryIcon, getSearchCategory } from '$lib/constants/search-categories';
     import * as m from '$lib/paraglide/messages.js';
     import type { SearchResultItem } from '$lib/api/content';
-    import { transformSearchItem } from '$lib/utils/search/transformers';
+    import ResultPoster from './ResultPoster.svelte';
+    import { resultPoster } from './box-result-poster';
     import {
         canPlayResult,
         categoryKeyOf,
@@ -37,9 +38,9 @@
         /** A series row: the chevron becomes a button that browses its seasons. */
         ondrill?: (item: SearchResultItem) => void;
     }
-    let { item, query, id, active = false, onopen, onplay, ondrill }: Props = $props();
+    let { item, id, active = false, onopen, onplay, ondrill }: Props = $props();
 
-    const image = $derived(transformSearchItem(item, query).image);
+    const poster = $derived(resultPoster(item));
     const subtitle = $derived(rowSubtitle(item));
     const matchedTitle = $derived(rowMatchedTitle(item));
     const categoryKey = $derived(categoryKeyOf(item));
@@ -74,11 +75,14 @@
     class:active
     data-testid="home-assistant-result"
     onclick={() => onopen(item)}>
-    {#if image}
-        <img class="thumb" src={image} alt="" loading="lazy" />
-    {:else}
-        <span class="thumb thumb-empty" aria-hidden="true"></span>
-    {/if}
+    {#key poster.src}
+        <ResultPoster
+            class="thumb"
+            src={poster.src}
+            color={poster.color}
+            tint={category?.iconColor ?? 'text-surface-400'}
+            icon={typeIcon} />
+    {/key}
     <span class="min-w-0 flex-1">
         <span class="row-title block truncate font-medium">
             {item.title}{#if matchedTitle}<span class="matched-title">({matchedTitle})</span>{/if}
@@ -182,13 +186,9 @@
         color: white;
     }
 
-    .thumb {
+    .result :global(.thumb) {
         width: 2.5rem;
         height: 3.75rem;
-        flex: none;
-        border-radius: 0.375rem;
-        object-fit: cover;
-        background: rgb(255 255 255 / 0.05);
     }
 
     .meta {
@@ -237,7 +237,7 @@
             padding: 0.625rem 0.75rem;
         }
 
-        .thumb {
+        .result :global(.thumb) {
             width: 3rem;
             height: 4.5rem;
         }
@@ -266,7 +266,7 @@
             padding: 0.75rem 0.875rem;
         }
 
-        .thumb {
+        .result :global(.thumb) {
             width: 4rem;
             height: 6rem;
         }

@@ -138,3 +138,64 @@ describe('BoxResultRow drill button', () => {
         expect(screen.queryByTestId('home-assistant-result-drill')).toBeNull();
     });
 });
+
+describe('BoxResultRow poster slot', () => {
+    const descriptor = {
+        href: '/api/media/p1/images/poster?v=1',
+        variants: { thumb: '/api/media/p1/images/poster?size=thumb&v=1' },
+        revision: '1',
+        source: 'self',
+        placeholder: { color: '#336699' },
+    };
+
+    it('reserves the slot with a placeholder before any picture is there', () => {
+        show(row({ images: {} }, 'artist'));
+        const slot = screen.getByTestId('home-assistant-poster');
+        expect(slot.querySelector('svg')).not.toBeNull();
+        expect(slot.querySelector('img')).toBeNull();
+    });
+
+    it('asks for the small thumbnail and fades it in only once it has loaded', async () => {
+        show(row({ images: { poster: descriptor } }));
+        const slot = screen.getByTestId('home-assistant-poster');
+        const img = slot.querySelector('img') as HTMLImageElement;
+        expect(img.getAttribute('src')).toContain('size=thumb');
+        expect(img.classList.contains('shown')).toBe(false);
+        await fireEvent.load(img);
+        expect(img.classList.contains('shown')).toBe(true);
+    });
+
+    it('uses the dominant colour the API gave as the placeholder', () => {
+        show(row({ images: { poster: descriptor } }));
+        expect(screen.getByTestId('home-assistant-poster').style.backgroundColor).not.toBe('');
+    });
+
+    it('keeps the placeholder when the picture fails to load', async () => {
+        show(row({ images: { poster: descriptor } }));
+        const slot = screen.getByTestId('home-assistant-poster');
+        await fireEvent.error(slot.querySelector('img') as HTMLImageElement);
+        expect(slot.querySelector('img')).toBeNull();
+        expect(slot.querySelector('svg')).not.toBeNull();
+    });
+
+    it('lets an episode without a poster borrow its series art', () => {
+        show(
+            row(
+                {
+                    images: {},
+                    context: {
+                        series: {
+                            id: 's1',
+                            catalogId: 'b3c1c0de-0000-4000-8000-000000000001',
+                            title: 'Long Harbour',
+                        },
+                    },
+                },
+                'episode',
+            ),
+        );
+        const img = screen.getByTestId('home-assistant-poster').querySelector('img');
+        expect(img?.getAttribute('src')).toContain('b3c1c0de-0000-4000-8000-000000000001');
+        expect(img?.getAttribute('src')).toContain('size=thumb');
+    });
+});
