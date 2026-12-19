@@ -341,6 +341,7 @@
 /api/(modules)/assistant/actions/[id]/cancel POST user  <- /api/assistant/**
 /api/(modules)/assistant/actions/[id]/confirm POST user  <- /api/assistant/**
 /api/(modules)/assistant/history GET user  <- /api/assistant/**
+/api/(modules)/assistant/home/list-row/[groupId] GET user  <- /api/assistant/**
 /api/(modules)/jellyfin-connect/admin/[username]/password DELETE admin-scoped  <- /api/jellyfin-connect/admin/**
 /api/(modules)/jellyfin-connect/admin/[username]/password GET admin-scoped  <- /api/jellyfin-connect/admin/**
 /api/(modules)/jellyfin-connect/admin/[username]/password POST admin-scoped  <- /api/jellyfin-connect/admin/**
