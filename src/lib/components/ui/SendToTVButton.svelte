@@ -16,8 +16,7 @@
      */
     import { onDestroy, onMount } from 'svelte';
     import { Icon, Tv, Check } from 'svelte-hero-icons';
-    import { popup, type PopupSettings } from '$lib/utils/popup';
-    import { Z } from '$lib/utils/z-index';
+    import ActionPopover from '$lib/components/modal/ActionPopover.svelte';
     import { toasts } from '$lib/stores/toast.store';
     import * as m from '$lib/paraglide/messages';
     import * as userApi from '$lib/api/user';
@@ -50,15 +49,6 @@
 
     const abort = new AbortController();
     let resetTimer: ReturnType<typeof setTimeout> | null = null;
-
-    // Unique instance ID to prevent popup collisions when same itemId appears multiple times
-    const instanceId = Math.random().toString(36).substring(2, 9);
-    let popupId = $derived(`send-to-tv-${itemId}-${instanceId}`);
-    let popupSettings = $derived<PopupSettings>({
-        event: 'click',
-        target: popupId,
-        placement: 'top',
-    });
 
     let kind = $derived(mediaPlayKind(mediaType));
 
@@ -147,29 +137,26 @@
 </script>
 
 {#if showButton}
-    <button
-        class="btn variant-ghost-surface center w-9 h-9 !p-0 rounded-full"
-        use:popup={popupSettings}
-        title={m.send_to_tv()}
-        aria-label={m.send_to_tv()}>
-        <Icon src={Tv} class="w-5 h-5" aria-hidden="true" />
-    </button>
-
-    <!-- Device picker popup -->
-    <div class="card p-4 shadow-xl max-w-xs" style="z-index: {Z.NAV_POPUP}" data-popup={popupId}>
-        <div class="space-y-3">
-            <h4 class="font-semibold text-sm">
-                {m.send_to_tv_select_device()}
-            </h4>
-
-            {#if targets.length === 0}
-                <p class="text-sm text-surface-400">
-                    {m.send_to_tv_no_devices()}
-                </p>
-            {:else}
+    <!-- ActionPopover portals the device list to <body>: the modal footer is a horizontal
+         scroller (overflow hidden), and an in-place popup was clipped to a sliver of shadow. -->
+    <ActionPopover
+        ariaLabel={m.send_to_tv()}
+        placement="top"
+        triggerClass="btn variant-ghost-surface center w-9 h-9 !p-0 rounded-full"
+        panelClass="card p-4 shadow-xl max-w-xs">
+        {#snippet trigger()}
+            <Icon src={Tv} class="w-5 h-5" aria-hidden="true" />
+        {/snippet}
+        {#snippet content()}
+            <div class="space-y-3">
+                <h4 class="font-semibold text-sm">
+                    {m.send_to_tv_select_device()}
+                </h4>
                 <div class="space-y-2">
                     {#each targets as device (device.deviceSessionId)}
                         <button
+                            type="button"
+                            role="menuitem"
                             class="w-full btn variant-soft-surface between gap-2 text-left"
                             onclick={() =>
                                 sendToDevice(
@@ -190,8 +177,7 @@
                         </button>
                     {/each}
                 </div>
-            {/if}
-        </div>
-        <div class="arrow bg-surface-100 dark:bg-surface-800"></div>
-    </div>
+            </div>
+        {/snippet}
+    </ActionPopover>
 {/if}

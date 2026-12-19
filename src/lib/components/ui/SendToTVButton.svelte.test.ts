@@ -15,7 +15,6 @@ vi.mock('$lib/api/device-commands', () => ({
     getDeviceCommand: (...a: unknown[]) => getDeviceCommand(...a),
 }));
 vi.mock('$lib/stores/device-events', () => ({ onDeviceCommandStatus: () => () => {} }));
-vi.mock('$lib/utils/popup', () => ({ popup: () => ({}) }));
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 vi.mock('$lib/stores/toast.store', () => ({ toasts }));
 
@@ -61,8 +60,8 @@ describe('SendToTVButton', () => {
             error: null,
         });
         render(SendToTVButton, { itemId: 'm1', title: 'Film', mediaType: 'tv' });
-        await screen.findByRole('button', { name: 'Send to TV' });
-        await fireEvent.click(screen.getByRole('button', { name: /Living Room/ }));
+        await fireEvent.click(await screen.findByRole('button', { name: 'Send to TV' }));
+        await fireEvent.click(screen.getByRole('menuitem', { name: /Living Room/ }));
         await waitFor(() => expect(sendDeviceCommand).toHaveBeenCalled());
         expect(sendDeviceCommand).toHaveBeenCalledWith('tv-1', {
             type: 'media.play',
@@ -79,7 +78,8 @@ describe('SendToTVButton', () => {
             details: 'device_unreachable',
         });
         render(SendToTVButton, { itemId: 'm1', title: 'Film', mediaType: 'movie' });
-        await fireEvent.click(await screen.findByRole('button', { name: /Living Room/ }));
+        await fireEvent.click(await screen.findByRole('button', { name: 'Send to TV' }));
+        await fireEvent.click(await screen.findByRole('menuitem', { name: /Living Room/ }));
         await waitFor(() =>
             expect(toasts.error).toHaveBeenCalledWith('Living Room is not connected'),
         );
@@ -93,7 +93,8 @@ describe('SendToTVButton', () => {
             details: 'device_unsupported',
         });
         render(SendToTVButton, { itemId: 'm1', title: 'Film', mediaType: 'movie' });
-        await fireEvent.click(await screen.findByRole('button', { name: /Living Room/ }));
+        await fireEvent.click(await screen.findByRole('button', { name: 'Send to TV' }));
+        await fireEvent.click(await screen.findByRole('menuitem', { name: /Living Room/ }));
         await waitFor(() =>
             expect(toasts.error).toHaveBeenCalledWith('Update Lumastra on Living Room'),
         );
