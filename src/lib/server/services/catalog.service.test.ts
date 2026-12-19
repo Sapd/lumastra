@@ -139,7 +139,11 @@ describe('CatalogService', () => {
         function setupTx(
             selectRows: Array<{ media_id: string }> = [],
             deleteRows: Array<{ is_primary: boolean }> = [],
-            liveRivalRows: Array<{ external_id: string }> = [],
+            liveRivalRows: Array<{
+                external_id: string;
+                source?: string | null;
+                fresh?: boolean;
+            }> = [],
         ): postgres.Sql {
             const txSql = vi
                 .fn()
