@@ -10,6 +10,7 @@
   the owner's business (the same handlers as a card in an answer).
 -->
 <script lang="ts">
+    import { isSeries } from '$lib/shared/media-types';
     import { dragScroll } from '$lib/actions/drag-scroll';
     import * as m from '$lib/paraglide/messages.js';
     import { getExternalIdFor } from '$lib/utils/external-ids.js';
@@ -39,9 +40,11 @@
     const shown = $derived(tiles.slice(0, max));
 
     function line(tile: HomeTile): string {
-        // A requestable title of a list says so; a library one needs no second line.
+        // A list mixes movies and series, so each says which it is; a
+        // requestable one says that too.
         if (tile.kind === 'list') {
-            return tile.movie.actionType === 'request' ? m.request() : '';
+            const type = isSeries(tile.movie.mediaType) ? m.media_series() : m.media_movie();
+            return tile.movie.actionType === 'request' ? `${type} · ${m.request()}` : type;
         }
         if (tile.kind === 'pick') return m.home_assistant_tile_pick();
         if (tile.kind === 'new') return m.home_assistant_tile_new();

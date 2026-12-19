@@ -431,9 +431,14 @@
         })();
     }
 
-    /** A poster tile does what the same card does in an answer: play it, request it, or open its details. */
+    /**
+     * A poster tile does what the same card does in an answer: play it, request
+     * it, or open its details. A list's tile is a suggestion, not a "continue":
+     * it opens the details on top of the box, so closing them comes back here.
+     */
     function chooseTile(tile: HomeTile): void {
-        if (tile.movie.actionType === 'watch') cards.play({ movie: tile.movie });
+        if (tile.kind === 'list') cards.open({ movie: tile.movie });
+        else if (tile.movie.actionType === 'watch') cards.play({ movie: tile.movie });
         else if (tile.movie.actionType === 'request') cards.request({ movie: tile.movie });
         else cards.open({ movie: tile.movie });
     }

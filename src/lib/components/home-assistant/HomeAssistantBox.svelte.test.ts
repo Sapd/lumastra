@@ -3042,7 +3042,7 @@ describe('curated list row on the first screen', () => {
         name: 'Harbour Plus',
         tiles: [
             poster('m-1', 'Seashell Winter'),
-            poster('m-2', 'Glass Orchard'),
+            poster('m-2', 'Glass Orchard', { mediaType: 'series' }),
             requestable,
             poster('m-4', 'Copper Meadow'),
             poster('m-5', 'Pale Lantern'),
@@ -3075,31 +3075,39 @@ describe('curated list row on the first screen', () => {
         ]);
     });
 
-    it('marks a requestable poster with a Request badge, and only that one', async () => {
+    it('says Movie or Series under each poster, and marks a requestable one with a badge', async () => {
         render(HomeAssistantBox, { data: withRow });
         await fireEvent.click(slotInput());
         const tiles = [...(await row()).querySelectorAll('button.tile')];
-        expect(tiles[2].querySelector('.badge')?.textContent).toBe('Request');
-        expect(tiles[2].getAttribute('aria-label')).toBe('Lantern Bay, Request');
-        expect(screen.getAllByText('Request')).toHaveLength(1);
+        expect(tiles.map((tile) => tile.querySelector('.line')?.textContent)).toEqual([
+            'Movie',
+            'Series',
+            'Movie · Request',
+            'Movie',
+            'Movie',
+        ]);
+        expect(tiles[2].querySelector('.badge')?.textContent).toBe('Movie · Request');
+        expect(tiles[2].getAttribute('aria-label')).toBe('Lantern Bay, Movie · Request');
+        expect(tiles.filter((tile) => tile.querySelector('.badge'))).toHaveLength(1);
     });
 
-    it('plays a library poster and starts the request for a requestable one', async () => {
-        const { handleRequestAction } = await import('$lib/utils/modal-utils');
+    it('opens the details of a poster on top of the box, never the player', async () => {
+        const { openMediaModal, handleRequestAction } = await import('$lib/utils/modal-utils');
+        vi.mocked(openMediaModal).mockClear();
         vi.mocked(handleRequestAction).mockClear();
         render(HomeAssistantBox, { data: withRow });
         await fireEvent.click(slotInput());
         const tiles = (await row()).querySelectorAll('button.tile');
-        await fireEvent.click(tiles[2]);
-        expect(handleRequestAction).toHaveBeenCalledWith(
-            expect.objectContaining({ title: 'Lantern Bay' }),
-            expect.anything(),
-            expect.anything(),
-            expect.anything(),
-        );
-        expect(navigateToWatch).not.toHaveBeenCalled();
         await fireEvent.click(tiles[0]);
-        expect(navigateToWatch).toHaveBeenCalledTimes(1);
+        await fireEvent.click(tiles[2]);
+        expect(vi.mocked(openMediaModal).mock.calls.map((call) => call[0].title)).toEqual([
+            'Seashell Winter',
+            'Lantern Bay',
+        ]);
+        expect(navigateToWatch).not.toHaveBeenCalled();
+        expect(handleRequestAction).not.toHaveBeenCalled();
+        // The box stays open under the details: closing them comes back to it.
+        expect(screen.getByTestId('home-assistant-panel')).toBeTruthy();
     });
 
     it('shows no row for fewer than two posters, and none when the data has no row', async () => {

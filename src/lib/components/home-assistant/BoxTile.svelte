@@ -59,7 +59,11 @@
     </span>
     <span class="title">{title}</span>
     {#if line}
-        <span class="line" class:badge={tile.kind === 'list'}>{line}</span>
+        <span
+            class="line"
+            class:badge={tile.kind === 'list' && tile.movie.actionType === 'request'}>
+            {line}
+        </span>
     {/if}
 </button>
 
