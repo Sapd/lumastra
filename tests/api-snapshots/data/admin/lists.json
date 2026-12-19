@@ -18,19 +18,19 @@
       },
       {
         "id": "apple-tv-all",
-        "name": "Apple TV+ All",
-        "description": "All content on Apple TV+",
+        "name": "Apple TV+ Shows",
+        "description": "Top shows on Apple TV+",
         "source": "mdblist",
-        "listPath": "slimshizn/all-apple-tv-plus",
+        "listPath": "snoak/apple-tv-top-10-tv-shows",
         "itemCount": 30,
         "lastSyncedAt": "2026-09-29T13:35:41.872Z"
       },
       {
         "id": "apple-tv-movies",
         "name": "Apple TV+ Movies",
-        "description": "Movies available on Apple TV+",
+        "description": "Top movies on Apple TV+",
         "source": "mdblist",
-        "listPath": "slimshizn/apple-tv-movies",
+        "listPath": "snoak/apple-tv-top-10-movies",
         "itemCount": 30,
         "lastSyncedAt": "2026-09-29T13:35:40.562Z"
       },
@@ -64,27 +64,27 @@
       {
         "id": "disney-movies",
         "name": "🏰 Disney+ Movies",
-        "description": "Movies available on Disney+",
+        "description": "Top movies on Disney+",
         "source": "mdblist",
-        "listPath": "garycrawfordgc/disney-movies",
+        "listPath": "snoak/disney-plus-top-10-movies",
         "itemCount": 30,
         "lastSyncedAt": "2026-09-29T13:35:34.058Z"
       },
       {
         "id": "disney-shows",
         "name": "🏰 Disney+ Shows",
-        "description": "TV shows available on Disney+",
+        "description": "Top shows on Disney+",
         "source": "mdblist",
-        "listPath": "garycrawfordgc/disney-shows",
+        "listPath": "snoak/disney-plus-top-10-tv-shows",
         "itemCount": 30,
         "lastSyncedAt": "2026-09-29T13:35:35.356Z"
       },
       {
         "id": "hbo-shows",
         "name": "🟣 HBO/Max Shows",
-        "description": "TV shows available on HBO/Max",
+        "description": "Top shows on HBO/Max",
         "source": "mdblist",
-        "listPath": "garycrawfordgc/hbo-shows",
+        "listPath": "snoak/hbo-top-10-tv-shows",
         "itemCount": 30,
         "lastSyncedAt": "2026-09-29T13:35:39.259Z"
       },
@@ -100,18 +100,18 @@
       {
         "id": "netflix-movies",
         "name": "🔴 Netflix Movies",
-        "description": "Movies available on Netflix",
+        "description": "Top movies on Netflix",
         "source": "mdblist",
-        "listPath": "garycrawfordgc/netflix-movies",
+        "listPath": "snoak/netflix-top-10-movies",
         "itemCount": 30,
         "lastSyncedAt": "2026-09-29T13:35:31.431Z"
       },
       {
         "id": "netflix-shows",
         "name": "🔴 Netflix Shows",
-        "description": "TV shows available on Netflix",
+        "description": "Top shows on Netflix",
         "source": "mdblist",
-        "listPath": "garycrawfordgc/netflix-shows",
+        "listPath": "snoak/netflix-top-10-shows",
         "itemCount": 30,
         "lastSyncedAt": "2026-09-29T13:35:32.743Z"
       },
@@ -136,18 +136,18 @@
       {
         "id": "amazon-prime-movies",
         "name": "📦 Prime Movies",
-        "description": "Movies available on Amazon Prime Video",
+        "description": "Top movies on Amazon Prime Video",
         "source": "mdblist",
-        "listPath": "garycrawfordgc/amazon-prime-movies",
+        "listPath": "snoak/amazon-prime-top-10-shows",
         "itemCount": 30,
         "lastSyncedAt": "2026-09-29T13:35:36.650Z"
       },
       {
         "id": "amazon-prime-shows",
         "name": "📦 Prime Shows",
-        "description": "TV shows available on Amazon Prime Video",
+        "description": "Top shows on Amazon Prime Video",
         "source": "mdblist",
-        "listPath": "garycrawfordgc/amazon-prime-shows",
+        "listPath": "snoak/amazon-prime-top-10-tv-shows",
         "itemCount": 30,
         "lastSyncedAt": "2026-09-29T13:35:37.956Z"
       },
