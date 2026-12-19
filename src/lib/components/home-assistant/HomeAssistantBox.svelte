@@ -889,6 +889,18 @@
                         }}
                         quick={search.quick}
                         questions={search.questions}
+                        status={search.titleStatus}
+                        statusPending={search.statusPending}
+                        onstatus={() => {
+                            const item = search.statusItem;
+                            if (!item || !search.titleStatus) return;
+                            // A series: the chip's question; a movie: the title itself.
+                            if (search.titleStatus.action === 'ask' && search.questions[0]) {
+                                void send(search.questions[0], 'chip');
+                            } else {
+                                openResult(item);
+                            }
+                        }}
                         activeIndex={search.activeResult}
                         {chatbotName}
                         listboxId={RESULTS_ID}

@@ -34,6 +34,7 @@
     import BoxAnswer from './BoxAnswer.svelte';
     import { plainAnswerText } from './box-answer';
     import { isMissingFromLibrary, type QuickState } from './box-search';
+    import type { TitleStatus } from './box-status';
 
     interface Props {
         query: string;
@@ -59,6 +60,11 @@
         onepisodes: () => void;
         quick: QuickState;
         questions: readonly string[];
+        /** One line about the top title from the user's own data; null: none (yet). */
+        status?: TitleStatus | null;
+        /** The line is on its way: its row is held empty so the list does not move. */
+        statusPending?: boolean;
+        onstatus?: () => void;
         activeIndex: number;
         chatbotName: string;
         listboxId: string;
@@ -89,6 +95,9 @@
         onepisodes,
         quick,
         questions,
+        status = null,
+        statusPending = false,
+        onstatus,
         activeIndex,
         chatbotName,
         listboxId,
@@ -194,6 +203,21 @@
                     {question}
                 </button>
             {/each}
+        </div>
+    {/if}
+
+    {#if status || statusPending}
+        <!-- The row is there while the line loads, so the list below stays put. -->
+        <div class="status-row" data-testid="home-assistant-status-row">
+            {#if status}
+                <button
+                    type="button"
+                    class="status"
+                    data-testid="home-assistant-status"
+                    onclick={() => onstatus?.()}>
+                    {status.text}
+                </button>
+            {/if}
         </div>
     {/if}
 
@@ -338,6 +362,34 @@
         border-color: var(--color-primary-500);
     }
 
+    .status-row {
+        min-height: 1.5rem;
+    }
+
+    .status {
+        font-size: 0.8125rem;
+        color: var(--color-surface-300);
+        text-align: left;
+        animation: status-in 0.2s ease-out;
+    }
+
+    .status:hover {
+        color: var(--color-primary-300);
+        text-decoration: underline;
+    }
+
+    @keyframes status-in {
+        from {
+            opacity: 0;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .status {
+            animation: none;
+        }
+    }
+
     /* One step larger on the largest screens. */
     @media (min-width: 1920px) {
         .question {
@@ -354,6 +406,7 @@
     @media (pointer: coarse) {
         .question,
         .think,
+        .status,
         .more-episodes {
             min-height: 2.75rem;
             display: inline-flex;

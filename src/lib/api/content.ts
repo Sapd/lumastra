@@ -57,7 +57,9 @@ import {
     NextEpisodeNodeSchema,
     SeasonsCollectionResponseSchema,
     SeriesNodeSchema,
+    SeriesWatchMarkerSchema,
 } from '$lib/schemas/api-series-responses.js';
+import { PlaybackProgressSchema } from '$lib/schemas/api-playback-progress.js';
 import { MediaContextResponseSchema } from '$lib/schemas/api-media-context-response.js';
 import {
     annotationsListResponseSchema,
@@ -247,6 +249,41 @@ export function getNextEpisode(seriesId: string, season?: number, episode?: numb
     return apiGet(`/api/series/${seriesId}/next-episode`, NextEpisodeNodeSchema, {
         params: { season, episode },
     });
+}
+
+/** Where the caller stands in a series: the state and the marker episode. */
+export function getSeriesWatchMarker(seriesId: string, options?: ApiRequestOptions) {
+    return apiGet(
+        `/api/series/${encodeURIComponent(seriesId)}/watch-marker`,
+        SeriesWatchMarkerSchema,
+        options,
+    );
+}
+
+/** Watched and total episode counts of a series for the caller (zero-state, never 404, for a title without history). */
+export const SeriesProgressSummarySchema = z.object({
+    totalSeasons: z.number().int().nullable(),
+    totalEpisodes: z.number().int(),
+    watchedEpisodes: z.number().int(),
+    completionStatus: z.string(),
+});
+
+export function getSeriesProgressSummary(seriesId: string, options?: ApiRequestOptions) {
+    return apiGet(
+        `/api/series/${encodeURIComponent(seriesId)}/progress`,
+        SeriesProgressSummarySchema,
+        options,
+    );
+}
+
+/** The caller's playback state of a movie, and its runtime, from the media node. */
+export const MovieStatusSchema = z.object({
+    durationMs: z.number().int().nullish(),
+    progress: PlaybackProgressSchema.optional(),
+});
+
+export function getMovieStatus(mediaId: string, options?: ApiRequestOptions) {
+    return apiGet(`/api/media/${encodeURIComponent(mediaId)}`, MovieStatusSchema, options);
 }
 
 /** Resolve autoplay after an entire default file, independent of watch history. */

@@ -59,6 +59,8 @@ import {
     searchTypesFor,
 } from './box-search';
 
+import { loadTitleStatus, statusSubject, type TitleStatus } from './box-status';
+
 export const RESULTS_ID = 'home-assistant-results';
 export const resultOptionId = (index: number): string => `${RESULTS_ID}-${index}`;
 
@@ -180,6 +182,23 @@ export class BoxSearchState {
         this.searching && this.resultsFor === this.searchText ? this.searchResults : null,
     );
     readonly questions = $derived(instantQuestions(this.shownResults ?? []));
+    /**
+     * The title the status line is about: a bare title (no quick answer) whose
+     * results are those of this text, in a new question, not over a conversation.
+     */
+    readonly statusItem = $derived(
+        this.searching && !this.overConversation && this.exactResults
+            ? statusSubject(this.searchText, this.shownResults)
+            : null,
+    );
+    /** The line of the top title: null while it loads, or when nothing useful is known. */
+    titleStatus = $state<TitleStatus | null>(null);
+    /** The line is on its way: its place is held so the list does not move when it arrives. */
+    statusPending = $state(false);
+    /** Lines by library id for this session; null: looked up, nothing to say. */
+    // Not reactive on purpose: the effect that reads it must not rerun on a write.
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    private readonly statusCache = new Map<string, TitleStatus | null>();
 
     private keyFor(categories: readonly string[], text: string): string {
         return categories.length === 0 ? text : `${[...categories].sort().join('+')}:${text}`;
@@ -353,6 +372,37 @@ export class BoxSearchState {
                 if (this.quickBudget.take()) void this.runQuickPass(text);
             }, wait);
             return () => clearTimeout(timer);
+        });
+
+        // The status line of the top title: one lookup per title, after the same
+        // pause as the search, dropped when the text changes (see box-status.ts).
+        $effect(() => {
+            const item = this.statusItem;
+            const key = item?.catalogId ?? null;
+            if (!item || !key) {
+                this.titleStatus = null;
+                this.statusPending = false;
+                return;
+            }
+            if (this.statusCache.has(key)) {
+                this.titleStatus = this.statusCache.get(key) ?? null;
+                this.statusPending = false;
+                return;
+            }
+            this.titleStatus = null;
+            this.statusPending = true;
+            const controller = new AbortController();
+            const timer = setTimeout(async () => {
+                const status = await loadTitleStatus(item, controller.signal);
+                if (controller.signal.aborted) return;
+                this.statusCache.set(key, status);
+                this.titleStatus = status;
+                this.statusPending = false;
+            }, SEARCH_DEBOUNCE_MS);
+            return () => {
+                clearTimeout(timer);
+                controller.abort();
+            };
         });
     }
 
