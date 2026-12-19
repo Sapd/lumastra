@@ -491,9 +491,7 @@ export function episodeLabel(item: SearchResultItem): string {
     return season != null ? `S${season} E${episode}` : `E${episode}`;
 }
 
-/** Rows in the compact strip above the input during a conversation. */
-export const STRIP_RESULT_LIMIT = 4;
-/** More words than this is a sentence for the assistant, not a lookup. */
+/** More words than this is a sentence for the assistant, not a lookup (during a conversation). */
 export const STRIP_MAX_WORDS = 4;
 
 /**

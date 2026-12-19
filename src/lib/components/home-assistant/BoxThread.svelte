@@ -70,6 +70,8 @@
         const followups = (last.uiBlocks ?? []).flatMap((block) =>
             block.type === 'followups' ? block.chips : [],
         );
+        // Answer-specific follow-ups replace the opening chips: no second row of suggestions.
+        if (followups.length > 0) return [];
         return threadChips(chips, chipLabel, asked, followups);
     });
 </script>

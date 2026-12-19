@@ -7,10 +7,14 @@
   What the homepage box shows while the user types, before Enter: a short AI
   answer (when the pause asked for one), questions about the top result, and
   the library and TV guide results. Presentation only: HomeAssistantBox owns
-  the searching, the quick pass and the keyboard.
+  the searching, the quick pass and the keyboard. It is the panel's only
+  content while typing (over a conversation too), in the panel's one scroll
+  area. `compact` (a phone): no question chips and the filters in one sideways
+  row, so the first result starts near the top of the sheet.
 -->
 <script lang="ts">
     import { Icon, Sparkles, MagnifyingGlass } from 'svelte-hero-icons';
+    import { dragScroll } from '$lib/actions/drag-scroll';
     import SearchFilterBar from '$lib/components/search/SearchFilterBar.svelte';
     import { getSearchCategory, type SearchCategory } from '$lib/constants/search-categories';
     import * as m from '$lib/paraglide/messages.js';
@@ -55,6 +59,8 @@
         onthink: () => void;
         onall: () => void;
         onmovieclick: (detail: { movie: RecommendedMovie }) => void;
+        /** A phone: the room is short while the keyboard is up. */
+        compact?: boolean;
     }
 
     let {
@@ -80,6 +86,7 @@
         onthink,
         onall,
         onmovieclick,
+        compact = false,
     }: Props = $props();
 
     const rows = $derived(results ?? []);
@@ -192,7 +199,7 @@
         </section>
     {/if}
 
-    {#if questions.length > 0}
+    {#if questions.length > 0 && !compact}
         <div
             class="questions"
             role="group"
@@ -206,7 +213,7 @@
         </div>
     {/if}
 
-    <div class="filters" data-testid="home-assistant-filters">
+    <div class="filters" class:compact data-testid="home-assistant-filters" use:dragScroll>
         <SearchFilterBar
             inset={false}
             selectedCategoryFilters={selectedCategories}
@@ -273,7 +280,8 @@
                 {m.home_search_more_episodes({ count: hiddenEpisodes })}
             </button>
         {/if}
-    {:else if settled && !loading && programs.length === 0}
+    {:else if settled && !loading && programs.length === 0 && quick.status === 'idle'}
+        <!-- Not next to a quick answer: it may be the very thing the answer found. -->
         <p class="text-surface-400 text-sm" data-testid="home-assistant-no-results">
             {m.home_search_none({ name: chatbotName })}
         </p>
@@ -370,6 +378,26 @@
 
     .filters {
         min-width: 0;
+    }
+
+    /* One row that scrolls sideways (SearchFilterBar wraps by itself). */
+    .filters.compact {
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .filters.compact::-webkit-scrollbar {
+        display: none;
+    }
+
+    .filters.compact :global(nav) {
+        flex-wrap: nowrap;
+        width: max-content;
+    }
+
+    .filters.compact :global(nav button) {
+        flex: none;
+        white-space: nowrap;
     }
 
     .more-episodes {

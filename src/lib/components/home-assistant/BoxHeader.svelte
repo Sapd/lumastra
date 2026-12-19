@@ -4,8 +4,9 @@
 -->
 
 <!--
-  The panel's header: the assistant's name, "New conversation" (which asks
-  for a confirmation first) and the close button.
+  The panel's header: the assistant's name, "New conversation" (one click, no
+  confirmation; for a few seconds after it, "Conversation cleared · Undo" takes
+  its place) and the close button.
 -->
 <script lang="ts">
     import { Icon, Sparkles, XMark } from 'svelte-hero-icons';
@@ -13,24 +14,14 @@
 
     interface Props {
         chatbotName: string;
-        confirming: boolean;
         hasMessages: boolean;
-        confirmButtonEl?: HTMLButtonElement | null;
+        /** The conversation was just cleared and can come back. */
+        undoable: boolean;
         onnew: () => void;
-        onconfirm: () => void;
-        oncancel: () => void;
+        onundo: () => void;
         onclose: () => void;
     }
-    let {
-        chatbotName,
-        confirming,
-        hasMessages,
-        confirmButtonEl = $bindable(null),
-        onnew,
-        onconfirm,
-        oncancel,
-        onclose,
-    }: Props = $props();
+    let { chatbotName, hasMessages, undoable, onnew, onundo, onclose }: Props = $props();
 </script>
 
 <header class="panel-header">
@@ -39,19 +30,17 @@
         <span class="truncate">{chatbotName}</span>
     </span>
     <span class="flex items-center gap-2 shrink-0">
-        {#if confirming}
-            <span class="text-sm text-surface-300">
-                {m.home_assistant_new_confirm()}
+        {#if undoable}
+            <!-- Announced through the panel's persistent live region, not from here. -->
+            <span class="text-sm text-surface-300" data-testid="home-assistant-cleared">
+                {m.home_assistant_cleared()}
             </span>
             <button
                 type="button"
                 class="btn btn-sm variant-filled-primary"
-                bind:this={confirmButtonEl}
-                onclick={onconfirm}>
-                {m.confirm()}
-            </button>
-            <button type="button" class="btn btn-sm variant-ghost-surface" onclick={oncancel}>
-                {m.cancel()}
+                data-testid="home-assistant-undo"
+                onclick={onundo}>
+                {m.home_assistant_undo()}
             </button>
         {:else if hasMessages}
             <button type="button" class="btn btn-sm variant-ghost-surface" onclick={onnew}>

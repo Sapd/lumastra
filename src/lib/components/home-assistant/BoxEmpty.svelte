@@ -5,21 +5,29 @@
 
 <!--
   The panel before anything is typed or asked: "Continue earlier conversation"
-  (the last conversation, set aside when the modal opened), the hint, the slot's chips again (they sit under the
-  panel) and the recent searches the ⌘F overlay keeps too. It renders into the
+  (the last conversation, set aside when the modal opened), the hint, one row of
+  poster tiles (continue, new episodes, picks; only with two or more), the slot's
+  chips again (they sit under the panel; with the row, only the few a poster cannot
+  say) and the five latest of the recent searches the ⌘F overlay keeps too. It renders into the
   panel's scroll column without a wrapper of its own.
 -->
 <script lang="ts">
     import { Icon, MagnifyingGlass, ArrowUturnLeft } from 'svelte-hero-icons';
     import * as m from '$lib/paraglide/messages.js';
-    import type { HomeChip } from '$lib/schemas/assistant-ui.js';
+    import type { HomeChip, HomeTile } from '$lib/schemas/assistant-ui.js';
     import { chipLabel } from '$lib/components/ai-assistant/assistant-ui-text.js';
+    import BoxTiles from './BoxTiles.svelte';
+    import { MIN_TILES, chipsUnderTiles } from './box-tiles';
 
     /** Chips that stagger in; later ones share the last delay. */
     const MAX_STAGGERED_CHIPS = 6;
+    /** The list is a shortcut, not a history. */
+    const MAX_RECENT = 5;
 
     interface Props {
         chips: readonly HomeChip[];
+        /** Poster tiles; fewer than two: no row, and the chips stay whole. */
+        tiles?: readonly HomeTile[];
         /** A time-aware greeting above the hint; empty: just the hint. */
         greeting?: string;
         /** The conversation set aside when the modal opened can be brought back. */
@@ -27,19 +35,26 @@
         recentSearches: readonly string[];
         oncontinue: () => void;
         onchip: (chip: HomeChip) => void;
+        ontile?: (tile: HomeTile) => void;
         onrecent: (query: string) => void;
         onclearrecent: () => void;
     }
     let {
         chips,
+        tiles = [],
         greeting = '',
         canContinue,
         recentSearches,
         oncontinue,
         onchip,
+        ontile,
         onrecent,
         onclearrecent,
     }: Props = $props();
+
+    const showTiles = $derived(tiles.length >= MIN_TILES && !!ontile);
+    const shownChips = $derived(showTiles ? chipsUnderTiles(chips, tiles) : chips);
+    const recent = $derived(recentSearches.slice(0, MAX_RECENT));
 </script>
 
 {#if canContinue}
@@ -56,14 +71,17 @@
     <p class="text-surface-100 text-base" data-testid="home-assistant-greeting">{greeting}</p>
 {/if}
 <p class="text-surface-400 text-sm">{m.home_assistant_empty()}</p>
+{#if showTiles && ontile}
+    <BoxTiles {tiles} {ontile} />
+{/if}
 <!-- The slot's chips sit under the panel, so the empty panel repeats them. -->
-{#if chips.length > 0}
+{#if shownChips.length > 0}
     <div
         class="panel-chips"
         role="group"
         aria-label={m.home_assistant_suggestions()}
         data-testid="home-assistant-panel-chips">
-        {#each chips as chip, chipIndex (chipIndex)}
+        {#each shownChips as chip, chipIndex (chipIndex)}
             <button
                 type="button"
                 class="slot-chip"
@@ -75,7 +93,7 @@
     </div>
 {/if}
 <!-- Shared with the search overlay: the same list in both places. -->
-{#if recentSearches.length > 0}
+{#if recent.length > 0}
     <section class="recent" data-testid="home-assistant-recent">
         <div class="recent-head">
             <h3 class="recent-title">{m.search_recent_searches()}</h3>
@@ -83,13 +101,13 @@
                 {m.search_clear_recent()}
             </button>
         </div>
-        {#each recentSearches as recent (recent)}
-            <button type="button" class="recent-item" onclick={() => onrecent(recent)}>
+        {#each recent as entry (entry)}
+            <button type="button" class="recent-item" onclick={() => onrecent(entry)}>
                 <Icon
                     src={MagnifyingGlass}
                     class="w-4 h-4 shrink-0 text-surface-400"
                     aria-hidden="true" />
-                <span class="truncate">{recent}</span>
+                <span class="truncate">{entry}</span>
             </button>
         {/each}
     </section>
@@ -193,10 +211,10 @@
         align-items: center;
         gap: 0.75rem;
         min-width: 0;
-        padding: 0.5rem 0.75rem;
+        padding: 0.25rem 0.75rem;
         border-radius: 0.5rem;
         text-align: left;
-        font-size: 0.875rem;
+        font-size: 0.8125rem;
         color: var(--color-surface-200);
     }
 

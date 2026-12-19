@@ -36,6 +36,23 @@
   back on close; opened from elsewhere it scales and fades in from the center.
   The DOM stays until that ends. Only clip-path, transform and opacity move,
   so the page never shifts. `prefers-reduced-motion` gets opacity fades only.
+
+  Inside the modal:
+
+  - The INPUT sits under the header while the modal is empty or searching (search
+    style) and docks to the bottom once a conversation exists (after the first
+    Enter or answered chip, or "Continue earlier conversation"), until it is
+    cleared. On a phone it is always at the bottom, next to the keyboard (the
+    sheet follows `visualViewport`). It is one node: only its flex `order`
+    changes, so focus never leaves it; the move is one FLIP slide of 240 ms
+    (none with `prefers-reduced-motion`).
+  - The first screen shows a row of poster tiles (continue, new episodes, picks)
+    above a few text chips the posters cannot say (BoxEmpty).
+  - Typing a title lookup over a conversation hides the thread and shows only
+    the results, in the panel's one scroll area; emptying the input, Escape or
+    Enter brings the thread back, scrolled where it was.
+  - "New conversation" clears at once and offers Undo for six seconds in the
+    header; undo restores the way "Continue earlier conversation" does.
 -->
 <script lang="ts">
     import { onMount, tick, untrack } from 'svelte';
@@ -52,6 +69,7 @@
         AssistantDialogId,
         HomeAssistantData,
         HomeChip,
+        HomeTile,
     } from '$lib/schemas/assistant-ui.js';
     import { navigateToWatch } from '$lib/stores/watch-navigation';
     import { navigateTo } from '$lib/paths';
@@ -74,20 +92,13 @@
     import BoxHeader from './BoxHeader.svelte';
     import BoxSearch from './BoxSearch.svelte';
     import BoxSlot from './BoxSlot.svelte';
-    import BoxStrip from './BoxStrip.svelte';
     import BoxThread from './BoxThread.svelte';
     import {
         AssistantChat,
         MAX_MESSAGE_LENGTH,
         historyCutoffKey,
     } from './assistant-chat.svelte.js';
-    import {
-        BoxSearchState,
-        RESULTS_ID,
-        STRIP_ID,
-        resultOptionId,
-        stripOptionId,
-    } from './box-search-state.svelte.js';
+    import { BoxSearchState, RESULTS_ID, resultOptionId } from './box-search-state.svelte.js';
     import { BoxDrill, DRILL_ID, drillOptionId } from './box-drill.svelte.js';
     import { drillKey, topLevelKey, type DrillKeyContext } from './box-drill';
     import { createCardActions } from './box-card-actions';
@@ -98,6 +109,7 @@
         BACKDROP_OUT_MS,
         PHONE_MAX_WIDTH,
         REDUCED_MS,
+        COMPOSER_MOVE_MS,
         panelIn,
         panelOut,
     } from './box-motion';
@@ -118,9 +130,8 @@
     let panelStyle = $state('');
     /** The slot the modal grows out of; null when it opened from elsewhere. */
     let motionSlot = $state<HTMLElement | null>(null);
-    /** "New conversation" was clicked once and waits for its confirmation. */
-    let confirmingNew = $state(false);
-    let confirmButtonEl = $state<HTMLButtonElement | null>(null);
+    /** The sheet layout (under 640 px wide): the input stays at the bottom. */
+    let phone = $state(false);
     /** Whatever had focus when the modal opened, so closing can give it back. */
     let openerEl: HTMLElement | null = null;
     /** It opened from the slot (even when the slot was off screen and nothing grew from it). */
@@ -131,8 +142,10 @@
     let slotEl = $state<HTMLElement | null>(null);
     let slotInputEl = $state<HTMLTextAreaElement | null>(null);
     let panelInputEl = $state<HTMLTextAreaElement | null>(null);
+    let composerEl = $state<HTMLFormElement | null>(null);
 
     const chatbotName = $derived(data.chatbotName);
+    const tiles = $derived(data.tiles ?? []);
 
     // The user's own clock (the server does not know their zone): set after mount, so the
     // server-rendered chips stay plain and nothing mismatches. Once per page load.
@@ -187,6 +200,59 @@
         hasLiveTv: () => hasLiveTv,
     });
 
+    /** Results (or the series drill) are on screen instead of the empty state or the thread. */
+    const showResults = $derived(drill.isActive || search.searching);
+    /** The input is at the bottom: a conversation exists (or is being answered), or it is a phone. */
+    const docked = $derived(phone || chat.messages.length > 0 || chat.waiting);
+
+    // The input's move between the top and the bottom is one slide (FLIP): its
+    // place before the change is read before the DOM updates, the difference
+    // is played back as a transform after. Focus stays: it is the same node.
+    let composerTopBefore: number | null = null;
+    $effect.pre(() => {
+        void docked;
+        const el = composerEl;
+        composerTopBefore = el ? el.getBoundingClientRect().top : null;
+    });
+    $effect(() => {
+        void docked;
+        const el = composerEl;
+        const before = composerTopBefore;
+        composerTopBefore = null;
+        if (!el || before === null || reducedMotion || typeof el.animate !== 'function') return;
+        const delta = before - el.getBoundingClientRect().top;
+        if (Math.abs(delta) < 1) return;
+        el.animate([{ transform: `translateY(${delta}px)` }, { transform: 'translateY(0)' }], {
+            duration: COMPOSER_MOVE_MS,
+            easing: 'cubic-bezier(0.2, 0, 0, 1)',
+        });
+    });
+
+    // The thread comes back scrolled where it was when the results go away.
+    let threadScrollTop = 0;
+    let resultsWereShown = false;
+    $effect.pre(() => {
+        const showing = showResults;
+        untrack(() => {
+            if (showing && !resultsWereShown && scroll.scrollEl) {
+                threadScrollTop = scroll.scrollEl.scrollTop;
+            }
+        });
+    });
+    $effect(() => {
+        const showing = showResults;
+        untrack(() => {
+            const el = scroll.scrollEl;
+            if (el && showing && !resultsWereShown) {
+                el.scrollTop = 0;
+            } else if (el && !showing && resultsWereShown && chat.messages.length > 0) {
+                el.scrollTop = threadScrollTop;
+                void tick().then(scroll.updateSpacer);
+            }
+            resultsWereShown = showing;
+        });
+    });
+
     function portal(node: HTMLElement): { destroy: () => void } {
         document.body.appendChild(node);
         return { destroy: () => node.remove() };
@@ -200,7 +266,8 @@
      * stylesheet centers it and no inline style is needed.
      */
     function placePanel(): void {
-        if (window.innerWidth >= PHONE_MAX_WIDTH) {
+        phone = window.innerWidth < PHONE_MAX_WIDTH;
+        if (!phone) {
             panelStyle = '';
             return;
         }
@@ -224,7 +291,6 @@
         recentSearches = getRecentSearches();
         if (open) return;
         search.chosenFilter = null;
-        confirmingNew = false;
         const active = document.activeElement;
         openerEl = active instanceof HTMLElement && active !== document.body ? active : null;
         openedFromSlot = fromSlot;
@@ -253,7 +319,6 @@
      */
     function closePanel(): void {
         if (!open) return;
-        confirmingNew = false;
         open = false;
     }
 
@@ -273,42 +338,26 @@
         });
     }
 
-    /** Start over: the first click asks, "Confirm" clears the conversation. */
-    async function askNewConversation(): Promise<void> {
-        confirmingNew = true;
-        await tick();
-        confirmButtonEl?.focus();
-    }
-
-    function cancelNewConversation(): void {
-        confirmingNew = false;
-        panelInputEl?.focus();
-    }
-
     function clearConversation(): void {
         chat.clearConversation();
         scroll.reset();
     }
 
+    /** One click, no confirmation: the header offers Undo for a few seconds (see AssistantChat.startOver). */
     function newConversation(): void {
-        // A question still waiting for its answer is dropped with the conversation.
-        chat.stopWaiting();
-        confirmingNew = false;
-        clearConversation();
+        chat.startOver();
+        scroll.reset();
         draft = '';
-        chat.forgetEarlier();
-        // Stays cleared across reloads: the history call only returns what came after.
-        chat.setHistoryCutoff();
+        chat.announcement = m.home_assistant_cleared();
         panelInputEl?.focus();
     }
 
     function onPanelKeydown(event: KeyboardEvent): void {
         if (event.key === 'Escape') {
             event.stopPropagation();
-            // Escape answers the question first: it cancels "Start over?".
-            if (confirmingNew) cancelNewConversation();
-            else if (drill.isActive) drillBack();
-            else if (search.stripShown) search.hideStrip();
+            if (drill.isActive) drillBack();
+            // Over a conversation, Escape sends the results away and brings the thread back.
+            else if (search.overConversation) search.hideResults();
             else closePanel();
         }
     }
@@ -379,6 +428,12 @@
             await openPanel(fromSlot);
             await chat.showResolved(chip);
         })();
+    }
+
+    /** A poster tile does what the same card does in an answer: play it, or open its details. */
+    function chooseTile(tile: HomeTile): void {
+        if (tile.movie.actionType === 'watch') cards.play({ movie: tile.movie });
+        else cards.open({ movie: tile.movie });
     }
 
     /**
@@ -689,12 +744,10 @@
             data-testid="home-assistant-panel">
             <BoxHeader
                 {chatbotName}
-                confirming={confirmingNew}
                 hasMessages={chat.messages.length > 0}
-                bind:confirmButtonEl
-                onnew={() => void askNewConversation()}
-                onconfirm={newConversation}
-                oncancel={cancelNewConversation}
+                undoable={chat.undoable}
+                onnew={newConversation}
+                onundo={() => void chat.undoStartOver()}
                 onclose={closePanel} />
 
             <!-- One persistent live region: "answer ready" / "taking longer" are
@@ -707,6 +760,38 @@
                 data-testid="home-assistant-announce">
                 {chat.announcement}
             </div>
+
+            <!-- Under the header; docked to the bottom by `order` once a conversation exists. -->
+            <BoxComposer
+                {chatbotName}
+                bind:draft
+                bind:inputEl={panelInputEl}
+                maxLength={MAX_MESSAGE_LENGTH}
+                conversing={chat.messages.length > 0}
+                {docked}
+                bind:formEl={composerEl}
+                waiting={chat.waiting}
+                streaming={!!chat.streamingText}
+                role={showResults ? 'combobox' : undefined}
+                expanded={drill.isActive
+                    ? drill.rows.length > 0
+                    : search.searching
+                      ? (search.shownResults?.length ?? 0) > 0
+                      : undefined}
+                autocomplete={showResults ? 'list' : undefined}
+                controls={drill.isActive ? DRILL_ID : search.searching ? RESULTS_ID : undefined}
+                activedescendant={drill.isActive
+                    ? drill.activeRow
+                        ? drillOptionId(
+                              drill.level === 'episodes' ? 'episodes' : 'seasons',
+                              drill.active,
+                          )
+                        : undefined
+                    : search.searching && search.activeResult >= 0
+                      ? resultOptionId(search.activeResult)
+                      : undefined}
+                onkeydown={onInputKeydown}
+                onsubmit={() => void send(draft, 'typed')} />
 
             <div class="panel-scroll" bind:this={scroll.scrollEl}>
                 {#if drill.isActive}
@@ -752,88 +837,42 @@
                         onask={(text) => void send(text, 'chip')}
                         onthink={() => void send(search.searchText, 'typed')}
                         onall={openAllResults}
-                        onmovieclick={cards.open} />
+                        onmovieclick={cards.open}
+                        compact={phone} />
                 {:else if chat.messages.length === 0 && !chat.waiting && chat.emptyReady}
                     <BoxEmpty
                         {chips}
+                        {tiles}
                         greeting={personal?.greeting}
                         canContinue={!!chat.earlier}
                         {recentSearches}
                         oncontinue={() => void chat.continueEarlier()}
                         onchip={(chip) => chooseChip(chip)}
+                        ontile={chooseTile}
                         onrecent={useRecent}
                         onclearrecent={clearRecent} />
                 {/if}
 
-                <BoxThread
-                    {chat}
-                    {hasRequestPermission}
-                    spacerHeight={scroll.spacerHeight}
-                    bind:spacerEl={scroll.spacerEl}
-                    onfollowup={(text) => void send(text, 'chip')}
-                    onplay={cards.play}
-                    onrequest={cards.request}
-                    onmovieclick={cards.open}
-                    onopendialog={openDialog}
-                    onnavigate={() => closePanel()}
-                    onstop={() => chat.stopWaiting()}
-                    onretry={retryLast}
-                    {chips}
-                    onchip={(chip) => chooseChip(chip)} />
+                <!-- Typing a lookup over a conversation hides the thread (it keeps its place)
+                     and shows only the results; `display: contents` otherwise. -->
+                <div class="thread-wrap" hidden={showResults && chat.messages.length > 0}>
+                    <BoxThread
+                        {chat}
+                        {hasRequestPermission}
+                        spacerHeight={scroll.spacerHeight}
+                        bind:spacerEl={scroll.spacerEl}
+                        onfollowup={(text) => void send(text, 'chip')}
+                        onplay={cards.play}
+                        onrequest={cards.request}
+                        onmovieclick={cards.open}
+                        onopendialog={openDialog}
+                        onnavigate={() => closePanel()}
+                        onstop={() => chat.stopWaiting()}
+                        onretry={retryLast}
+                        {chips}
+                        onchip={(chip) => chooseChip(chip)} />
+                </div>
             </div>
-
-            {#if search.stripShown}
-                <BoxStrip
-                    query={search.stripText}
-                    {chatbotName}
-                    results={search.stripRows}
-                    activeIndex={search.stripActive}
-                    listboxId={STRIP_ID}
-                    optionId={stripOptionId}
-                    onopen={(item) => openResult(item, search.stripText)}
-                    onplay={(item) => playResult(item, search.stripText)} />
-            {/if}
-
-            <BoxComposer
-                {chatbotName}
-                bind:draft
-                bind:inputEl={panelInputEl}
-                maxLength={MAX_MESSAGE_LENGTH}
-                conversing={chat.messages.length > 0}
-                waiting={chat.waiting}
-                streaming={!!chat.streamingText}
-                role={drill.isActive || search.searching || search.stripShown
-                    ? 'combobox'
-                    : undefined}
-                expanded={drill.isActive
-                    ? drill.rows.length > 0
-                    : search.searching
-                      ? (search.shownResults?.length ?? 0) > 0
-                      : search.stripShown || undefined}
-                autocomplete={drill.isActive || search.searching || search.stripShown
-                    ? 'list'
-                    : undefined}
-                controls={drill.isActive
-                    ? DRILL_ID
-                    : search.searching
-                      ? RESULTS_ID
-                      : search.stripShown
-                        ? STRIP_ID
-                        : undefined}
-                activedescendant={drill.isActive
-                    ? drill.activeRow
-                        ? drillOptionId(
-                              drill.level === 'episodes' ? 'episodes' : 'seasons',
-                              drill.active,
-                          )
-                        : undefined
-                    : search.searching && search.activeResult >= 0
-                      ? resultOptionId(search.activeResult)
-                      : search.stripShown && search.stripActive >= 0
-                        ? stripOptionId(search.stripActive)
-                        : undefined}
-                onkeydown={onInputKeydown}
-                onsubmit={() => void send(draft, 'typed')} />
         </div>
     </div>
 {/if}
@@ -919,6 +958,14 @@
             --panel-height-pct: 90;
             --panel-height-max: 72rem;
         }
+    }
+
+    .thread-wrap {
+        display: contents;
+    }
+
+    .thread-wrap[hidden] {
+        display: none;
     }
 
     .panel-scroll {

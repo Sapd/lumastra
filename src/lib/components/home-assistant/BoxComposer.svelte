@@ -5,7 +5,11 @@
 
 <!--
   The panel's input row: search until a conversation starts, then the
-  assistant's mark. While a results list or the strip is open the textarea is
+  assistant's mark. It sits at the top of the panel (under the header) while
+  the panel is empty or searching and docks to the bottom once a conversation
+  exists (always at the bottom on a phone, next to the keyboard). It is the one
+  node in both places: only its flex `order` changes, so focus, caret and the
+  combobox wiring stay; the owner animates the move. While a results list or the strip is open the textarea is
   a combobox for it (the rows are picked with the arrow keys through
   aria-activedescendant); HomeAssistantBox owns the keys and the ids.
 -->
@@ -20,6 +24,9 @@
         maxLength: number;
         /** A conversation is on screen. */
         conversing: boolean;
+        /** At the bottom of the panel (a conversation, or a phone) instead of under the header. */
+        docked: boolean;
+        formEl?: HTMLFormElement | null;
         waiting: boolean;
         /** The answer text is streaming: the running light has done its job. */
         streaming: boolean;
@@ -37,6 +44,8 @@
         inputEl = $bindable(null),
         maxLength,
         conversing,
+        docked,
+        formEl = $bindable(null),
         waiting,
         streaming,
         role,
@@ -51,6 +60,9 @@
 
 <form
     class="panel-input-row"
+    class:docked
+    data-docked={docked}
+    bind:this={formEl}
     onsubmit={(event) => {
         event.preventDefault();
         onsubmit();
@@ -103,6 +115,12 @@
         border-radius: 0.75rem;
         border: 1px solid var(--color-surface-600);
         background: rgb(var(--color-surface-800-rgb) / 0.8);
+    }
+
+    /* Under the header by default (after it in the DOM, so Tab goes the way the eye does);
+       the bottom once docked. */
+    .panel-input-row.docked {
+        order: 1;
     }
 
     .panel-input-row:focus-within {

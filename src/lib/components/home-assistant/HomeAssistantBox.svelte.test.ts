@@ -539,22 +539,33 @@ describe('UI blocks', () => {
         expect(sent[1].payload.origin).toBe('chip');
     });
 
-    it('offers the homepage chips again under a settled answer, minus what was asked', async () => {
+    it('offers the homepage chips again under a settled answer without follow-ups, minus what was asked', async () => {
         await ask();
         expect(screen.queryByTestId('home-assistant-thread-chips')).toBeNull();
-        sent[0].handlers.onUi?.({ type: 'followups', chips: ['A short film tonight'] });
         await answer(0, 'x');
         const row = await screen.findByTestId('home-assistant-thread-chips');
         const labels = [...row.querySelectorAll('button')].map((b) => b.textContent?.trim());
-        // "Surprise me" was the question, "A short film tonight" is already a follow-up.
+        // "Surprise me" was the question; the other two are offered again.
         expect(labels).not.toContain('Surprise me');
-        expect(labels).not.toContain('A short film tonight');
-        expect(labels).toHaveLength(1);
+        expect(labels).toContain('A short film tonight');
+        expect(labels).toHaveLength(2);
         await fireEvent.click(row.querySelector('button')!);
         await waitFor(() => expect(sent).toHaveLength(2));
         expect(sent[1].payload.origin).toBe('chip');
         // While the next answer is on its way the row is gone.
         expect(screen.queryByTestId('home-assistant-thread-chips')).toBeNull();
+    });
+
+    it('does not repeat the opening chips under an answer that has its own follow-ups', async () => {
+        await ask();
+        sent[0].handlers.onUi?.({ type: 'followups', chips: ['A short film tonight'] });
+        await answer(0, 'x');
+        expect(screen.queryByTestId('home-assistant-thread-chips')).toBeNull();
+        expect(
+            within(screen.getByRole('dialog')).getByRole('button', {
+                name: 'A short film tonight',
+            }),
+        ).toBeTruthy();
     });
 });
 
@@ -1367,8 +1378,10 @@ describe('search as the one door', () => {
         return panel.querySelector('textarea') as HTMLTextAreaElement;
     };
     const rows = () => [
-        ...screen.getByTestId('home-assistant-strip').querySelectorAll('[role="option"]'),
+        ...screen.getByTestId('home-assistant-results').querySelectorAll('[role="option"]'),
     ];
+    const threadHidden = () =>
+        screen.getByRole('dialog').querySelector('.thread-wrap')!.hasAttribute('hidden');
     const dune = () => ({
         data: { items: [result('Dune', 'movie'), result('Dune Two', 'movie')] },
         error: null,
@@ -1407,14 +1420,36 @@ describe('search as the one door', () => {
         expect(openHandler).not.toHaveBeenCalled();
     });
 
-    it('shows a results strip above the input for a lookup, without hiding the conversation', async () => {
+    it('replaces the thread with the results while a lookup is typed, and brings the thread back when it is emptied', async () => {
         const input = await talk();
+        expect(threadHidden()).toBe(false);
         searchLibrary.mockResolvedValue(dune());
         await fireEvent.input(input, { target: { value: 'dune' } });
         await waitFor(() => expect(rows()).toHaveLength(2));
-        expect(screen.getByRole('dialog').textContent).toContain('An answer.');
-        expect(screen.queryByTestId('home-assistant-search')).toBeNull();
+        expect(threadHidden()).toBe(true);
+        // One list in the panel's one scroll area: no strip with a scroll box of its own.
+        expect(screen.queryByTestId('home-assistant-strip')).toBeNull();
+        const scroller = screen.getByRole('dialog').querySelector('.panel-scroll')!;
+        expect(scroller.contains(screen.getByTestId('home-assistant-search'))).toBe(true);
         expect(searchLibrary).toHaveBeenCalledWith('dune', expect.anything());
+
+        await fireEvent.input(input, { target: { value: '' } });
+        await waitFor(() => expect(screen.queryByTestId('home-assistant-search')).toBeNull());
+        expect(threadHidden()).toBe(false);
+        expect(screen.getByRole('dialog').textContent).toContain('An answer.');
+    });
+
+    it('brings the thread back scrolled where it was', async () => {
+        const input = await talk();
+        const scroller = screen.getByRole('dialog').querySelector('.panel-scroll') as HTMLElement;
+        scroller.scrollTop = 140;
+        searchLibrary.mockResolvedValue(dune());
+        await fireEvent.input(input, { target: { value: 'dune' } });
+        await waitFor(() => expect(rows()).toHaveLength(2));
+        expect(scroller.scrollTop).toBe(0);
+        await fireEvent.input(input, { target: { value: '' } });
+        await waitFor(() => expect(threadHidden()).toBe(false));
+        await waitFor(() => expect(scroller.scrollTop).toBe(140));
     });
 
     it('does not search a sentence or a question during a conversation', async () => {
@@ -1423,17 +1458,20 @@ describe('search as the one door', () => {
         await fireEvent.input(input, { target: { value: 'why is that one so long?' } });
         await new Promise((resolve) => setTimeout(resolve, 300));
         expect(searchLibrary).not.toHaveBeenCalled();
-        expect(screen.queryByTestId('home-assistant-strip')).toBeNull();
+        expect(screen.queryByTestId('home-assistant-search')).toBeNull();
+        expect(threadHidden()).toBe(false);
     });
 
-    it('picks a strip row with the arrows and opens it with Enter', async () => {
+    it('picks a row with the arrows and opens it with Enter, over a conversation too', async () => {
         const input = await talk();
         searchLibrary.mockResolvedValue(dune());
         await fireEvent.input(input, { target: { value: 'dune' } });
         await waitFor(() => expect(rows()).toHaveLength(2));
+        expect(input.getAttribute('role')).toBe('combobox');
+        expect(input.getAttribute('aria-controls')).toBe('home-assistant-results');
         await fireEvent.keyDown(input, { key: 'ArrowDown' });
         await fireEvent.keyDown(input, { key: 'ArrowDown' });
-        expect(input.getAttribute('aria-activedescendant')).toBe('home-assistant-strip-results-1');
+        expect(input.getAttribute('aria-activedescendant')).toBe('home-assistant-results-1');
         await fireEvent.keyDown(input, { key: 'Enter' });
         expect(openHandler).toHaveBeenCalledWith(
             expect.objectContaining({ title: 'Dune Two' }),
@@ -1442,7 +1480,7 @@ describe('search as the one door', () => {
         expect(sent).toHaveLength(1);
     });
 
-    it('Enter without a picked row still sends the text as a follow-up', async () => {
+    it('Enter without a picked row sends the text as a follow-up, and the thread is back', async () => {
         const input = await talk();
         searchLibrary.mockResolvedValue(dune());
         await fireEvent.input(input, { target: { value: 'dune' } });
@@ -1450,20 +1488,36 @@ describe('search as the one door', () => {
         await fireEvent.keyDown(input, { key: 'Enter' });
         await waitFor(() => expect(sent).toHaveLength(2));
         expect(sent[1].payload).toMatchObject({ message: 'dune' });
+        await waitFor(() => expect(threadHidden()).toBe(false));
+        expect(screen.queryByTestId('home-assistant-search')).toBeNull();
     });
 
-    it('hides the strip on Escape (the modal stays) and when the draft is cleared', async () => {
+    it('asks no quick answer over a conversation, however long the draft rests', async () => {
+        const input = await talk();
+        searchLibrary.mockResolvedValue(dune());
+        await fireEvent.input(input, { target: { value: 'dune' } });
+        await waitFor(() => expect(rows()).toHaveLength(2));
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        expect(sent).toHaveLength(1);
+        expect(screen.queryByTestId('home-assistant-quick')).toBeNull();
+    });
+
+    it('Escape sends the results away and brings the thread back (the modal stays); typing on shows them again', async () => {
         const input = await talk();
         searchLibrary.mockResolvedValue(dune());
         await fireEvent.input(input, { target: { value: 'dune' } });
         await waitFor(() => expect(rows()).toHaveLength(2));
         await fireEvent.keyDown(input, { key: 'Escape' });
-        expect(screen.queryByTestId('home-assistant-strip')).toBeNull();
+        expect(screen.queryByTestId('home-assistant-search')).toBeNull();
+        expect(threadHidden()).toBe(false);
         expect(screen.queryByRole('dialog')).not.toBeNull();
         await fireEvent.input(input, { target: { value: 'dunes' } });
         await waitFor(() => expect(rows()).toHaveLength(2));
-        await fireEvent.input(input, { target: { value: '' } });
-        await waitFor(() => expect(screen.queryByTestId('home-assistant-strip')).toBeNull());
+        // A second Escape leaves again; a third closes the modal only with nothing to hide.
+        await fireEvent.keyDown(input, { key: 'Escape' });
+        expect(threadHidden()).toBe(false);
+        await fireEvent.keyDown(input, { key: 'Escape' });
+        await waitFor(() => expect(screen.queryByTestId('home-assistant-layer')).toBeNull());
     });
 
     it('openSearch(query) opens the modal with the text as the draft, shows results, sends nothing', async () => {
@@ -1513,48 +1567,88 @@ describe('modal: header, new conversation, history, retry, entry points', () => 
         expect(screen.getByRole('dialog').querySelector('a[href*="/assistant"]')).toBeNull();
     });
 
-    it('starts over with a two-step confirm, and stores the history cutoff', async () => {
+    it('starts over with one click, no confirmation, and stores the history cutoff', async () => {
         render(HomeAssistantBox, { data });
         await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
         await waitFor(() => expect(sent).toHaveLength(1));
         await answer(0, 'Here is one.');
-
-        await fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
-        expect(screen.getByText('Start over?')).toBeTruthy();
-        // Nothing is cleared by the first click.
-        expect(screen.getByRole('dialog').textContent).toContain('Here is one.');
         expect(localStorage.getItem(CUTOFF_KEY)).toBeNull();
 
-        // Cancel keeps everything.
-        await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-        expect(screen.queryByText('Start over?')).toBeNull();
-        expect(screen.getByRole('dialog').textContent).toContain('Here is one.');
-
         await fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
-        await fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+        expect(screen.queryByText('Start over?')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull();
         await waitFor(() =>
             expect(screen.getByRole('dialog').textContent).not.toContain('Here is one.'),
         );
         expect(Number.isNaN(Date.parse(localStorage.getItem(CUTOFF_KEY)!))).toBe(false);
         // The empty state is back, and the next question carries no history.
-        expect(screen.getByTestId('home-assistant-panel-chips')).toBeTruthy();
         await fireEvent.click(
-            screen.getByTestId('home-assistant-panel-chips').querySelectorAll('button')[1],
+            within(screen.getByTestId('home-assistant-panel-chips')).getByRole('button', {
+                name: 'A short film tonight',
+            }),
         );
         await waitFor(() => expect(sent).toHaveLength(2));
         expect(sent[1].payload).toMatchObject({ message: 'A short film tonight' });
         expect(sent[1].payload.history).toEqual([]);
     });
 
-    it('Escape cancels the confirm first and closes the modal on the second press', async () => {
+    it('offers Undo in the header after "New conversation", and Undo restores the talk and the cutoff', async () => {
+        localStorage.setItem(CUTOFF_KEY, '2026-12-01T10:00:00.000Z');
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        await answer(0, 'Here is one.');
+
+        await fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+        expect(screen.getByTestId('home-assistant-cleared').textContent).toContain(
+            'Conversation cleared',
+        );
+        expect(screen.getByTestId('home-assistant-announce').textContent).toContain(
+            'Conversation cleared',
+        );
+        // The button the undo replaces is gone while it is offered.
+        expect(screen.queryByRole('button', { name: 'New conversation' })).toBeNull();
+        expect(localStorage.getItem(CUTOFF_KEY)).not.toBe('2026-12-01T10:00:00.000Z');
+
+        await fireEvent.click(screen.getByTestId('home-assistant-undo'));
+        await waitFor(() =>
+            expect(screen.getByRole('dialog').textContent).toContain('Here is one.'),
+        );
+        expect(screen.queryByTestId('home-assistant-undo')).toBeNull();
+        expect(localStorage.getItem(CUTOFF_KEY)).toBe('2026-12-01T10:00:00.000Z');
+        expect(screen.getByRole('button', { name: 'New conversation' })).toBeTruthy();
+        // Back to talking: the input is docked again and still focused.
+        expect(document.activeElement).toBe(
+            screen.getByTestId('home-assistant-panel').querySelector('textarea'),
+        );
+    });
+
+    it('the Undo goes away by itself after six seconds', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        await answer(0, 'Here is one.');
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            await fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+            expect(screen.getByTestId('home-assistant-undo')).toBeTruthy();
+            await vi.advanceTimersByTimeAsync(5900);
+            expect(screen.queryByTestId('home-assistant-undo')).not.toBeNull();
+            await vi.advanceTimersByTimeAsync(200);
+            expect(screen.queryByTestId('home-assistant-undo')).toBeNull();
+            // Nothing earlier is offered either: it is gone.
+            expect(screen.queryByTestId('home-assistant-continue-earlier')).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('Escape closes the modal, also while the Undo is offered', async () => {
         render(HomeAssistantBox, { data });
         await fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }));
         await waitFor(() => expect(sent).toHaveLength(1));
         await answer(0, 'Here is one.');
         await fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
-        await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-        expect(screen.queryByText('Start over?')).toBeNull();
-        expect(layer()).not.toBeNull();
         await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
         await waitFor(() => expect(layer()).toBeNull());
     });
@@ -2011,7 +2105,6 @@ describe('abort paths, a slow stream, scroll lock and announcements', () => {
         await ask();
         sent[0].handlers.onStatus?.({ phase: 'model', round: 1 });
         await fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
-        await fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
         await waitFor(() => expect(screen.queryByTestId('home-assistant-waiting')).toBeNull());
         expect(sent[0].signal?.aborted).toBe(true);
         const dialog = screen.getByRole('dialog');
@@ -2510,5 +2603,433 @@ describe('season and episode drill-in', () => {
         await new Promise((r) => setTimeout(r, 0));
         expect(seasonRows()).toHaveLength(0);
         expect(resultsShown()).toBe(true);
+    });
+});
+
+describe('contradiction line', () => {
+    it('shows "Nothing in your library matches" for an empty search without an answer', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        const panel = await screen.findByTestId('home-assistant-panel');
+        await fireEvent.input(panel.querySelector('textarea')!, { target: { value: 'Quillon' } });
+        expect(await screen.findByTestId('home-assistant-no-results')).toBeTruthy();
+    });
+
+    it('does not show it under a quick answer that is loading or done', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        const panel = await screen.findByTestId('home-assistant-panel');
+        await fireEvent.input(panel.querySelector('textarea')!, {
+            target: { value: 'wann läuft Quillon' },
+        });
+        await waitFor(() => expect(sent).toHaveLength(1), { timeout: 2500 });
+        // Loading: the empty results are settled, the answer is on its way.
+        await screen.findByTestId('home-assistant-quick');
+        expect(screen.queryByTestId('home-assistant-no-results')).toBeNull();
+        sent[0].handlers.onDone?.(done('Heute um 20:15.') as never);
+        sent[0].finish();
+        await waitFor(() =>
+            expect(screen.getByTestId('home-assistant-quick').textContent).toContain('20:15'),
+        );
+        expect(screen.queryByTestId('home-assistant-no-results')).toBeNull();
+    });
+});
+
+describe('input position', () => {
+    const modalInput = () =>
+        screen.getByTestId('home-assistant-panel').querySelector('textarea') as HTMLTextAreaElement;
+    const composer = () =>
+        screen.getByTestId('home-assistant-panel').querySelector('form.panel-input-row')!;
+
+    it('sits under the header while empty or searching, and docks to the bottom after the first answer', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        await screen.findByTestId('home-assistant-panel');
+        expect(composer().getAttribute('data-docked')).toBe('false');
+        // After the header in the DOM: Tab and the eye go the same way.
+        const panel = screen.getByTestId('home-assistant-panel');
+        const kids = [...panel.children];
+        expect(kids.indexOf(composer())).toBeLessThan(
+            kids.indexOf(panel.querySelector('.panel-scroll')!),
+        );
+
+        const input = modalInput();
+        searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+        await fireEvent.input(input, { target: { value: 'Quillon' } });
+        await screen.findAllByRole('option');
+        expect(composer().getAttribute('data-docked')).toBe('false');
+
+        await fireEvent.keyDown(input, { key: 'Enter' });
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(composer().getAttribute('data-docked')).toBe('true');
+        // The same node, and it kept the focus across the move.
+        expect(modalInput()).toBe(input);
+        expect(document.activeElement).toBe(input);
+        await answer(0, 'An answer.');
+        expect(composer().getAttribute('data-docked')).toBe('true');
+    });
+
+    it('docks after Continue earlier, and returns to the top once the conversation is cleared', async () => {
+        getAssistantHistory.mockResolvedValue({
+            data: {
+                messages: [
+                    {
+                        role: 'user',
+                        content: 'Something cosy?',
+                        createdAt: new Date(Date.now() - 600_000).toISOString(),
+                    },
+                    {
+                        role: 'assistant',
+                        content: 'Try The Long Harbour.',
+                        createdAt: new Date(Date.now() - 590_000).toISOString(),
+                    },
+                ],
+            },
+            error: null,
+        });
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        const resume = await screen.findByTestId('home-assistant-continue-earlier');
+        expect(composer().getAttribute('data-docked')).toBe('false');
+        await fireEvent.click(resume);
+        await waitFor(() => expect(composer().getAttribute('data-docked')).toBe('true'));
+        await fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+        await waitFor(() => expect(composer().getAttribute('data-docked')).toBe('false'));
+    });
+
+    it('slides once with the Web Animations API, and not at all with reduced motion', async () => {
+        const animate = vi.fn(() => ({ cancel: vi.fn(), finished: Promise.resolve() }));
+        const original = HTMLElement.prototype.animate;
+        HTMLElement.prototype.animate = animate as never;
+        const top = 40;
+        const rect = vi
+            .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+            .mockImplementation(function (this: HTMLElement) {
+                const docked = this.getAttribute?.('data-docked') === 'true';
+                const y = this.classList?.contains('panel-input-row') ? (docked ? 700 : top) : 0;
+                return {
+                    top: y,
+                    bottom: y,
+                    left: 0,
+                    right: 0,
+                    width: 0,
+                    height: 0,
+                    x: 0,
+                    y,
+                } as DOMRect;
+            });
+        try {
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            await screen.findByTestId('home-assistant-panel');
+            await fireEvent.input(modalInput(), { target: { value: 'first' } });
+            await fireEvent.keyDown(modalInput(), { key: 'Enter' });
+            await waitFor(() => expect(sent).toHaveLength(1));
+            // The panel's own transitions animate too: pick the input's slide out.
+            const slides = () =>
+                (
+                    animate.mock.calls as unknown as Array<
+                        [Array<{ transform?: string }>, { duration: number }]
+                    >
+                ).filter(([frames]) => frames[0]?.transform?.startsWith('translateY('));
+            await waitFor(() => expect(slides()).toHaveLength(1));
+            const [frames, options] = slides()[0];
+            expect(frames[0].transform).toBe('translateY(-660px)');
+            expect(frames[1].transform).toBe('translateY(0)');
+            expect(options.duration).toBe(240);
+        } finally {
+            rect.mockRestore();
+            HTMLElement.prototype.animate = original;
+        }
+    });
+
+    it('does not slide with prefers-reduced-motion', async () => {
+        const animate = vi.fn(() => ({ cancel: vi.fn(), finished: Promise.resolve() }));
+        const original = HTMLElement.prototype.animate;
+        HTMLElement.prototype.animate = animate as never;
+        const media = vi.spyOn(window, 'matchMedia').mockImplementation(
+            (query: string) =>
+                ({
+                    matches: query.includes('reduce'),
+                    media: query,
+                    addEventListener: vi.fn(),
+                    removeEventListener: vi.fn(),
+                }) as never,
+        );
+        const rect = vi
+            .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+            .mockImplementation(function (this: HTMLElement) {
+                const docked = this.getAttribute?.('data-docked') === 'true';
+                const y = this.classList?.contains('panel-input-row') ? (docked ? 700 : 40) : 0;
+                return {
+                    top: y,
+                    bottom: y,
+                    left: 0,
+                    right: 0,
+                    width: 0,
+                    height: 0,
+                    x: 0,
+                    y,
+                } as DOMRect;
+            });
+        try {
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            await screen.findByTestId('home-assistant-panel');
+            await fireEvent.input(modalInput(), { target: { value: 'first' } });
+            await fireEvent.keyDown(modalInput(), { key: 'Enter' });
+            await waitFor(() => expect(composer().getAttribute('data-docked')).toBe('true'));
+            const slides = (
+                animate.mock.calls as unknown as Array<[Array<{ transform?: string }>]>
+            ).filter(([frames]) => frames[0]?.transform?.startsWith('translateY('));
+            expect(slides).toHaveLength(0);
+        } finally {
+            rect.mockRestore();
+            media.mockRestore();
+            HTMLElement.prototype.animate = original;
+        }
+    });
+
+    describe('on a phone', () => {
+        const original = window.innerWidth;
+        beforeEach(() =>
+            Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 }),
+        );
+        afterEach(() =>
+            Object.defineProperty(window, 'innerWidth', { configurable: true, value: original }),
+        );
+
+        it('stays at the bottom, next to the keyboard, empty or not', async () => {
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            await screen.findByTestId('home-assistant-panel');
+            expect(composer().getAttribute('data-docked')).toBe('true');
+            searchLibrary.mockResolvedValue({ data: { items: [result('Quillon')] }, error: null });
+            await fireEvent.input(modalInput(), { target: { value: 'Quillon' } });
+            await screen.findAllByRole('option');
+            expect(composer().getAttribute('data-docked')).toBe('true');
+        });
+
+        it('hides the question chips and collapses the filters into one row while typing', async () => {
+            searchLibrary.mockResolvedValue({
+                data: { items: [result('Quillon Harbour'), result('Quillon Two', 'movie')] },
+                error: null,
+            });
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            await screen.findByTestId('home-assistant-panel');
+            await fireEvent.input(modalInput(), { target: { value: 'quillon' } });
+            await screen.findAllByRole('option');
+            expect(screen.queryByTestId('home-assistant-questions')).toBeNull();
+            expect(screen.getByTestId('home-assistant-filters').classList.contains('compact')).toBe(
+                true,
+            );
+        });
+    });
+
+    it('keeps the question chips and the wrapping filters on a wider screen', async () => {
+        searchLibrary.mockResolvedValue({
+            data: { items: [result('Quillon Harbour'), result('Quillon Two', 'movie')] },
+            error: null,
+        });
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        await screen.findByTestId('home-assistant-panel');
+        await fireEvent.input(modalInput(), { target: { value: 'quillon' } });
+        await screen.findAllByRole('option');
+        expect(screen.getByTestId('home-assistant-questions')).toBeTruthy();
+        expect(screen.getByTestId('home-assistant-filters').classList.contains('compact')).toBe(
+            false,
+        );
+    });
+});
+
+describe('poster row on the first screen', () => {
+    const SERIES_ID = '33333333-3333-4333-8333-333333333333';
+    const EPISODE_ID = '44444444-4444-4444-8444-444444444444';
+    const movie = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
+        externalIds: { internal: id },
+        title,
+        mediaType: 'series' as const,
+        overview: '',
+        genres: [],
+        isAvailable: true,
+        canRequest: false,
+        actionUrl: `/watch/${EPISODE_ID}`,
+        actionType: 'watch' as const,
+        ...extra,
+    });
+    const continueTile = {
+        kind: 'continue' as const,
+        movie: movie(SERIES_ID, 'The Long Harbour S3E5: Tides', {
+            episode: {
+                id: EPISODE_ID,
+                seriesTitle: 'The Long Harbour',
+                seasonNumber: 3,
+                episodeNumber: 5,
+            },
+        }),
+    };
+    const newTile = {
+        kind: 'new' as const,
+        movie: movie('s-2', 'Quillon Harbour S1E2', {
+            actionUrl: '',
+            actionType: 'unavailable' as const,
+            isAvailable: false,
+            episode: undefined,
+        }),
+    };
+    const pickTile = {
+        kind: 'pick' as const,
+        movie: movie('m-1', 'Seashell Winter', {
+            mediaType: 'movie' as const,
+            actionUrl: '/watch/m-1',
+        }),
+    };
+    const chips: HomeAssistantData['chips'] = [
+        {
+            kind: 'resolved',
+            text: 'Continue The Long Harbour · S3E5',
+            answer: 'You are at S3E5.',
+            ui: [{ type: 'cards', layout: 'list', items: [continueTile.movie] }],
+        },
+        { kind: 'history', template: 'new_this_week' },
+        { kind: 'history', template: 'similar', title: 'Seashell Winter' },
+        { kind: 'ai', text: 'Something short tonight' },
+        { kind: 'fixed', key: 'what_to_watch' },
+        { kind: 'fixed', key: 'surprise_me' },
+    ];
+    const withTiles: HomeAssistantData = {
+        chatbotName: 'Lumi',
+        chips,
+        tiles: [continueTile, newTile, pickTile],
+    };
+    const row = () => screen.findByTestId('home-assistant-tiles');
+
+    it('shows one row of poster tiles with the title and a short line each, in the given order', async () => {
+        render(HomeAssistantBox, { data: withTiles });
+        await fireEvent.click(slotInput());
+        const group = await row();
+        const tiles = [...group.querySelectorAll('button.tile')];
+        expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
+            'The Long Harbour, S3E5',
+            'Quillon Harbour S1E2, New',
+            'Seashell Winter, Pick',
+        ]);
+        expect(tiles[0].textContent).toContain('The Long Harbour');
+        expect(tiles[0].textContent).toContain('S3E5');
+        // The poster comes from the card's ids; its frame is there before it loads.
+        const img = tiles[0].querySelector('img')!;
+        expect(img.getAttribute('src')).toContain(SERIES_ID);
+        expect(img.getAttribute('loading')).toBe('lazy');
+        expect(img.getAttribute('width')).toBe('96');
+        expect(img.getAttribute('height')).toBe('144');
+        expect(tiles[0].querySelector('.poster')).toBeTruthy();
+    });
+
+    it('keeps the tint and shows the first letter when the poster fails', async () => {
+        render(HomeAssistantBox, { data: withTiles });
+        await fireEvent.click(slotInput());
+        const first = (await row()).querySelector('button.tile')!;
+        await fireEvent.error(first.querySelector('img')!);
+        expect(first.querySelector('img')).toBeNull();
+        expect(first.querySelector('.initial')!.textContent).toBe('T');
+    });
+
+    it('plays a tile that can be played, the way a card in an answer does', async () => {
+        render(HomeAssistantBox, { data: withTiles });
+        await fireEvent.click(slotInput());
+        await fireEvent.click((await row()).querySelectorAll('button.tile')[0]);
+        expect(navigateToWatch).toHaveBeenCalledWith(EPISODE_ID);
+        await waitFor(() => expect(layer()).toBeNull());
+    });
+
+    it('opens the details of a tile that cannot be played yet, and of a pick without a play target', async () => {
+        const { openMediaModal } = await import('$lib/utils/modal-utils');
+        vi.mocked(openMediaModal).mockClear();
+        render(HomeAssistantBox, {
+            data: {
+                ...withTiles,
+                tiles: [
+                    continueTile,
+                    newTile,
+                    {
+                        ...pickTile,
+                        movie: { ...pickTile.movie, actionType: 'unavailable' as const },
+                    },
+                ],
+            },
+        });
+        await fireEvent.click(slotInput());
+        await fireEvent.click((await row()).querySelectorAll('button.tile')[1]);
+        expect(openMediaModal).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'Quillon Harbour S1E2' }),
+            '',
+        );
+        expect(navigateToWatch).not.toHaveBeenCalled();
+    });
+
+    it('leaves out the chips that only name a tile, and keeps the others (four at most)', async () => {
+        render(HomeAssistantBox, { data: withTiles });
+        await fireEvent.click(slotInput());
+        await row();
+        const labels = [
+            ...screen.getByTestId('home-assistant-panel-chips').querySelectorAll('button'),
+        ].map((chip) => chip.textContent?.trim());
+        expect(labels).not.toContain('Continue The Long Harbour · S3E5');
+        expect(labels).toHaveLength(4);
+        expect(labels).toContain('Something short tonight');
+        // The slot under the hero keeps every chip.
+        expect(
+            within(slot()).getAllByRole('button', { name: /Continue The Long Harbour/ }),
+        ).toHaveLength(1);
+    });
+
+    it('shows no row with fewer than two tiles, and then keeps every chip', async () => {
+        render(HomeAssistantBox, { data: { ...withTiles, tiles: [continueTile] } });
+        await fireEvent.click(slotInput());
+        await screen.findByTestId('home-assistant-panel-chips');
+        expect(screen.queryByTestId('home-assistant-tiles')).toBeNull();
+        expect(
+            screen.getByTestId('home-assistant-panel-chips').querySelectorAll('button'),
+        ).toHaveLength(chips.length);
+    });
+
+    it('shows no row without tiles in the data', async () => {
+        render(HomeAssistantBox, { data });
+        await fireEvent.click(slotInput());
+        await screen.findByTestId('home-assistant-panel-chips');
+        expect(screen.queryByTestId('home-assistant-tiles')).toBeNull();
+    });
+
+    it('scrolls sideways like the chips row, and is gone once a question is asked', async () => {
+        render(HomeAssistantBox, { data: withTiles });
+        await fireEvent.click(slotInput());
+        const group = await row();
+        // dragScroll marks the edges (no layout here: nothing overflows, so no mark).
+        expect(group.classList.contains('tiles')).toBe(true);
+        await fireEvent.click(screen.getByRole('button', { name: 'Surprise me', hidden: false }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        await waitFor(() => expect(screen.queryByTestId('home-assistant-tiles')).toBeNull());
+    });
+});
+
+describe('recent searches, compact', () => {
+    it('lists five at most and keeps Clear', async () => {
+        localStorage.setItem(
+            'lumastra:recent-searches:v1',
+            JSON.stringify(['One A', 'Two B', 'Three C', 'Four D', 'Five E', 'Six F', 'Seven G']),
+        );
+        try {
+            render(HomeAssistantBox, { data });
+            await fireEvent.click(slotInput());
+            const recent = await screen.findByTestId('home-assistant-recent');
+            expect(recent.querySelectorAll('.recent-item')).toHaveLength(5);
+            expect(recent.textContent).not.toContain('Six F');
+            await fireEvent.click(within(recent).getByRole('button', { name: 'Clear' }));
+            await waitFor(() => expect(screen.queryByTestId('home-assistant-recent')).toBeNull());
+        } finally {
+            localStorage.removeItem('lumastra:recent-searches:v1');
+        }
     });
 });

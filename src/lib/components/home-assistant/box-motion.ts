@@ -49,6 +49,8 @@ export const CLOSE_MS = 160;
 export const SHEET_OPEN_MS = 240;
 export const SHEET_CLOSE_MS = 200;
 export const REDUCED_MS = 120;
+/** The input sliding between the top and the bottom of the panel. */
+export const COMPOSER_MOVE_MS = 240;
 export const BACKDROP_IN_MS = 180;
 export const BACKDROP_OUT_MS = 160;
 

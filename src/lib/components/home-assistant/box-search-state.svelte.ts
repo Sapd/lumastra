@@ -3,8 +3,9 @@
 
 /**
  * What the homepage box does while the user types, before Enter: the library
- * and guide search (results, filter, keyboard pick), the strip of rows above
- * a running conversation, and the quick answer after a pause. Runes state and
+ * and guide search (results, filter, keyboard pick) and the quick answer after
+ * a pause. In a running conversation a draft that looks like a title lookup is
+ * searched too, and its results take the place of the thread while it is typed. Runes state and
  * the effects that feed it; the pure rules live in box-search.ts.
  *
  * Create it while the component initialises: the constructor registers the
@@ -31,7 +32,6 @@ import {
     QuickAnswerCache,
     QuickPassBudget,
     SEARCH_DEBOUNCE_MS,
-    STRIP_RESULT_LIMIT,
     looksLikeLookup,
     SEARCH_RESULT_LIMIT,
     filterFromText,
@@ -48,8 +48,6 @@ import {
 } from './box-search';
 
 export const RESULTS_ID = 'home-assistant-results';
-export const STRIP_ID = 'home-assistant-strip-results';
-export const stripOptionId = (index: number): string => `${STRIP_ID}-${index}`;
 export const resultOptionId = (index: number): string => `${RESULTS_ID}-${index}`;
 
 /** What picking a row does; the component knows how to open and play. */
@@ -85,14 +83,8 @@ export class BoxSearchState {
     /** Off for this page after the assistant said it cannot answer (limit, unavailable). */
     quickOff = $state(false);
 
-    // ── Search during a conversation: a strip of rows above the input ────────
-    stripResults = $state<SearchResultItem[]>([]);
-    /** The text `stripResults` belong to. */
-    stripResultsFor = $state('');
-    /** The row the arrow keys picked in the strip; -1 is none (Enter sends). */
-    stripActive = $state(-1);
-    /** Escape hid the strip for this text; typing on shows it again. */
-    stripHiddenFor = $state('');
+    /** Escape hid the results over a conversation for this text; typing on shows them again. */
+    hiddenFor = $state('');
 
     private readonly inputs: SearchInputs;
     private readonly quickCache = new QuickAnswerCache();
@@ -106,32 +98,21 @@ export class BoxSearchState {
     private quickController: AbortController | null = null;
 
     /**
-     * The text being searched: what is typed into a NEW question. A follow-up
-     * in a conversation is a question about it, not a search.
+     * The text being searched: what is typed into a NEW question, and during a
+     * conversation a draft that looks like a title lookup (anything else is a
+     * follow-up, not a search). Escape hides the results of a text for good.
      */
-    readonly searchText = $derived.by(() =>
-        this.inputs.isOpen() && this.inputs.messageCount() === 0 && !this.inputs.waiting()
-            ? this.inputs.draft().trim()
-            : '',
-    );
-    readonly searching = $derived(this.searchText.length >= MIN_SEARCH_LENGTH);
-    /**
-     * The draft during a conversation, when it looks like a title lookup: the
-     * strip searches it, the follow-up itself is unchanged.
-     */
-    readonly stripText = $derived.by(() => {
-        if (!this.inputs.isOpen() || this.inputs.messageCount() === 0) return '';
+    readonly searchText = $derived.by(() => {
+        if (!this.inputs.isOpen() || this.inputs.waiting()) return '';
         const text = this.inputs.draft().trim();
-        return text.length >= MIN_SEARCH_LENGTH && looksLikeLookup(text) ? text : '';
+        if (this.inputs.messageCount() === 0) return text;
+        return text.length >= MIN_SEARCH_LENGTH && looksLikeLookup(text) && this.hiddenFor !== text
+            ? text
+            : '';
     });
-    readonly stripRows = $derived(
-        this.stripText &&
-            this.stripResultsFor === this.stripText &&
-            this.stripHiddenFor !== this.stripText
-            ? this.stripResults
-            : [],
-    );
-    readonly stripShown = $derived(this.stripRows.length > 0);
+    readonly searching = $derived(this.searchText.length >= MIN_SEARCH_LENGTH);
+    /** A conversation is on screen: the results stand in for the thread, and no quick answer is asked. */
+    readonly overConversation = $derived.by(() => this.searching && this.inputs.messageCount() > 0);
     readonly activeFilter = $derived.by<SearchFilter>(
         () =>
             this.chosenFilter ?? filterFromText(this.searchText, this.inputs.hasLiveTv()) ?? 'all',
@@ -171,6 +152,11 @@ export class BoxSearchState {
         this.inputs = inputs;
 
         $effect(() => () => this.quickController?.abort());
+
+        // An emptied input forgets Escape: the same text typed again shows its results.
+        $effect(() => {
+            if (!this.inputs.draft().trim()) this.hiddenFor = '';
+        });
 
         // Library and guide results for the text, shortly after each keystroke.
         // Earlier results stay on screen until the new ones arrive.
@@ -248,38 +234,12 @@ export class BoxSearchState {
             };
         });
 
-        // The strip's rows: library only, a few, shortly after each keystroke.
-        $effect(() => {
-            const text = this.stripText;
-            this.stripActive = -1;
-            if (!text) {
-                this.stripResults = [];
-                this.stripResultsFor = '';
-                return;
-            }
-            const controller = new AbortController();
-            const timer = setTimeout(async () => {
-                const library = await contentApi
-                    .search(text, { limit: SEARCH_FETCH_LIMIT, signal: controller.signal })
-                    .catch(() => null);
-                if (controller.signal.aborted) return;
-                const items = library?.data?.items;
-                // A failed search leaves the strip as it was rather than empty.
-                if (!items) return;
-                this.stripResults = groupEpisodes(items, STRIP_RESULT_LIMIT).items;
-                this.stripResultsFor = text;
-            }, SEARCH_DEBOUNCE_MS);
-            return () => {
-                clearTimeout(timer);
-                controller.abort();
-            };
-        });
-
         // The quick answer: after a pause in typing, when the text is more than a
         // title the results already show (see shouldAutoAsk). The pause counts
         // from the last keystroke, not from when the results arrived.
         $effect(() => {
-            const text = this.searching ? this.searchText : '';
+            // Only for a new question: asking the model for every lookup in a conversation costs a call each.
+            const text = this.searching && !this.overConversation ? this.searchText : '';
             const results = this.exactResults;
             const off = this.quickOff;
             if (text !== this.quickFor) {
@@ -318,9 +278,8 @@ export class BoxSearchState {
     }
 
     /**
-     * The arrow keys and Enter of the input while rows are on screen: the
-     * strip above a conversation (arrows pick a row, Enter opens it) or the
-     * results of a new question (-1, the text itself, is part of the cycle:
+     * The arrow keys and Enter of the input while results are on screen (arrows
+     * pick a row, Enter opens it; -1, the text itself, is part of the cycle:
      * back to asking). True when the key was used up; false leaves Enter to
      * send the text.
      */
@@ -331,28 +290,6 @@ export class BoxSearchState {
         const results = this.shownResults ?? [];
         // A multi-line draft keeps the arrow keys for moving the caret.
         const usable = !event.isComposing && !draft.includes('\n');
-        if (this.stripShown && usable) {
-            if (arrow) {
-                event.preventDefault();
-                const next = this.stripActive + step;
-                this.stripActive =
-                    next < -1
-                        ? this.stripRows.length - 1
-                        : next >= this.stripRows.length
-                          ? -1
-                          : next;
-                document.getElementById(stripOptionId(this.stripActive))?.scrollIntoView({
-                    block: 'nearest',
-                });
-                return true;
-            }
-            if (event.key === 'Enter' && !event.shiftKey && this.stripActive >= 0) {
-                event.preventDefault();
-                const item = this.stripRows[this.stripActive];
-                if (item) (playPicked ? pick.play : pick.open)(item, this.stripText);
-                return true;
-            }
-        }
         if (this.searching && results.length > 0 && usable) {
             if (arrow) {
                 event.preventDefault();
@@ -381,10 +318,10 @@ export class BoxSearchState {
         return false;
     }
 
-    /** Escape hides the strip for the text typed so far. */
-    hideStrip(): void {
-        this.stripHiddenFor = this.stripText;
-        this.stripActive = -1;
+    /** Escape over a conversation: the thread comes back, the text stays. */
+    hideResults(): void {
+        this.hiddenFor = this.inputs.draft().trim();
+        this.activeResult = -1;
     }
 
     /**

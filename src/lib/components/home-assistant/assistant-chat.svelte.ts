@@ -26,6 +26,9 @@ import {
 } from '$lib/components/ai-assistant/assistant-ui-text.js';
 import { gapDecision, lastMessageAt } from './conversation-gap';
 
+/** How long "Undo" stays after "New conversation". */
+export const UNDO_MS = 6000;
+
 /** Follow-ups send at most this many earlier turns (three exchanges) unless the server says more. */
 export const DEFAULT_HISTORY_TURNS = 6;
 /** Mirrors the server schema's cap on one message (`message` in schemas/ai.ts); longer text would be refused. */
@@ -125,6 +128,8 @@ export class AssistantChat {
     stalled = $state(false);
     /** Read out by a screen reader through one persistent live region. */
     announcement = $state('');
+    /** "New conversation" was just clicked: Undo is offered for a few seconds. */
+    undoable = $state(false);
 
     /**
      * Set when an open started a fresh conversation. The first question
@@ -136,6 +141,9 @@ export class AssistantChat {
     /** The history call in flight (or done): a first question waits for it, bounded. */
     private historyLoad: Promise<void> | null = null;
     private stallTimer: ReturnType<typeof setTimeout> | undefined;
+    private undoTimer: ReturnType<typeof setTimeout> | undefined;
+    /** The history cutoff before "New conversation", put back by its undo. */
+    private cutoffBefore: string | null = null;
     /** Text deltas wait here for the next animation frame (see queueText). */
     private pendingText = '';
     private flushFrame = 0;
@@ -228,6 +236,7 @@ export class AssistantChat {
         if (!this.freshStart) return;
         this.freshStart = false;
         this.earlier = null;
+        this.endUndo();
         this.setHistoryCutoff();
     }
 
@@ -258,6 +267,7 @@ export class AssistantChat {
         this.messages = this.earlier;
         this.earlier = null;
         this.freshStart = false;
+        this.endUndo();
         await tick();
         this.host.scrollToEnd();
         this.host.focusInput();
@@ -271,10 +281,61 @@ export class AssistantChat {
         this.lastFailed = null;
     }
 
-    /** "New conversation": nothing earlier to bring back, and the next turn is not a fresh start. */
-    forgetEarlier(): void {
-        this.earlier = null;
-        this.freshStart = false;
+    /**
+     * "New conversation": no confirmation. The conversation is cleared and kept
+     * as `earlier` for {@link UNDO_MS}: `undoStartOver` brings it back the way
+     * "Continue earlier conversation" does. Then it is gone (the history cutoff
+     * keeps it hidden across reloads either way).
+     */
+    startOver(): void {
+        // A question still waiting for its answer is dropped with the conversation.
+        this.stopWaiting();
+        const cleared = this.messages;
+        this.cutoffBefore = this.readCutoff();
+        this.clearConversation();
+        this.setHistoryCutoff();
+        this.endUndo();
+        if (cleared.length === 0) {
+            this.earlier = null;
+            this.freshStart = false;
+            return;
+        }
+        // The first new turn is a fresh start: it also ends the undo.
+        this.earlier = cleared;
+        this.freshStart = true;
+        this.undoable = true;
+        this.undoTimer = setTimeout(() => {
+            if (this.earlier === cleared) this.earlier = null;
+            this.endUndo();
+        }, UNDO_MS);
+    }
+
+    /** Undo of {@link startOver}: the cleared conversation and its history come back. */
+    async undoStartOver(): Promise<void> {
+        if (!this.undoable || this.waiting) return;
+        this.endUndo();
+        try {
+            const key = this.host.cutoffKey();
+            if (this.cutoffBefore) localStorage.setItem(key, this.cutoffBefore);
+            else localStorage.removeItem(key);
+        } catch {
+            /* localStorage may be unavailable: the conversation still comes back on screen */
+        }
+        await this.continueEarlier();
+    }
+
+    private endUndo(): void {
+        clearTimeout(this.undoTimer);
+        this.undoTimer = undefined;
+        this.undoable = false;
+    }
+
+    private readCutoff(): string | null {
+        try {
+            return localStorage.getItem(this.host.cutoffKey());
+        } catch {
+            return null;
+        }
     }
 
     // ── Turns ────────────────────────────────────────────────────────────────
@@ -321,7 +382,15 @@ export class AssistantChat {
         // Blocks were rendered as they arrived; a non-streaming answer
         // delivers them here instead.
         const liveShown = this.liveBlocks.length > 0;
-        const blocks = liveShown ? this.liveBlocks : (done.uiBlocks ?? []);
+        // Live blocks win (they are already on screen), but the server's follow-ups
+        // come with the final answer: keep any the live blocks do not have.
+        const liveKeys = new Set(this.liveBlocks.map((block) => JSON.stringify(block)));
+        const lateFollowups = liveShown
+            ? (done.uiBlocks ?? []).filter(
+                  (block) => block.type === 'followups' && !liveKeys.has(JSON.stringify(block)),
+              )
+            : [];
+        const blocks = liveShown ? [...this.liveBlocks, ...lateFollowups] : (done.uiBlocks ?? []);
         if (this.liveBlocks.length === 0) {
             for (const block of done.uiBlocks ?? []) this.handleBlock(block);
         }
@@ -462,6 +531,7 @@ export class AssistantChat {
         this.abortController?.abort();
         this.dropPendingText();
         clearTimeout(this.stallTimer);
+        clearTimeout(this.undoTimer);
     }
 
     /**

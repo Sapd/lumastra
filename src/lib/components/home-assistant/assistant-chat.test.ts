@@ -23,6 +23,7 @@ import {
     AssistantChat,
     HISTORY_CUTOFF_KEY,
     STALL_MS,
+    UNDO_MS,
     answerMovies,
     finishedLabel,
     historyCutoffKey,
@@ -211,5 +212,141 @@ describe('a turn', () => {
         await turn;
         expect(chat.messages.map((message) => message.role)).toEqual(['user']);
         expect(chat.errorText).toBe('');
+    });
+});
+
+describe('"New conversation" with undo', () => {
+    const KEY = historyCutoffKey({ userId: 'u-1' });
+    /** A conversation of one answered chip is enough: two turns on screen. */
+    async function talked(host = makeHost()) {
+        const chat = new AssistantChat(host);
+        const turn = chat.ask('Something cosy?', 'typed');
+        await vi.waitFor(() => expect(streams).toHaveLength(1));
+        streams[0].handlers.onDone?.(done('Try The Long Harbour.') as never);
+        streams[0].finish();
+        await turn;
+        return chat;
+    }
+
+    it('clears at once, hides the talk across reloads and keeps it as earlier for the undo', async () => {
+        const chat = await talked();
+        expect(chat.messages).toHaveLength(2);
+        const kept = chat.messages;
+
+        chat.startOver();
+        expect(chat.messages).toEqual([]);
+        expect(chat.earlier).toBe(kept);
+        expect(chat.undoable).toBe(true);
+        expect(Number.isNaN(Date.parse(localStorage.getItem(KEY)!))).toBe(false);
+    });
+
+    it('undo brings the talk back the way "Continue earlier" does and puts the old cutoff back', async () => {
+        const old = '2026-12-01T10:00:00.000Z';
+        localStorage.setItem(KEY, old);
+        const host = makeHost();
+        const chat = await talked(host);
+        chat.startOver();
+        expect(localStorage.getItem(KEY)).not.toBe(old);
+
+        await chat.undoStartOver();
+        expect(chat.messages.map((message) => message.content)).toEqual([
+            'Something cosy?',
+            'Try The Long Harbour.',
+        ]);
+        expect(chat.earlier).toBeNull();
+        expect(chat.undoable).toBe(false);
+        expect(localStorage.getItem(KEY)).toBe(old);
+        expect(host.scrollToEnd).toHaveBeenCalled();
+    });
+
+    it('undo removes a cutoff that did not exist before', async () => {
+        const chat = await talked();
+        chat.startOver();
+        await chat.undoStartOver();
+        expect(localStorage.getItem(KEY)).toBeNull();
+    });
+
+    it('offers the undo for six seconds, then the talk is gone', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const chat = await talked();
+        chat.startOver();
+        vi.advanceTimersByTime(UNDO_MS - 1);
+        expect(chat.undoable).toBe(true);
+        vi.advanceTimersByTime(1);
+        expect(chat.undoable).toBe(false);
+        expect(chat.earlier).toBeNull();
+        await chat.undoStartOver();
+        expect(chat.messages).toEqual([]);
+    });
+
+    it('the first new question ends the undo', async () => {
+        const chat = await talked();
+        chat.startOver();
+        const turn = chat.ask('Something short?', 'typed');
+        await vi.waitFor(() => expect(streams).toHaveLength(2));
+        expect(chat.undoable).toBe(false);
+        expect(chat.earlier).toBeNull();
+        streams[1].handlers.onDone?.(done('A short film.') as never);
+        streams[1].finish();
+        await turn;
+        expect(chat.messages.map((message) => message.content)).toEqual([
+            'Something short?',
+            'A short film.',
+        ]);
+    });
+
+    it('stops a question that is still waiting and offers no undo for an empty panel', async () => {
+        const chat = new AssistantChat(makeHost());
+        const turn = chat.ask('Slow one', 'typed');
+        await vi.waitFor(() => expect(streams).toHaveLength(1));
+        chat.startOver();
+        expect(chat.waiting).toBe(false);
+        expect(chat.messages).toEqual([]);
+        void turn;
+        const fresh = new AssistantChat(makeHost());
+        fresh.startOver();
+        expect(fresh.undoable).toBe(false);
+        expect(fresh.earlier).toBeNull();
+    });
+});
+
+describe('follow-ups of the final answer', () => {
+    const followups = { type: 'followups', chips: ['Something shorter?'] } as const;
+    const guide = { type: 'guide', items: [] } as const;
+
+    it('keeps the follow-ups of the final answer when live blocks were shown', async () => {
+        const chat = new AssistantChat(makeHost());
+        const turn = chat.ask('What is on?', 'typed');
+        await vi.waitFor(() => expect(streams).toHaveLength(1));
+        streams[0].handlers.onUi?.(guide as never);
+        streams[0].handlers.onDone?.({ ...done('Here.'), uiBlocks: [guide, followups] } as never);
+        streams[0].finish();
+        await turn;
+        expect(chat.messages.at(-1)?.uiBlocks).toEqual([guide, followups]);
+    });
+
+    it('does not add a follow-ups block the live blocks already have', async () => {
+        const chat = new AssistantChat(makeHost());
+        const turn = chat.ask('What is on?', 'typed');
+        await vi.waitFor(() => expect(streams).toHaveLength(1));
+        streams[0].handlers.onUi?.(followups as never);
+        streams[0].handlers.onDone?.({ ...done('Here.'), uiBlocks: [followups] } as never);
+        streams[0].finish();
+        await turn;
+        expect(chat.messages.at(-1)?.uiBlocks).toEqual([followups]);
+    });
+
+    it('takes only the follow-ups from the final blocks, not the others again', async () => {
+        const chat = new AssistantChat(makeHost());
+        const turn = chat.ask('What is on?', 'typed');
+        await vi.waitFor(() => expect(streams).toHaveLength(1));
+        streams[0].handlers.onUi?.(guide as never);
+        streams[0].handlers.onDone?.({
+            ...done('Here.'),
+            uiBlocks: [{ type: 'guide', items: [{ title: 'Other' }] }, followups],
+        } as never);
+        streams[0].finish();
+        await turn;
+        expect(chat.messages.at(-1)?.uiBlocks).toEqual([guide, followups]);
     });
 });
