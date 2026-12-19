@@ -272,15 +272,46 @@ export type HomeTileKind = (typeof HOME_TILE_KINDS)[number];
 export interface HomeTile {
     kind: HomeTileKind;
     movie: RecommendedMovie;
+    /** The list a `list` tile comes from; set only in the mixed row, where the line names it. */
+    source?: string;
 }
 
 /** The second poster row: one curated list of the day, with the name its heading shows. */
+/** One pill's row, as the on-demand endpoint answers it (see `HomeListRow`). */
+export const HomeListRowResponseSchema = z.object({
+    id: z.string(),
+    name: z.string(),
+    tiles: z
+        .array(
+            z.object({
+                kind: z.enum(HOME_TILE_KINDS),
+                movie: RecommendedMovieSchema,
+                source: z.string().optional(),
+            }),
+        )
+        .max(10),
+});
+
+export interface HomeListChoice {
+    /** A group id, or `mixed` for the blend of several services. */
+    id: string;
+    name: string;
+}
+
 export interface HomeListRow {
-    /** The list's id (a group of lists, see the server's curated-list-groups). */
+    /**
+     * The day's pick, the pill that is selected when the box opens: a group of
+     * lists (see the server's curated-list-groups) or `mixed`.
+     */
     id: string;
     /** Without emoji; the heading and the "What's new in …?" chip say it. */
     name: string;
     tiles: HomeTile[];
+    /**
+     * The pills, in display order (the blend first). Absent in entries cached
+     * before the switcher existed, and then there is no switcher.
+     */
+    choices?: HomeListChoice[];
 }
 
 export interface HomeAssistantData {

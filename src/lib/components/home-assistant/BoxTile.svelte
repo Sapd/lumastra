@@ -140,6 +140,10 @@
     }
 
     .line {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
         font-size: 0.75rem;
         color: var(--color-surface-300);
     }

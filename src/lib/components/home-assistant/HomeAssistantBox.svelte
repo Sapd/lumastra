@@ -89,6 +89,8 @@
     import BoxComposer from './BoxComposer.svelte';
     import BoxDrillList from './BoxDrillList.svelte';
     import BoxEmpty from './BoxEmpty.svelte';
+    import { ListRowSwitcher } from './box-list-row.svelte';
+    import { followListChoice } from './box-list-chip';
     import BoxHeader from './BoxHeader.svelte';
     import BoxSearch from './BoxSearch.svelte';
     import BoxSlot from './BoxSlot.svelte';
@@ -147,6 +149,29 @@
     const chatbotName = $derived(data.chatbotName);
     const tiles = $derived(data.tiles ?? []);
     const listRow = $derived(data.listRow ?? null);
+    // The list row's pills: the day's pick is selected whenever the box opens.
+    const listSwitcher = new ListRowSwitcher();
+    $effect.pre(() => {
+        const row = listRow;
+        untrack(() => listSwitcher.reset(row));
+    });
+    const choiceOf = (id: string) => listRow?.choices?.find((choice) => choice.id === id);
+    const shownListRow = $derived(
+        listRow ? { ...listRow, id: listSwitcher.selectedId, tiles: listSwitcher.tiles } : null,
+    );
+    // "What's new in …?" follows the selected pill (the blend: the generic chip).
+    const listChips = $derived(
+        followListChoice(
+            data.chips,
+            listRow && listRow.choices && listRow.choices.length >= 2
+                ? {
+                      id: listSwitcher.selectedId,
+                      name: choiceOf(listSwitcher.selectedId)?.name ?? listRow.name,
+                  }
+                : null,
+            m.home_assistant_chip_ai_whats_new_1(),
+        ),
+    );
 
     // The user's own clock (the server does not know their zone): set after mount, so the
     // server-rendered chips stay plain and nothing mismatches. Once per page load.
@@ -157,14 +182,14 @@
     const personal = $derived(
         data.persona && clock
             ? personalise(
-                  data.chips,
+                  listChips,
                   data.persona.seed,
                   clock,
                   getLocale().startsWith('de') ? 'de' : 'en',
               )
             : null,
     );
-    const chips = $derived(personal?.chips ?? data.chips);
+    const chips = $derived(personal?.chips ?? listChips);
     const hasRequestPermission = $derived($page.data?.user?.hasRequestPermission !== false);
     const requestsEnabled = $derived($page.data?.features?.requests === true);
     const hasLiveTv = $derived(
@@ -306,6 +331,7 @@
         ) {
             clearConversation();
         }
+        listSwitcher.reset(listRow);
         open = true;
         await tick();
         panelInputEl?.focus();
@@ -429,6 +455,12 @@
             await openPanel(fromSlot);
             await chat.showResolved(chip);
         })();
+    }
+
+    /** A pill of the list row. A click hands focus back to the input (typing goes on). */
+    function selectListChoice(id: string, byKeyboard: boolean): void {
+        void listSwitcher.select(id);
+        if (!byKeyboard) panelInputEl?.focus();
     }
 
     /**
@@ -850,8 +882,9 @@
                     <BoxEmpty
                         {chips}
                         {tiles}
-                        {listRow}
-                        compact={phone}
+                        listRow={shownListRow}
+                        listLoading={listSwitcher.loading}
+                        onselectlist={selectListChoice}
                         greeting={personal?.greeting}
                         canContinue={!!chat.earlier}
                         {recentSearches}

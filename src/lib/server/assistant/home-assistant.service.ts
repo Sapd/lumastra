@@ -156,7 +156,13 @@ export async function loadHomeAssistant(
         // An entry written before the poster tiles (or the curated list row) existed
         // lacks them: rebuild it now rather than show the modal without its rows for
         // up to 15 minutes.
-        if (!cached || cached.tiles === undefined || cached.listRow === undefined) {
+        // Same for a row cached before it carried its pills.
+        if (
+            !cached ||
+            cached.tiles === undefined ||
+            cached.listRow === undefined ||
+            (cached.listRow !== null && cached.listRow.choices === undefined)
+        ) {
             refreshHistoryChips(key, { sql, user, accessCtx, locale });
         }
 

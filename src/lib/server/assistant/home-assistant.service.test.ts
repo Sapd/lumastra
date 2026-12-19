@@ -261,6 +261,23 @@ describe('loadHomeAssistant: chips', () => {
         });
     });
 
+    it('rebuilds a cached row that has no pills yet, keeps one that has them', async () => {
+        const row = { id: 'harbour-plus', name: 'Harbour Plus', tiles: [] };
+        store.set(KEY, { chips: [], tiles: [], listRow: row, fingerprint: 'series-1' });
+        await loadHomeAssistant({ user, sql });
+        expect(buildHistoryChipsAndTiles).toHaveBeenCalledTimes(1);
+        await flush();
+        store.set(KEY, {
+            chips: [],
+            tiles: [],
+            listRow: { ...row, choices: [{ id: 'harbour-plus', name: 'Harbour Plus' }] },
+            fingerprint: 'series-1',
+        });
+        buildHistoryChipsAndTiles.mockClear();
+        await loadHomeAssistant({ user, sql });
+        expect(buildHistoryChipsAndTiles).not.toHaveBeenCalled();
+    });
+
     it('keeps entries of a user with and without request permission apart', async () => {
         const without = assistantTestUser({ hasRequestPermission: false });
         buildHistoryChipsAndTiles.mockResolvedValue({ chips: [], tiles: [] });

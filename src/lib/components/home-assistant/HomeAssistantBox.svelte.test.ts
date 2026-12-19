@@ -57,6 +57,7 @@ const sent: Sent[] = [];
 const confirmAssistantAction = vi.fn();
 const getAssistantHistory = vi.fn();
 const sendAssistantMessage = vi.fn();
+const getHomeListRow = vi.fn();
 vi.mock('$lib/api/ai', async (importOriginal) => {
     const actual = await importOriginal<typeof import('$lib/api/ai')>();
     return {
@@ -70,6 +71,7 @@ vi.mock('$lib/api/ai', async (importOriginal) => {
                 sent.push({ payload, handlers, signal, finish: resolve, fail: reject }),
             ),
         getAssistantHistory: (...a: unknown[]) => getAssistantHistory(...a),
+        getHomeListRow: (...a: unknown[]) => getHomeListRow(...a),
         sendAssistantMessage: (...a: unknown[]) => sendAssistantMessage(...a),
         confirmAssistantAction: (id: string) => confirmAssistantAction(id),
         cancelAssistantAction: vi.fn(async () => ({ data: { cancelled: true } })),
@@ -3171,11 +3173,296 @@ describe('curated list row on the first screen', () => {
             Object.defineProperty(window, 'innerWidth', { configurable: true, value: original }),
         );
 
-        it('shows three posters at most', async () => {
+        it('shows every poster: the row scrolls sideways', async () => {
             render(HomeAssistantBox, { data: withRow });
             await fireEvent.click(slotInput());
-            expect((await row()).querySelectorAll('button.tile')).toHaveLength(3);
+            expect((await row()).querySelectorAll('button.tile')).toHaveLength(5);
         });
+    });
+});
+
+describe('curated list row switcher', () => {
+    const movie = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
+        externalIds: { internal: id },
+        title,
+        mediaType: 'movie' as const,
+        overview: '',
+        genres: [],
+        isAvailable: true,
+        canRequest: false,
+        actionUrl: `/watch/${id}`,
+        actionType: 'watch' as const,
+        ...extra,
+    });
+    const tile = (
+        id: string,
+        title: string,
+        extra: Record<string, unknown> = {},
+        source?: string,
+    ) => ({
+        kind: 'list' as const,
+        movie: movie(id, title, extra),
+        ...(source ? { source } : {}),
+    });
+    const harbour = [
+        tile('h-1', 'Seashell Winter'),
+        tile('h-2', 'Glass Orchard'),
+        tile('h-3', 'Copper Meadow'),
+    ];
+    const lantern = [
+        tile('l-1', 'Pale Lantern'),
+        tile('l-2', 'Reed Season'),
+        tile('l-3', 'Fog Choir'),
+    ];
+    const blend = [
+        tile('h-1', 'Seashell Winter', {}, 'Harbour Plus'),
+        tile('l-1', 'Pale Lantern', { mediaType: 'series' }, 'Lantern'),
+        tile(
+            '',
+            'Quiet Bridge',
+            {
+                externalIds: { tmdb: '9' },
+                isAvailable: false,
+                canRequest: true,
+                actionType: 'request',
+            },
+            'Lantern',
+        ),
+    ];
+    const withChoices: HomeAssistantData = {
+        chatbotName: 'Lumi',
+        chips: [
+            { kind: 'history', template: 'list_new', title: 'Harbour Plus' },
+            { kind: 'fixed', key: 'surprise_me' },
+        ],
+        listRow: {
+            id: 'harbour',
+            name: 'Harbour Plus',
+            tiles: harbour,
+            choices: [
+                { id: 'mixed', name: 'Mixed' },
+                { id: 'harbour', name: 'Harbour Plus' },
+                { id: 'lantern', name: 'Lantern' },
+            ],
+        },
+    };
+    const answers: Record<string, unknown> = {
+        lantern: { id: 'lantern', name: 'Lantern', tiles: lantern },
+        mixed: { id: 'mixed', name: 'Mixed', tiles: blend },
+    };
+    const open = async (dataIn: HomeAssistantData = withChoices) => {
+        render(HomeAssistantBox, { data: dataIn });
+        await fireEvent.click(slotInput());
+        return screen.findByTestId('home-assistant-list-row');
+    };
+    const titles = () =>
+        [
+            ...screen.getByTestId('home-assistant-list-row').querySelectorAll('button.tile .title'),
+        ].map((el) => el.textContent);
+    const tab = (name: string) => screen.getByRole('tab', { name });
+    const chipTexts = () =>
+        [...within(screen.getByTestId('home-assistant-panel-chips')).getAllByRole('button')].map(
+            (el) => el.textContent?.trim(),
+        );
+
+    beforeEach(() => {
+        getHomeListRow.mockReset().mockImplementation(async (id: string) => ({
+            data: answers[id],
+            error: null,
+        }));
+    });
+
+    it('shows pills (blend first) only with two or more choices, the day pick selected', async () => {
+        await open();
+        const tabs = screen.getAllByRole('tab');
+        expect(tabs.map((t) => t.textContent?.trim())).toEqual([
+            'Mixed',
+            'Harbour Plus',
+            'Lantern',
+        ]);
+        expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual([
+            'false',
+            'true',
+            'false',
+        ]);
+        expect(screen.getByRole('tablist')).toBeTruthy();
+        // The row is the tab panel, named by the selected tab.
+        const panel = screen.getByRole('tabpanel');
+        expect(panel.getAttribute('aria-labelledby')).toBe(tab('Harbour Plus').id);
+        expect(titles()).toEqual(['Seashell Winter', 'Glass Orchard', 'Copper Meadow']);
+        // The plain heading gives way to the pills.
+        expect(screen.queryByTestId('home-assistant-list-row-heading')).toBeNull();
+    });
+
+    it('keeps the plain heading with one choice or without choices', async () => {
+        await open({
+            ...withChoices,
+            listRow: {
+                ...withChoices.listRow!,
+                choices: [{ id: 'harbour', name: 'Harbour Plus' }],
+            },
+        });
+        expect(screen.queryByRole('tablist')).toBeNull();
+        expect(screen.getByTestId('home-assistant-list-row-heading').textContent).toBe(
+            'Harbour Plus',
+        );
+        cleanup();
+        await open({ ...withChoices, listRow: { ...withChoices.listRow!, choices: undefined } });
+        expect(screen.queryByRole('tablist')).toBeNull();
+        expect(screen.getByTestId('home-assistant-list-row-heading').textContent).toBe(
+            'Harbour Plus',
+        );
+    });
+
+    it('fetches a pill once, swaps the posters and serves a reselection from the cache', async () => {
+        await open();
+        await fireEvent.click(tab('Lantern'));
+        await waitFor(() => expect(titles()).toEqual(['Pale Lantern', 'Reed Season', 'Fog Choir']));
+        expect(getHomeListRow).toHaveBeenCalledTimes(1);
+        expect(getHomeListRow).toHaveBeenCalledWith('lantern');
+        expect(tab('Lantern').getAttribute('aria-selected')).toBe('true');
+        // Back to the first pill: it came with the page, no request.
+        await fireEvent.click(tab('Harbour Plus'));
+        expect(titles()).toEqual(['Seashell Winter', 'Glass Orchard', 'Copper Meadow']);
+        // And Lantern again: cached.
+        await fireEvent.click(tab('Lantern'));
+        expect(titles()).toEqual(['Pale Lantern', 'Reed Season', 'Fog Choir']);
+        expect(getHomeListRow).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(
+            tab('Lantern').id,
+        );
+    });
+
+    it('keeps the old posters and the row height while a pill loads, then swaps', async () => {
+        let resolve!: (value: unknown) => void;
+        getHomeListRow.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+        await open();
+        await fireEvent.click(tab('Lantern'));
+        const panel = screen.getByTestId('home-assistant-list-row');
+        expect(panel.getAttribute('aria-busy')).toBe('true');
+        expect(panel.getAttribute('data-loading')).toBe('true');
+        expect(titles()).toEqual(['Seashell Winter', 'Glass Orchard', 'Copper Meadow']);
+        expect(panel.style.minHeight).toBe('12rem');
+        resolve({ data: answers.lantern, error: null });
+        await waitFor(() => expect(titles()).toEqual(['Pale Lantern', 'Reed Season', 'Fog Choir']));
+        expect(panel.getAttribute('aria-busy')).toBeNull();
+        expect(panel.style.minHeight).toBe('12rem');
+    });
+
+    it('keeps the old row and selection when the fetch fails, and tries again on the next click', async () => {
+        getHomeListRow.mockResolvedValueOnce({ data: null, error: 'boom' });
+        await open();
+        await fireEvent.click(tab('Lantern'));
+        await waitFor(() => expect(getHomeListRow).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(tab('Harbour Plus').getAttribute('aria-selected')).toBe('true'));
+        expect(titles()).toEqual(['Seashell Winter', 'Glass Orchard', 'Copper Meadow']);
+        expect(screen.getByTestId('home-assistant-list-row').getAttribute('aria-busy')).toBeNull();
+        expect(screen.queryByRole('alert')).toBeNull();
+        await fireEvent.click(tab('Lantern'));
+        await waitFor(() => expect(titles()).toEqual(['Pale Lantern', 'Reed Season', 'Fog Choir']));
+        // A thrown request is the same.
+        getHomeListRow.mockRejectedValueOnce(new Error('offline'));
+        await fireEvent.click(tab('Mixed'));
+        await waitFor(() => expect(tab('Lantern').getAttribute('aria-selected')).toBe('true'));
+        expect(titles()).toEqual(['Pale Lantern', 'Reed Season', 'Fog Choir']);
+    });
+
+    it('moves the selection with the arrow keys, Home and End, wrapping around', async () => {
+        await open();
+        const harbourTab = tab('Harbour Plus');
+        harbourTab.focus();
+        await fireEvent.keyDown(harbourTab, { key: 'ArrowRight' });
+        await waitFor(() => expect(tab('Lantern').getAttribute('aria-selected')).toBe('true'));
+        expect(document.activeElement).toBe(tab('Lantern'));
+        await fireEvent.keyDown(tab('Lantern'), { key: 'ArrowRight' });
+        await waitFor(() => expect(tab('Mixed').getAttribute('aria-selected')).toBe('true'));
+        expect(document.activeElement).toBe(tab('Mixed'));
+        await fireEvent.keyDown(tab('Mixed'), { key: 'ArrowLeft' });
+        await waitFor(() => expect(tab('Lantern').getAttribute('aria-selected')).toBe('true'));
+        await fireEvent.keyDown(tab('Lantern'), { key: 'Home' });
+        await waitFor(() => expect(tab('Mixed').getAttribute('aria-selected')).toBe('true'));
+        await fireEvent.keyDown(tab('Mixed'), { key: 'End' });
+        await waitFor(() => expect(tab('Lantern').getAttribute('aria-selected')).toBe('true'));
+        // Only the selected pill is a tab stop.
+        expect(screen.getAllByRole('tab').map((t) => t.getAttribute('tabindex'))).toEqual([
+            '-1',
+            '-1',
+            '0',
+        ]);
+    });
+
+    it('follows the selected pill in the "What\'s new in …?" chip, and uses the generic chip for Mixed', async () => {
+        await open();
+        expect(chipTexts()).toContain("What's new in Harbour Plus?");
+        await fireEvent.click(tab('Lantern'));
+        await waitFor(() => expect(chipTexts()).toContain("What's new in Lantern?"));
+        expect(chipTexts()).not.toContain("What's new in Harbour Plus?");
+        await fireEvent.click(tab('Mixed'));
+        await waitFor(() => expect(chipTexts()).toContain("What's new for me?"));
+        expect(chipTexts().some((text) => text?.includes('Mixed'))).toBe(false);
+        expect(chipTexts().some((text) => text?.startsWith("What's new in"))).toBe(false);
+        // Back on a service: its own chip again.
+        await fireEvent.click(tab('Harbour Plus'));
+        await waitFor(() => expect(chipTexts()).toContain("What's new in Harbour Plus?"));
+        // And clicking the chip asks exactly that.
+        await fireEvent.click(
+            within(screen.getByTestId('home-assistant-panel-chips')).getByRole('button', {
+                name: "What's new in Harbour Plus?",
+            }),
+        );
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(sent[0].payload.message).toBe("What's new in Harbour Plus?");
+    });
+
+    it('names each source in the blend: "Series · <service>", plus Request when requestable', async () => {
+        await open();
+        await fireEvent.click(tab('Mixed'));
+        await waitFor(() =>
+            expect(titles()).toEqual(['Seashell Winter', 'Pale Lantern', 'Quiet Bridge']),
+        );
+        const lines = [
+            ...screen.getByTestId('home-assistant-list-row').querySelectorAll('button.tile'),
+        ].map((el) => el.querySelector('.line')?.textContent?.trim());
+        expect(lines).toEqual([
+            'Movie · Harbour Plus',
+            'Series · Lantern',
+            'Movie · Lantern · Request',
+        ]);
+        // A single service does not name itself on every poster.
+        await fireEvent.click(tab('Lantern'));
+        await waitFor(() => expect(titles()).toEqual(['Pale Lantern', 'Reed Season', 'Fog Choir']));
+        expect(
+            [...screen.getByTestId('home-assistant-list-row').querySelectorAll('.line')].map((el) =>
+                el.textContent?.trim(),
+            ),
+        ).toEqual(['Movie', 'Movie', 'Movie']);
+    });
+
+    it('starts from the day pick again when the box is reopened', async () => {
+        await open();
+        await fireEvent.click(tab('Lantern'));
+        await waitFor(() => expect(titles()[0]).toBe('Pale Lantern'));
+        // Close with Escape, then open again.
+        await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+        await waitFor(() => expect(layer()).toBeNull());
+        await fireEvent.click(slotInput());
+        await screen.findByTestId('home-assistant-list-row');
+        expect(tab('Harbour Plus').getAttribute('aria-selected')).toBe('true');
+        expect(titles()).toEqual(['Seashell Winter', 'Glass Orchard', 'Copper Meadow']);
+    });
+
+    it('hands focus back to the input after a click, but not after a key press', async () => {
+        await open();
+        const input = (await screen.findByTestId('home-assistant-panel')).querySelector(
+            'textarea',
+        ) as HTMLTextAreaElement;
+        await fireEvent.click(tab('Lantern'), { detail: 1 });
+        await waitFor(() => expect(document.activeElement).toBe(input));
+        const lanternTab = tab('Lantern');
+        lanternTab.focus();
+        await fireEvent.keyDown(lanternTab, { key: 'ArrowLeft' });
+        await waitFor(() => expect(tab('Harbour Plus').getAttribute('aria-selected')).toBe('true'));
+        expect(document.activeElement).toBe(tab('Harbour Plus'));
     });
 });
 

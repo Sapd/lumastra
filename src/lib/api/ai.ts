@@ -21,6 +21,7 @@ import { monitoredFetch } from '$lib/auth-monitor.js';
 import {
     AssistantActionOutcomeSchema,
     AssistantUiBlockSchema,
+    HomeListRowResponseSchema,
     type AssistantUiBlock,
 } from '$lib/schemas/assistant-ui.js';
 import type { ExternalIds, ApiMediaTypeInput } from '$lib/types/api-common';
@@ -231,6 +232,14 @@ export function getUserRatings(options?: { limit?: number; rating_min?: number }
 
 export function getAssistantRateLimit() {
     return apiGet('/api/assistant', ChatRateLimitResponseSchema);
+}
+
+/** One pill of the homepage box's curated list row: a group id, or `mixed`. */
+export function getHomeListRow(groupId: string) {
+    return apiGet(
+        `/api/assistant/home/list-row/${encodeURIComponent(groupId)}`,
+        HomeListRowResponseSchema,
+    );
 }
 
 export function sendAssistantMessage(

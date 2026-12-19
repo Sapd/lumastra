@@ -12,14 +12,14 @@ const loadItems = vi.fn();
 const loadWatched = vi.fn();
 const loadCounts = vi.fn();
 
-const DEFS = [
+const DEFS = vi.hoisted(() => [
     { list_id: 'harbour-movies', name: '🔴 Harbour Plus Movies' },
     { list_id: 'harbour-shows', name: '🔴 Harbour Plus Shows' },
     { list_id: 'lantern-movies', name: '🟣 Lantern Movies' },
     { list_id: 'lantern-shows', name: '🟣 Lantern Shows' },
     { list_id: 'rising', name: '🔥 Rising Now' },
     { list_id: 'quiet', name: '🌙 Quiet Hours' },
-];
+]);
 
 vi.mock('$lib/server/ai/list-sync.js', () => ({ CURATED_LISTS: DEFS }));
 vi.mock('$lib/server/utils/logger', () => ({
@@ -40,7 +40,11 @@ import { assistantTestUser } from './assistant-tools/test-context.js';
 import { groupCuratedLists } from './curated-list-groups.js';
 import {
     buildCuratedListRow,
+    loadChoiceTiles,
     listWeight,
+    MIXED_ID,
+    mixCards,
+    SERVICES_CHECKED,
     orderGroups,
     OVERLAP_CAP,
     ROW_MAX_TILES,
@@ -135,10 +139,12 @@ describe('buildCuratedListRow', () => {
     it("returns the day's group as a row of list tiles with the cleaned name", async () => {
         const row = await buildCuratedListRow(args());
         expect(row).not.toBeNull();
-        expect(['Harbour Plus', 'Lantern', 'Rising Now', 'Quiet Hours']).toContain(row!.name);
+        expect(['Mixed', 'Harbour Plus', 'Lantern', 'Rising Now', 'Quiet Hours']).toContain(
+            row!.name,
+        );
         expect(row!.tiles).toHaveLength(5);
         expect(row!.tiles.every((t) => t.kind === 'list')).toBe(true);
-        expect(groups.map((g) => g.id)).toContain(row!.id);
+        expect([MIXED_ID, ...groups.map((g) => g.id)]).toContain(row!.id);
     });
 
     it('is deterministic per seed and day', async () => {
@@ -156,25 +162,20 @@ describe('buildCuratedListRow', () => {
         expect(opts.itemsByList).toBeInstanceOf(Map);
     });
 
-    it('skips a list with fewer than three usable titles and takes the next one', async () => {
-        loadCards.mockResolvedValueOnce(cards(2)).mockResolvedValueOnce(cards(4));
+    it('skips a list with fewer than three usable titles', async () => {
+        loadCards.mockImplementation(async (_s, _u, _a, group: { id: string }) =>
+            group.id === 'quiet' ? cards(2) : cards(4),
+        );
         const row = await buildCuratedListRow(args());
-        expect(loadCards).toHaveBeenCalledTimes(2);
-        expect(row!.tiles).toHaveLength(4);
-        const first = loadCards.mock.calls[0][3].id;
-        const second = loadCards.mock.calls[1][3].id;
-        expect(row!.id).toBe(second);
-        expect(second).not.toBe(first);
+        expect(row!.choices!.map((c) => c.id)).not.toContain('quiet');
+        expect(row!.id).not.toBe('quiet');
+        expect(row!.tiles.length).toBeGreaterThanOrEqual(3);
     });
 
     it('passes the group itself to the loader', async () => {
-        const row = await buildCuratedListRow(args());
+        await buildCuratedListRow(args());
         const group = loadCards.mock.calls[0][3];
-        expect(group).toMatchObject({
-            id: row!.id,
-            label: expect.any(String),
-            lists: expect.any(Array),
-        });
+        expect(group).toMatchObject({ label: expect.any(String), lists: expect.any(Array) });
     });
 
     it('skips groups whose lists are all empty before reading their items', async () => {
@@ -246,6 +247,203 @@ describe('buildCuratedListRow', () => {
             if (row?.id === 'quiet') quiet++;
         }
         // Equal weights would give about runs / 4 groups = 15; with weight 9 of 12 it is far more.
-        expect(quiet).toBeGreaterThan(runs / 2);
+        expect(quiet).toBeGreaterThan(runs * 0.4);
+    });
+});
+
+/** Cards named after their service, so the blend's order is readable. */
+const served = (name: string, count: number): RecommendedMovie[] =>
+    Array.from({ length: count }, (_, i) =>
+        card(i, { title: `${name} ${i + 1}`, externalIds: { internal: `${name}-${i + 1}` } }),
+    );
+
+describe('choices (the pills)', () => {
+    const byGroup = (counts: Record<string, number>) =>
+        loadCards.mockImplementation(async (_s, _u, _a, group: { id: string }) =>
+            served(group.id, counts[group.id] ?? 5),
+        );
+
+    it('lists the blend first, then the qualifying services in rotation order', async () => {
+        byGroup({ quiet: 2 });
+        const row = await buildCuratedListRow(args());
+        const ids = row!.choices!.map((c) => c.id);
+        expect(ids[0]).toBe(MIXED_ID);
+        expect(ids.slice(1).sort()).toEqual(['harbour', 'lantern', 'rising']);
+        // The services come in the order of the day's rotation.
+        const rotation = orderGroups(groups, new Map(), 12345, '2026-12-19')
+            .map((g) => g.id)
+            .filter((id) => id !== 'quiet');
+        expect(ids.slice(1)).toEqual(rotation);
+        expect(row!.choices!.find((c) => c.id === 'harbour')!.name).toBe('Harbour Plus');
+    });
+
+    it('offers no blend when only one service qualifies', async () => {
+        byGroup({ harbour: 0, lantern: 0, rising: 0 });
+        const row = await buildCuratedListRow(args());
+        expect(row!.choices).toEqual([{ id: 'quiet', name: 'Quiet Hours' }]);
+        expect(row!.id).toBe('quiet');
+    });
+
+    it('checks only the first six services of the rotation', async () => {
+        const extra = [1, 2, 3, 4].map((n) => ({ list_id: `extra-${n}`, name: `Extra ${n}` }));
+        DEFS.push(...extra);
+        try {
+            loadCounts.mockResolvedValue(new Map(DEFS.map((d) => [d.list_id, 5])));
+            const row = await buildCuratedListRow(args());
+            expect(SERVICES_CHECKED).toBe(6);
+            expect(loadCards).toHaveBeenCalledTimes(6);
+            expect(new Set(loadCards.mock.calls.map((c) => c[3].id)).size).toBe(6);
+            // 6 services + the blend.
+            expect(row!.choices).toHaveLength(7);
+            // Availability work is limited to those 6; the other 2 are never loaded.
+            expect(loadItems).toHaveBeenCalledTimes(8);
+        } finally {
+            DEFS.splice(DEFS.length - extra.length, extra.length);
+        }
+    });
+
+    it('selects the pick of the rotation: the blend or a service, and the row is its tiles', async () => {
+        byGroup({});
+        for (let seed = 1; seed <= 20; seed++) {
+            const row = await buildCuratedListRow(args({ seed }));
+            const first = orderGroups(
+                [{ id: MIXED_ID, label: 'Mixed', lists: [] }, ...groups],
+                new Map(),
+                seed,
+                '2026-12-19',
+            )[0].id;
+            // All weights are equal here but the blend's average is too, so the order matches.
+            expect(row!.id).toBe(first);
+            if (row!.id === MIXED_ID) expect(row!.tiles.every((t) => t.source)).toBe(true);
+            else expect(row!.tiles.every((t) => t.source === undefined)).toBe(true);
+        }
+    });
+
+    it('preselects a different choice on a different day for the same seed', async () => {
+        byGroup({});
+        const picks = new Set<string>();
+        for (let day = 1; day <= 28; day++) {
+            const row = await buildCuratedListRow(
+                args({ seed: 777, day: `2026-12-${String(day).padStart(2, '0')}` }),
+            );
+            picks.add(row!.id);
+        }
+        expect(picks.size).toBeGreaterThan(1);
+    });
+
+    it('lets the blend be the pick on some days and a single service on others', async () => {
+        byGroup({});
+        const picks = new Set<string>();
+        for (let seed = 1; seed <= 40; seed++) {
+            picks.add((await buildCuratedListRow(args({ seed })))!.id === MIXED_ID ? 'mixed' : 's');
+        }
+        expect(picks).toEqual(new Set(['mixed', 's']));
+    });
+
+    it("weights the blend by the average of the services' weights", async () => {
+        // Overlap only on one of four services: the blend's weight is (1+1+1+9)/4 = 3.
+        loadItems.mockImplementation(async (group: { id: string }) =>
+            group.id === 'quiet'
+                ? new Map([['quiet', Array.from({ length: OVERLAP_CAP }, (_, i) => i)]])
+                : new Map(),
+        );
+        byGroup({});
+        let blend = 0;
+        let plain = 0;
+        for (let seed = 1; seed <= 120; seed++) {
+            if ((await buildCuratedListRow(args({ seed })))!.id === MIXED_ID) blend++;
+        }
+        loadItems.mockResolvedValue(new Map());
+        for (let seed = 1; seed <= 120; seed++) {
+            if ((await buildCuratedListRow(args({ seed })))!.id === MIXED_ID) plain++;
+        }
+        // Weight 3 of 15 (0.2) against 1 of 5 (0.2): about the same, far from the quiet list's 0.6.
+        expect(Math.abs(blend - plain)).toBeLessThan(25);
+        expect(blend).toBeLessThan(60);
+    });
+});
+
+describe('mixCards', () => {
+    const q = (id: string, label: string, cardsOf: RecommendedMovie[]) => ({
+        group: { id, label, lists: [] },
+        cards: cardsOf,
+    });
+
+    it('takes one title of each service in turn, names the service and removes duplicates', () => {
+        const shared = card(99, { title: 'Shared', externalIds: { internal: 'shared' } });
+        const tiles = mixCards([
+            q('a', 'Alpha', [shared, ...served('a', 3)]),
+            q('b', 'Beta', [shared, ...served('b', 3)]),
+        ])!;
+        expect(tiles.map((t) => `${t.movie.title}|${t.source}`)).toEqual([
+            'Shared|Alpha',
+            'a 1|Alpha',
+            'b 1|Beta',
+            'a 2|Alpha',
+            'b 2|Beta',
+            'a 3|Alpha',
+            'b 3|Beta',
+        ]);
+        expect(tiles.every((t) => t.kind === 'list')).toBe(true);
+    });
+
+    it('caps at 10 and needs two services', () => {
+        const many = mixCards([q('a', 'A', served('a', 10)), q('b', 'B', served('b', 10))])!;
+        expect(many).toHaveLength(ROW_MAX_TILES);
+        expect(mixCards([q('a', 'A', served('a', 10))])).toBeNull();
+    });
+
+    it('keeps the request state of a card (the line adds the badge)', () => {
+        const req = card(5, { isAvailable: false, canRequest: true, actionType: 'request' });
+        const tiles = mixCards([
+            q('a', 'A', [req, ...served('a', 2)]),
+            q('b', 'B', served('b', 3)),
+        ])!;
+        expect(tiles[0].movie.actionType).toBe('request');
+        expect(tiles[0].source).toBe('A');
+    });
+});
+
+describe('loadChoiceTiles (the endpoint)', () => {
+    const base = { sql, user, accessCtx, seed: 12345, day: '2026-12-19' };
+
+    it('loads one service with the same access arguments and no exclusions', async () => {
+        loadCards.mockResolvedValue(served('x', 10));
+        const out = await loadChoiceTiles(base, 'harbour');
+        expect(out).not.toBe('unknown');
+        if (out === 'unknown') return;
+        expect(out.name).toBe('Harbour Plus');
+        expect(out.tiles).toHaveLength(10);
+        const [s, u, a, group, opts] = loadCards.mock.calls[0];
+        expect(s).toBe(sql);
+        expect(u).toBe(user);
+        expect(a).toBe(accessCtx);
+        expect(group.id).toBe('harbour');
+        expect(opts).toEqual({ limit: ROW_MAX_TILES });
+    });
+
+    it('answers unknown for an id that is no group, without reading cards', async () => {
+        await expect(loadChoiceTiles(base, 'nope')).resolves.toBe('unknown');
+        expect(loadCards).not.toHaveBeenCalled();
+    });
+
+    it('builds the blend from the qualifying services', async () => {
+        loadCards.mockImplementation(async (_s, _u, _a, group: { id: string }) =>
+            served(group.id, 4),
+        );
+        const out = await loadChoiceTiles(base, MIXED_ID);
+        expect(out).not.toBe('unknown');
+        if (out === 'unknown') return;
+        expect(out.tiles).toHaveLength(10);
+        expect(new Set(out.tiles.map((t) => t.source)).size).toBeGreaterThan(1);
+        expect(loadCards.mock.calls.every((c) => c[4].exclude.size === 0)).toBe(true);
+    });
+
+    it('answers an empty blend when fewer than two services qualify', async () => {
+        loadCards.mockImplementation(async (_s, _u, _a, group: { id: string }) =>
+            group.id === 'quiet' ? served('q', 4) : [],
+        );
+        const out = await loadChoiceTiles(base, MIXED_ID);
+        expect(out).toEqual({ name: 'Mixed', tiles: [] });
     });
 });

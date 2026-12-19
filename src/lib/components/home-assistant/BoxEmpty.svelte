@@ -17,12 +17,18 @@
     import type { HomeChip, HomeListRow, HomeTile } from '$lib/schemas/assistant-ui.js';
     import { chipLabel } from '$lib/components/ai-assistant/assistant-ui-text.js';
     import BoxTiles from './BoxTiles.svelte';
+    import BoxListTabs from './BoxListTabs.svelte';
     import { MIN_TILES, chipsUnderTiles } from './box-tiles';
 
     /** Chips that stagger in; later ones share the last delay. */
     const MAX_STAGGERED_CHIPS = 6;
     /** The list is a shortcut, not a history. */
     const MAX_RECENT = 5;
+    /** Posters in the list row. */
+    const LIST_MAX = 10;
+    /** The blend's id (the server's `MIXED_ID`). */
+    const MIXED_ID = 'mixed';
+    const TABS_ID = 'home-assistant-list';
 
     interface Props {
         chips: readonly HomeChip[];
@@ -36,10 +42,15 @@
         oncontinue: () => void;
         onchip: (chip: HomeChip) => void;
         ontile?: (tile: HomeTile) => void;
-        /** Today's curated list, a second row under the first; fewer than two tiles: none. */
+        /**
+         * The curated list row, a second row under the first; fewer than three tiles:
+         * none. Its `id` is the selected pill, `tiles` the posters shown now.
+         */
         listRow?: HomeListRow | null;
-        /** A phone: the list row shows three posters at most. */
-        compact?: boolean;
+        /** A pill's posters are on their way: the old ones stay, dimmed. */
+        listLoading?: boolean;
+        /** A pill was chosen; `byKeyboard`: focus stays on the pills. */
+        onselectlist?: (id: string, byKeyboard: boolean) => void;
         onrecent: (query: string) => void;
         onclearrecent: () => void;
     }
@@ -53,14 +64,27 @@
         onchip,
         ontile,
         listRow = null,
-        compact = false,
+        listLoading = false,
+        onselectlist,
         onrecent,
         onclearrecent,
     }: Props = $props();
 
     const showTiles = $derived(tiles.length >= MIN_TILES && !!ontile);
-    const listTiles = $derived(listRow ? listRow.tiles.slice(0, compact ? 3 : 6) : []);
+    // A phone scrolls sideways like the rest, so it gets every poster too.
+    const listTiles = $derived(listRow ? listRow.tiles.slice(0, LIST_MAX) : []);
     const showList = $derived(listTiles.length >= MIN_TILES && !!ontile);
+    // A row that is loading keeps its place even if the old posters are all there is.
+    const listChoices = $derived(
+        (listRow?.choices ?? []).map((choice) => ({
+            id: choice.id,
+            label: choice.id === MIXED_ID ? m.home_assistant_list_mixed() : choice.name,
+        })),
+    );
+    const switcher = $derived(listChoices.length >= 2 && !!onselectlist);
+    const listName = $derived(
+        listRow?.id === MIXED_ID ? m.home_assistant_list_mixed() : (listRow?.name ?? ''),
+    );
     const shownChips = $derived(showTiles ? chipsUnderTiles(chips, tiles) : chips);
     const recent = $derived(recentSearches.slice(0, MAX_RECENT));
 </script>
@@ -83,12 +107,33 @@
     <BoxTiles {tiles} {ontile} />
 {/if}
 {#if showList && ontile && listRow}
-    <BoxTiles
-        tiles={listTiles}
-        {ontile}
-        heading={listRow.name}
-        label={m.home_assistant_list_row({ list: listRow.name })}
-        testid="home-assistant-list-row" />
+    {#if switcher && onselectlist}
+        <BoxListTabs
+            choices={listChoices}
+            selectedId={listRow.id}
+            idBase={TABS_ID}
+            onselect={onselectlist} />
+        <BoxTiles
+            tiles={listTiles}
+            {ontile}
+            panel={{
+                id: `${TABS_ID}-panel`,
+                labelledby: `${TABS_ID}-tab-${Math.max(
+                    0,
+                    listChoices.findIndex((choice) => choice.id === listRow.id),
+                )}`,
+            }}
+            loading={listLoading}
+            stableHeight
+            testid="home-assistant-list-row" />
+    {:else}
+        <BoxTiles
+            tiles={listTiles}
+            {ontile}
+            heading={listName}
+            label={m.home_assistant_list_row({ list: listName })}
+            testid="home-assistant-list-row" />
+    {/if}
 {/if}
 <!-- The slot's chips sit under the panel, so the empty panel repeats them. -->
 {#if shownChips.length > 0}

@@ -8,15 +8,18 @@
  * The choice is deterministic: a weighted random order keyed by the user's
  * persona seed and the day, weights 1 + the number of the list's titles the
  * user watched (capped), so lists the user's history overlaps come up more
- * often but none is shut out. The first list in that order that still has
- * {@link ROW_MIN_TILES} usable titles (after the top row's titles are left
- * out) is the row.
+ * often but none is shut out. A blend of several services ({@link MIXED_ID})
+ * takes part as one more candidate, weighted by the average of the services.
+ * The first candidate in that order that still has {@link ROW_MIN_TILES} usable
+ * titles (after the top row's titles are left out) is the row; the other
+ * qualifying services are its pills ({@link HomeListRow.choices}).
  *
  * @module server/assistant/curated-list-row
  */
 
 import type postgres from 'postgres';
-import type { HomeListRow } from '$lib/schemas/assistant-ui.js';
+import type { HomeListChoice, HomeListRow, HomeTile } from '$lib/schemas/assistant-ui.js';
+import type { RecommendedMovie } from '$lib/schemas/assistant-types.js';
 import type { UserContext } from '$lib/server/types.js';
 import { Logger } from '$lib/server/utils/logger';
 import type { SearchAccessContext } from '$lib/server/utils/search-access-context.js';
@@ -35,11 +38,9 @@ const logger = Logger.for('CuratedListRow');
 
 /** A row with fewer usable titles is not worth showing. */
 export const ROW_MIN_TILES = 3;
-export const ROW_MAX_TILES = 6;
+export const ROW_MAX_TILES = 10;
 /** Watched titles that raise a list's weight; more do not. */
 export const OVERLAP_CAP = 8;
-/** Groups looked at before giving up (each costs availability queries). */
-const GROUPS_TRIED = 4;
 const LABEL_MAX_CHARS = 40;
 
 /** The weight of a list with `overlap` watched titles. */
@@ -80,50 +81,182 @@ export interface CuratedRowArgs {
     exclude: ReadonlySet<string>;
 }
 
-/** The day's row, or null when no list has enough to show. Never throws. */
+/**
+ * The id of the blend of several services. It is a candidate of the daily
+ * rotation next to the services; the client words its pill and heading itself.
+ */
+export const MIXED_ID = 'mixed';
+const MIXED_NAME = 'Mixed';
+/** Services whose usable titles are looked at (each costs availability queries). */
+export const SERVICES_CHECKED = 6;
+
+type Cards = RecommendedMovie[];
+
+interface Rotation {
+    /** The services and the blend, in the order this user gets them today. */
+    order: CuratedGroup[];
+    itemsOf: Map<string, Awaited<ReturnType<typeof loadGroupItems>>>;
+    watched: Set<string>;
+}
+
+/** The rotation of the day, or null when no list has anything synced. */
+async function rotationOfDay(args: CuratedRowArgs): Promise<Rotation | null> {
+    const { CURATED_LISTS } = await import('$lib/server/ai/list-sync.js');
+    const groups = groupCuratedLists(CURATED_LISTS);
+    if (groups.length === 0) return null;
+    const watched = await loadWatchedKeys(args.sql, args.user);
+    // Read once: a group whose lists are all empty costs no item queries.
+    const counts = await loadListCounts();
+    const synced = counts
+        ? groups.filter((group) => group.lists.some((list) => (counts.get(list.id) ?? 0) > 0))
+        : groups;
+    if (synced.length === 0) return null;
+    const itemsOf = new Map<string, Awaited<ReturnType<typeof loadGroupItems>>>();
+    const overlap = new Map<string, number>();
+    for (const group of synced) {
+        const items = await loadGroupItems(group);
+        itemsOf.set(group.id, items);
+        overlap.set(group.id, watchOverlap(items, watched));
+    }
+    // The blend's weight is the average of the services' weights.
+    const capped = synced.map((group) => Math.min(overlap.get(group.id) ?? 0, OVERLAP_CAP));
+    overlap.set(MIXED_ID, capped.reduce((a, b) => a + b, 0) / capped.length);
+    const blend: CuratedGroup = { id: MIXED_ID, label: MIXED_NAME, lists: [] };
+    return {
+        order: orderGroups([blend, ...synced], overlap, args.seed, args.day),
+        itemsOf,
+        watched,
+    };
+}
+
+interface Qualified {
+    group: CuratedGroup;
+    cards: Cards;
+}
+
+/**
+ * The first {@link SERVICES_CHECKED} services of the rotation with at least
+ * {@link ROW_MIN_TILES} usable titles, in rotation order.
+ */
+async function qualifyingServices(args: CuratedRowArgs, rotation: Rotation): Promise<Qualified[]> {
+    const out: Qualified[] = [];
+    const services = rotation.order.filter((g) => g.id !== MIXED_ID).slice(0, SERVICES_CHECKED);
+    for (const group of services) {
+        const cards = await loadCuratedListCards(args.sql, args.user, args.accessCtx, group, {
+            limit: ROW_MAX_TILES,
+            exclude: args.exclude,
+            itemsByList: rotation.itemsOf.get(group.id),
+            watched: rotation.watched,
+        });
+        if (cards.length >= ROW_MIN_TILES) out.push({ group, cards });
+    }
+    return out;
+}
+
+const tilesOf = (cards: Cards, source?: string): HomeTile[] =>
+    cards.map((movie) => ({
+        kind: 'list' as const,
+        movie,
+        ...(source ? { source: source.slice(0, LABEL_MAX_CHARS) } : {}),
+    }));
+
+/**
+ * The blend: one title of each service in turn (rotation order), a title that
+ * two services share once, at most {@link ROW_MAX_TILES}. Each tile names its
+ * service. Reuses the cards already loaded; null when fewer than two services
+ * qualify or the blend is too short.
+ */
+export function mixCards(qualified: readonly Qualified[]): HomeTile[] | null {
+    if (qualified.length < 2) return null;
+    const seen = new Set<string>();
+    const tiles: HomeTile[] = [];
+    for (let i = 0; tiles.length < ROW_MAX_TILES; i++) {
+        let any = false;
+        for (const { group, cards } of qualified) {
+            const movie = cards[i];
+            if (!movie) continue;
+            any = true;
+            const key = curatedCardKey(movie);
+            if (seen.has(key) || tiles.length >= ROW_MAX_TILES) continue;
+            seen.add(key);
+            tiles.push(...tilesOf([movie], group.label));
+        }
+        if (!any) break;
+    }
+    return tiles.length >= ROW_MIN_TILES ? tiles : null;
+}
+
+/**
+ * The day's row, or null when no list has enough to show. Never throws.
+ *
+ * `choices` are the pills: the blend first (when two or more services qualify),
+ * then the qualifying services in the user's rotation order. The row itself
+ * (`id`, `name`, `tiles`) is the day's pick: the first candidate of the rotation
+ * that qualifies, so it changes by itself from day to day.
+ */
 export async function buildCuratedListRow(args: CuratedRowArgs): Promise<HomeListRow | null> {
     try {
         if (args.user.isAgeRestricted) return null;
-        const { CURATED_LISTS } = await import('$lib/server/ai/list-sync.js');
-        const groups = groupCuratedLists(CURATED_LISTS);
-        if (groups.length === 0) return null;
-        const watched = await loadWatchedKeys(args.sql, args.user);
-        // Read once: a group whose lists are all empty costs no item queries.
-        const counts = await loadListCounts();
-        const synced = counts
-            ? groups.filter((group) => group.lists.some((list) => (counts.get(list.id) ?? 0) > 0))
-            : groups;
-        const itemsOf = new Map<string, Awaited<ReturnType<typeof loadGroupItems>>>();
-        const overlap = new Map<string, number>();
-        for (const group of synced) {
-            const items = await loadGroupItems(group);
-            itemsOf.set(group.id, items);
-            overlap.set(group.id, watchOverlap(items, watched));
-        }
-        for (const group of orderGroups(synced, overlap, args.seed, args.day).slice(
-            0,
-            GROUPS_TRIED,
-        )) {
-            const cards = await loadCuratedListCards(args.sql, args.user, args.accessCtx, group, {
-                limit: ROW_MAX_TILES,
-                exclude: args.exclude,
-                itemsByList: itemsOf.get(group.id),
-                watched,
-            });
-            if (cards.length < ROW_MIN_TILES) continue;
-            return {
+        const rotation = await rotationOfDay(args);
+        if (!rotation) return null;
+        const qualified = await qualifyingServices(args, rotation);
+        if (qualified.length === 0) return null;
+        const mixed = mixCards(qualified);
+        const choices: HomeListChoice[] = [
+            ...(mixed ? [{ id: MIXED_ID, name: MIXED_NAME }] : []),
+            ...qualified.map(({ group }) => ({
                 id: group.id,
                 name: group.label.slice(0, LABEL_MAX_CHARS),
-                tiles: cards.map((movie) => ({ kind: 'list' as const, movie })),
-            };
+            })),
+        ];
+        const pickId = rotation.order.find(
+            (g) =>
+                (g.id === MIXED_ID && mixed !== null) || qualified.some((q) => q.group.id === g.id),
+        )?.id;
+        if (pickId === MIXED_ID && mixed) {
+            return { id: MIXED_ID, name: MIXED_NAME, tiles: mixed, choices };
         }
-        return null;
+        const pick = qualified.find((q) => q.group.id === pickId) ?? qualified[0];
+        return {
+            id: pick.group.id,
+            name: pick.group.label.slice(0, LABEL_MAX_CHARS),
+            tiles: tilesOf(pick.cards),
+            choices,
+        };
     } catch (err) {
         logger.debug('Curated list row unavailable', {
             error: err instanceof Error ? err.message : String(err),
         });
         return null;
     }
+}
+
+/** What an on-demand choice needs. The top row's titles are not left out here. */
+export type ChoiceArgs = Omit<CuratedRowArgs, 'exclude'>;
+
+/**
+ * The tiles of one pill, for the endpoint: a service id, or {@link MIXED_ID}.
+ * `'unknown'` for an id that is no group; an empty list is a valid answer.
+ * Throws on a failing read (the caller decides what that means).
+ */
+export async function loadChoiceTiles(
+    args: ChoiceArgs,
+    choiceId: string,
+): Promise<{ name: string; tiles: HomeTile[] } | 'unknown'> {
+    const full: CuratedRowArgs = { ...args, exclude: new Set() };
+    if (choiceId === MIXED_ID) {
+        const rotation = await rotationOfDay(full);
+        if (!rotation) return { name: MIXED_NAME, tiles: [] };
+        const mixed = mixCards(await qualifyingServices(full, rotation));
+        return { name: MIXED_NAME, tiles: mixed ?? [] };
+    }
+    const { CURATED_LISTS } = await import('$lib/server/ai/list-sync.js');
+    const group = groupCuratedLists(CURATED_LISTS).find((g) => g.id === choiceId);
+    if (!group) return 'unknown';
+    const cards = await loadCuratedListCards(args.sql, args.user, args.accessCtx, group, {
+        limit: ROW_MAX_TILES,
+    });
+    return { name: group.label.slice(0, LABEL_MAX_CHARS), tiles: tilesOf(cards) };
 }
 
 export { curatedCardKey };
