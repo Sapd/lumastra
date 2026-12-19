@@ -176,10 +176,10 @@ export class BoxSearchState {
     readonly questions = $derived(instantQuestions(this.shownResults ?? []));
     /**
      * The title the status line is about: a bare title (no quick answer) whose
-     * results are those of this text, in a new question, not over a conversation.
+     * results are those of this text (never over a conversation: `searchText` is empty there).
      */
     readonly statusItem = $derived(
-        this.searching && !this.overConversation && this.exactResults
+        this.searching && this.exactResults
             ? statusSubject(this.searchText, this.shownResults)
             : null,
     );
