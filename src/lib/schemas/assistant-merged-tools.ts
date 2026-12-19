@@ -193,6 +193,7 @@ export const similarToArgsSchema = z.object({
     ...titleTarget,
     n: z.number().int().min(1).max(50).optional().describe('How many (default 8).'),
     maxRuntimeMinutes: z.number().int().min(10).max(600).optional().describe('Max minutes.'),
+    started: z.boolean().optional().describe('Only started, unfinished ones.'),
 });
 export type SimilarToArgs = z.infer<typeof similarToArgsSchema>;
 

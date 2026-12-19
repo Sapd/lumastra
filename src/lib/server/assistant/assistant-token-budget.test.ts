@@ -385,16 +385,18 @@ describe('token budget of one question', () => {
     // "where am I / next episode" in one call instead of the 5-8 it took before.
     // 2026-12-19: +50 tokens (about 35 measured) for the curated list kinds of
     // `get_lists`: "what's new on <service>" in two calls instead of a guess.
+    // 2026-12-19: +10 tokens (9 measured) for `similar_to` `started`: "a series I
+    // already started that is like X" ranks the user's own started titles.
     it.runIf(MERGED)('keeps the system prompt plus tool schemas under budget', async () => {
         const m = await measure('find Interstellar', FIND_TITLE);
         expect(m.systemTokens).toBeLessThanOrEqual(2_000);
-        expect(m.toolSchemaTokens).toBeLessThanOrEqual(3_850);
+        expect(m.toolSchemaTokens).toBeLessThanOrEqual(3_860);
         expect(m.fixedPerRound).toBeLessThanOrEqual(5_750);
     });
 
     // "find Interstellar" cost 27,541 input tokens before (two rounds); 11,206 now.
     it.runIf(MERGED)(
-        'a two-round question on a fresh conversation costs under 12.35k input tokens',
+        'a two-round question on a fresh conversation costs under 12.4k input tokens',
         async () => {
             const m = await measure('find Interstellar', FIND_TITLE);
             // 12.1k since 2026-12-16: the no-invented-endings rule (a real
@@ -404,7 +406,8 @@ describe('token budget of one question', () => {
             // 12.3k since 2026-12-17: one line telling the model to answer once
             // tools returned (fewer rounds) is worth its ~15 tokens per round.
             // 12.35k since 2026-12-19: the curated list kinds of `get_lists` (two rounds).
-            expect(m.totalInput).toBeLessThanOrEqual(12_350);
+            // 12.4k since 2026-12-19: `similar_to` `started` (about 40 tokens over two rounds).
+            expect(m.totalInput).toBeLessThanOrEqual(12_400);
         },
     );
 

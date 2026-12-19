@@ -111,6 +111,115 @@ export async function findNeighboursOfStoredVector(
     return { hasVector: true, rows };
 }
 
+/** A started-but-unfinished title with where the user stopped. */
+export interface StartedNeighbourRow extends AssistantMovieSimilarityRow {
+    /** Series: episodes with files / finished ones / the furthest episode touched. */
+    episodes_total: number | null;
+    episodes_done: number | null;
+    last_season: number | null;
+    last_episode: number | null;
+    /** Movie: resume position and runtime, in seconds. */
+    resume_seconds: number | null;
+    runtime_seconds: number | null;
+}
+
+/** The source's stored library vector as text, or null when it was never embedded. */
+export async function loadStoredVector(
+    sql: postgres.Sql,
+    sourceMediaId: string,
+): Promise<string | null> {
+    const [source] = await sql<{ vec: string }[]>`
+        SELECT embedding::text AS vec FROM media_embeddings
+        WHERE media_id = ${sourceMediaId}::uuid AND source = ${EMBEDDING_SOURCE.LIBRARY}
+        LIMIT 1
+    `;
+    return source?.vec || null;
+}
+
+/**
+ * The titles the user STARTED BUT DID NOT FINISH, nearest to `vec` first: a
+ * series with a watched or part-watched episode and at least one episode left
+ * (with files), a movie with a resume position that is not marked watched.
+ * Same access boundary as `findNeighboursOfStoredVector`; the source is
+ * excluded. `vec` is a pgvector literal (a stored vector or a query embedding).
+ */
+export async function findStartedNeighbours(
+    sql: postgres.Sql,
+    params: {
+        sourceMediaId: string;
+        vec: string;
+        userId: UserId;
+        access: MediaAccessBoundary;
+        mediaTypes: string[];
+        limit: number;
+    },
+): Promise<StartedNeighbourRow[]> {
+    const { sourceMediaId, vec, userId, access, mediaTypes, limit } = params;
+    if (deniesEverything(access)) return [];
+    return sql<StartedNeighbourRow[]>`
+        SELECT
+            mi.id AS media_id,
+            primary_ext.external_id AS primary_ext_id,
+            mi.title,
+            pm.metadata->>'overview' AS overview,
+            mi.media_type,
+            pm.metadata->'genres' AS genres,
+            ${ratingColumnsFragment(sql)},
+            CAST(pm.metadata->>'runtime_minutes' AS INTEGER) AS runtime_minutes,
+            CASE WHEN mi.year IS NOT NULL THEN (mi.year || '-01-01')::text ELSE NULL END AS release_date,
+            pm.metadata->'actors' AS actors,
+            pm.metadata->'directors' AS directors,
+            ${isAvailableExpr(sql)} AS is_available,
+            ${canRequestExpr(sql)} AS can_request,
+            ur.rating AS user_rating,
+            ${seenColumns(sql, userId)},
+            prog.episodes_total,
+            prog.episodes_done,
+            prog.last_season,
+            prog.last_episode,
+            CASE WHEN mi.media_type = 'movie' THEN ums.resume_position_ms / 1000 END AS resume_seconds,
+            mi.runtime_seconds,
+            (me.embedding <=> ${vec}::vector) AS similarity
+        FROM media_items mi
+        JOIN media_embeddings me ON me.media_id = mi.id AND me.source = ${EMBEDDING_SOURCE.LIBRARY}
+        JOIN external_ids primary_ext ON primary_ext.media_id = mi.id
+            AND primary_ext.provider = ${getPrimaryExternalIdProvider()}
+            AND primary_ext.is_primary = TRUE
+        ${buildOverrideAwareMetadataLateralJoinFragment(sql)}
+        LEFT JOIN user_ratings ur ON ur.media_id = mi.id AND ur.user_id = ${userId}::uuid
+        LEFT JOIN user_media_state ums ON ums.media_id = mi.id AND ums.user_id = ${userId}::uuid
+        LEFT JOIN LATERAL (
+            SELECT
+                count(*)::int AS episodes_total,
+                (count(*) FILTER (WHERE st.is_watched = true))::int AS episodes_done,
+                (count(*) FILTER (WHERE st.is_watched = true OR COALESCE(st.resume_position_ms, 0) > 0))::int AS touched,
+                (array_agg(ep.season_number ORDER BY ep.season_number DESC, ep.episode_number DESC)
+                    FILTER (WHERE st.is_watched = true OR COALESCE(st.resume_position_ms, 0) > 0))[1] AS last_season,
+                (array_agg(ep.episode_number ORDER BY ep.season_number DESC, ep.episode_number DESC)
+                    FILTER (WHERE st.is_watched = true OR COALESCE(st.resume_position_ms, 0) > 0))[1] AS last_episode
+            -- eslint-disable-next-line callback-safety/no-unscoped-media-items -- the user's own progress through a series the outer query already admitted
+            FROM media_items sse
+            JOIN media_items ep ON ep.parent_id = sse.id AND ep.media_type = 'episode'
+                AND ep.status = 'active' AND ep.has_files = true
+            LEFT JOIN user_media_state st ON st.media_id = ep.id AND st.user_id = ${userId}::uuid
+            WHERE sse.parent_id = mi.id AND sse.media_type = 'season'
+        ) prog ON mi.media_type = 'tv'
+        WHERE mi.id <> ${sourceMediaId}::uuid
+            AND mi.status = 'active'
+            AND mi.has_files = true
+            AND mi.media_type IN ${sql(mediaTypes)}
+            AND (
+                (mi.media_type = 'tv' AND prog.touched > 0 AND prog.episodes_done < prog.episodes_total)
+                OR (mi.media_type = 'movie' AND COALESCE(ums.resume_position_ms, 0) > 0
+                    AND COALESCE(ums.is_watched, false) = false)
+            )
+            ${buildLibraryAccessFilter(sql, access.library)}
+            ${buildAgeRatingFilter(sql, access.age)}
+        ORDER BY me.embedding <=> ${vec}::vector
+        LIMIT ${limit}
+    `;
+}
+
 /** One spelling per label, matching `normalizeTag` in the dossier. */
 const NORMALISE_SQL = (sql: postgres.Sql, expr: postgres.PendingQuery<postgres.Row[]>) =>
     sql`btrim(regexp_replace(lower(${expr}), '[-_[:space:]]+', ' ', 'g'))`;

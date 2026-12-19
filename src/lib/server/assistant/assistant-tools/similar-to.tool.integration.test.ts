@@ -310,4 +310,147 @@ describe('similar_to (integration)', () => {
         const call = info.mock.calls.find((x) => x[0] === 'similar_to executed');
         expect(call?.[1]).toMatchObject({ path: 'stored_vector', returned: 5 });
     });
+
+    describe('started: true', () => {
+        /** A series with `total` episodes; the first `watched` are finished, `resumeAt` (if any) is part-watched. */
+        async function startedSeries(
+            title: string,
+            tmdbId: number,
+            tilt: number,
+            opts: { total: number; watched: number; partial?: boolean; group?: string },
+        ): Promise<string> {
+            const series = await seed({
+                title,
+                tmdbId,
+                mediaType: 'tv',
+                group: opts.group ?? 'allowed',
+                embedding: vec(tilt),
+            });
+            const [seasonId, firstEpisode] = series.leafIds;
+            const episodes = [firstEpisode];
+            for (let n = 2; n <= opts.total; n++) {
+                const [row] = await sql<{ id: string }[]>`
+                    INSERT INTO media_items (parent_id, title, media_type, status, has_files, season_number, episode_number)
+                    VALUES (${seasonId}::uuid, ${`${title} ep ${n}`}, 'episode', 'active', true,
+                        (SELECT season_number FROM media_items WHERE id = ${seasonId}::uuid), ${n})
+                    RETURNING id`;
+                episodes.push(row.id);
+            }
+            for (let i = 0; i < opts.watched; i++) {
+                await sql`
+                    INSERT INTO user_media_state (user_id, media_id, is_watched)
+                    VALUES (${userId}::uuid, ${episodes[i]}::uuid, true)`;
+            }
+            if (opts.partial) {
+                await sql`
+                    INSERT INTO user_media_state (user_id, media_id, is_watched, resume_position_ms)
+                    VALUES (${userId}::uuid, ${episodes[opts.watched]}::uuid, false, 600000)`;
+            }
+            return series.id;
+        }
+
+        it('lists only started, unfinished, accessible titles, nearest first, with progress', async () => {
+            await seed({
+                title: 'Amber Source',
+                tmdbId: 960001,
+                mediaType: 'tv',
+                group: 'allowed',
+                embedding: vec(0),
+            });
+            await startedSeries('Far Started', 960002, 0.9, { total: 4, watched: 1 });
+            await startedSeries('Near Started', 960003, 0.1, { total: 5, watched: 2 });
+            await startedSeries('Mid Started', 960004, 0.4, {
+                total: 3,
+                watched: 0,
+                partial: true,
+            });
+            await startedSeries('Finished Show', 960005, 0.05, { total: 2, watched: 2 });
+            await startedSeries('Never Started', 960006, 0.06, { total: 3, watched: 0 });
+            await startedSeries('Denied Started', 960007, 0.02, {
+                total: 3,
+                watched: 1,
+                group: 'denied',
+            });
+            // A partly watched movie is a started title too; a finished one is not.
+            const film = await seed({
+                title: 'Half Film',
+                tmdbId: 960008,
+                group: 'allowed',
+                embedding: vec(0.2),
+            });
+            await sql`UPDATE media_items SET runtime_seconds = 6000 WHERE id = ${film.id}::uuid`;
+            await sql`
+                INSERT INTO user_media_state (user_id, media_id, is_watched, resume_position_ms)
+                VALUES (${userId}::uuid, ${film.id}::uuid, false, 1500000)`;
+            const done = await seed({
+                title: 'Done Film',
+                tmdbId: 960009,
+                group: 'allowed',
+                embedding: vec(0.03),
+            });
+            await sql`
+                INSERT INTO user_media_state (user_id, media_id, is_watched, resume_position_ms)
+                VALUES (${userId}::uuid, ${done.id}::uuid, true, 900000)`;
+
+            const c = ctx();
+            const result = await similarToTool.execute({ title: 'Amber Source', started: true }, c);
+            expect(c.embedQuery).not.toHaveBeenCalled();
+            expect(titles(result)).toEqual([
+                'Near Started',
+                'Half Film',
+                'Mid Started',
+                'Far Started',
+            ]);
+            const d = JSON.parse(result.summaryForModel);
+            expect(d.results[0].progress).toEqual({
+                lastWatched: 'S1E2',
+                episodesWatched: 2,
+                episodesLeft: 3,
+            });
+            expect(d.results[1].progress).toEqual({ percentWatched: 25, resumeMinutes: 25 });
+            expect(d.results[2].progress).toEqual({
+                lastWatched: 'S1E1',
+                episodesWatched: 0,
+                episodesLeft: 3,
+            });
+        });
+
+        it('says so when nothing similar was started', async () => {
+            await seed({
+                title: 'Lonely Source',
+                tmdbId: 961001,
+                group: 'allowed',
+                embedding: vec(0),
+            });
+            await seed({
+                title: 'Untouched',
+                tmdbId: 961002,
+                group: 'allowed',
+                embedding: vec(0.1),
+            });
+            const result = await similarToTool.execute(
+                { title: 'Lonely Source', started: true },
+                ctx(),
+            );
+            expect(titles(result)).toEqual([]);
+            expect(JSON.parse(result.summaryForModel).note).toContain('not started');
+        });
+
+        it('embeds the source text when it has no stored vector', async () => {
+            await seed({
+                title: 'Unembedded Source',
+                tmdbId: 962001,
+                mediaType: 'tv',
+                group: 'allowed',
+            });
+            await startedSeries('Text Near', 962002, 0.1, { total: 3, watched: 1 });
+            const embedQuery = vi.fn(async () => `[${vec(0).join(',')}]`);
+            const result = await similarToTool.execute(
+                { title: 'Unembedded Source', started: true },
+                ctx({ embedQuery }),
+            );
+            expect(embedQuery).toHaveBeenCalledOnce();
+            expect(titles(result)).toEqual(['Text Near']);
+        });
+    });
 });

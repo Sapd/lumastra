@@ -24,6 +24,9 @@ import {
 import {
     findMetadataCandidates,
     findNeighboursOfStoredVector,
+    findStartedNeighbours,
+    loadStoredVector,
+    type StartedNeighbourRow,
 } from '../../database/queries/assistant-similar.queries.js';
 import { normalizeTag } from '../assistant-dossier/narrative.js';
 import { markKeywordFallback, tryEmbed } from './embedding-fallback.js';
@@ -61,7 +64,7 @@ const WATCHED_NOTE =
 export const similarToTool: AssistantTool<SimilarToArgs> = {
     name: ASSISTANT_TOOL_NAMES.SIMILAR_TO,
     description:
-        'Titles similar to ONE named movie or series ("something like X"). "Like X but shorter": maxRuntimeMinutes.',
+        'Titles similar to ONE named movie or series ("something like X"). "Like X but shorter": maxRuntimeMinutes. started:true = only ones the user began, unfinished ("already started", "angefangen").',
     argsSchema: similarToArgsSchema,
 
     async execute(
@@ -85,6 +88,8 @@ export const similarToTool: AssistantTool<SimilarToArgs> = {
             });
             return result;
         };
+
+        if (args.started) return done('started', await startedNeighbours(source, args, ctx, limit));
 
         const stored = await findNeighboursOfStoredVector(ctx.sql, {
             sourceMediaId: source.media_id,
@@ -127,6 +132,81 @@ export const similarToTool: AssistantTool<SimilarToArgs> = {
         return done('metadata', await metadataFallback(source, args, ctx, limit, pool));
     },
 };
+
+const STARTED_NOTE =
+    'Only titles the user started but did not finish, nearest first; "progress" says where they stopped. Name the best fit and where they left off. If none is close, say so.';
+
+/** Where the user stopped: last episode and what is left, or the movie's position. */
+function progressOf(row: StartedNeighbourRow): Record<string, unknown> {
+    if (row.media_type === 'movie') {
+        const total = Number(row.runtime_seconds ?? 0);
+        const at = Number(row.resume_seconds ?? 0);
+        return {
+            ...(total > 0 ? { percentWatched: Math.min(99, Math.round((at / total) * 100)) } : {}),
+            resumeMinutes: Math.round(at / 60),
+        };
+    }
+    const total = Number(row.episodes_total ?? 0);
+    const done = Number(row.episodes_done ?? 0);
+    return {
+        ...(row.last_season != null && row.last_episode != null
+            ? { lastWatched: `S${row.last_season}E${row.last_episode}` }
+            : {}),
+        episodesWatched: done,
+        episodesLeft: Math.max(0, total - done),
+    };
+}
+
+/**
+ * `started: true`: the user's started-but-unfinished titles, ranked by distance
+ * to the source (its stored vector, else its text embedding). Distance order is
+ * kept; "unwatched first" would push exactly these to the back.
+ */
+async function startedNeighbours(
+    source: AssistantMovieRow,
+    args: SimilarToArgs,
+    ctx: AssistantToolContext,
+    limit: number,
+): Promise<AssistantToolExecuteResult> {
+    const vec =
+        (await loadStoredVector(ctx.sql, source.media_id)) ??
+        (await tryEmbed(ctx, [source.title, source.overview ?? ''].join('. ').slice(0, 1500)));
+    if (vec === null) {
+        return {
+            summaryForModel: JSON.stringify({
+                ...sourceFields(source),
+                results: [],
+                note: 'Could not rank the started titles. Use get_history kind "continue" and pick from what it lists.',
+            }),
+            media: [],
+        };
+    }
+    const rows = await findStartedNeighbours(ctx.sql, {
+        sourceMediaId: source.media_id,
+        vec,
+        userId: ctx.userId,
+        access: searchAccessBoundary(ctx.accessCtx),
+        mediaTypes: args.mediaType ? [args.mediaType] : ['movie', 'tv'],
+        limit: Math.min(limit * (args.maxRuntimeMinutes ? 2 : 1), POOL_MAX),
+    });
+    const media = withinRuntime(rows, args.maxRuntimeMinutes).slice(0, limit);
+    const summary = JSON.parse(summarizeMediaForModel(media, limit)) as {
+        results?: Record<string, unknown>[];
+    };
+    const results = (summary.results ?? []).map((r, i) => ({
+        ...r,
+        progress: progressOf(media[i]),
+    }));
+    return {
+        summaryForModel: JSON.stringify({
+            ...sourceFields(source),
+            ...summary,
+            results,
+            note: media.length > 0 ? STARTED_NOTE : 'The user has not started any similar title.',
+        }),
+        media,
+    };
+}
 
 /** The result for neighbours that are already best-first. */
 function present(
