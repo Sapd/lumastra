@@ -69,6 +69,25 @@ describe('buildLibraryViews', () => {
         expect(lib!.Name).toBe('series');
     });
 
+    // Jellyfin for Android TV opens a Movies/TV Shows library with
+    // requireNotNull(item.displayPreferencesId): without it every click on a
+    // library tile crashed the app (0.19.10 – 0.20.2).
+    it('sends a DisplayPreferencesId on every library folder', async () => {
+        const groupId = randomUUID();
+        await sql`
+            INSERT INTO library_groups (id, name)
+            VALUES (${groupId}::uuid, 'movies')
+        `;
+        await sql`
+            INSERT INTO library_paths (library_group_id, media_type, path, enabled)
+            VALUES (${groupId}::uuid, 'movie', '/data/movies', true)
+        `;
+
+        const items = await buildLibraryViews(sql, ADMIN_USER);
+        const lib = items.find((i) => i.Id === groupId);
+        expect(lib?.DisplayPreferencesId).toBe(groupId.replaceAll('-', ''));
+    });
+
     // The library tile's art: a signed tag the public /j image route accepts
     // for this library only (library-image-tag.ts).
     it('advertises a signed Primary/Thumb tag that unlocks this library only', async () => {

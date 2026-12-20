@@ -29,6 +29,17 @@ export const MEDIA_TYPE_TO_COLLECTION: Record<string, string> = {
     personal: 'homevideos',
 };
 
+/**
+ * `DisplayPreferencesId` of a library folder: its Id in Jellyfin's "N" format
+ * (32 hex, no hyphens), as Jellyfin's DtoService sends for every folder.
+ * Jellyfin for Android TV opens a Movies/TV Shows library with
+ * `requireNotNull(item.displayPreferencesId)` (0.19.x: a non-null Kotlin
+ * parameter), so without it every click on a library tile crashed the app.
+ */
+export function libraryDisplayPreferencesId(id: string): string {
+    return id.replaceAll('-', '').toLowerCase();
+}
+
 export function lastSegment(path: string): string {
     const segments = path.split('/').filter(Boolean);
     return segments[segments.length - 1] ?? path;
@@ -156,6 +167,7 @@ export async function buildLibraryViews(
             ServerId: JELLYFIN_SERVER_ID,
             Type: 'CollectionFolder',
             CollectionType: collectionType,
+            DisplayPreferencesId: libraryDisplayPreferencesId(group.library_group_id),
             IsFolder: true,
             MediaType: 'Unknown',
             LocationType: 'FileSystem',
@@ -196,6 +208,7 @@ export async function buildLibraryViews(
             ServerId: JELLYFIN_SERVER_ID,
             Type: 'CollectionFolder',
             CollectionType: 'livetv',
+            DisplayPreferencesId: libraryDisplayPreferencesId(LIVETV_VIRTUAL_FOLDER_ID),
             IsFolder: true,
             MediaType: 'Unknown',
             LocationType: 'Virtual',

@@ -27,6 +27,7 @@ import { JELLYFIN_SERVER_ID } from '$lib/server/jellyfin-compat/constants';
 import {
     MEDIA_TYPE_TO_COLLECTION,
     lastSegment,
+    libraryDisplayPreferencesId,
 } from '$lib/server/jellyfin-compat/library-views-utils';
 import { uuidToPlaylistId } from '$lib/server/jellyfin-compat/playlist-id';
 import { enrichItemsWithProviderIds } from '$lib/server/jellyfin-compat/provider-ids-enrichment';
@@ -115,6 +116,7 @@ export const GET: RequestHandler = withJellyfinAuth(async (event) => {
                     ServerId: JELLYFIN_SERVER_ID,
                     Type: 'CollectionFolder',
                     CollectionType: MEDIA_TYPE_TO_COLLECTION[lib.media_type] ?? 'movies',
+                    DisplayPreferencesId: libraryDisplayPreferencesId(lib.library_group_id),
                     IsFolder: true,
                     MediaType: 'Unknown',
                     LocationType: 'FileSystem',

@@ -259,6 +259,8 @@ export interface JellyfinBaseItemDto {
 
     // Collection info
     CollectionType?: string;
+    /** Folders only: the id the client keys its view settings by (library-views-utils.ts). */
+    DisplayPreferencesId?: string;
     ChildCount?: number;
     SongCount?: number;
     AlbumCount?: number;

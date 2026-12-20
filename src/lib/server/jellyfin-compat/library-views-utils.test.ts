@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, it, expect } from 'vitest';
-import { lastSegment, MEDIA_TYPE_TO_COLLECTION } from './library-views-utils';
+import {
+    lastSegment,
+    libraryDisplayPreferencesId,
+    MEDIA_TYPE_TO_COLLECTION,
+} from './library-views-utils';
 
 describe('lastSegment', () => {
     it('returns last segment of a normal path', () => {
@@ -47,5 +51,13 @@ describe('MEDIA_TYPE_TO_COLLECTION', () => {
 
     it('maps anime to tvshows', () => {
         expect(MEDIA_TYPE_TO_COLLECTION['anime']).toBe('tvshows');
+    });
+});
+
+describe('libraryDisplayPreferencesId', () => {
+    it('is the id in Jellyfin "N" format: 32 lowercase hex, no hyphens', () => {
+        expect(libraryDisplayPreferencesId('0F8B3C2A-1D4E-4B5F-9A6C-7D8E9F0A1B2C')).toBe(
+            '0f8b3c2a1d4e4b5f9a6c7d8e9f0a1b2c',
+        );
     });
 });

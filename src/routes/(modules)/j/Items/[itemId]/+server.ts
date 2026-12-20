@@ -17,6 +17,7 @@ import type {
     JellyfinMediaStream,
 } from '$lib/server/jellyfin-compat/types';
 import { JELLYFIN_SERVER_ID } from '$lib/server/jellyfin-compat/constants';
+import { libraryDisplayPreferencesId } from '$lib/server/jellyfin-compat/library-views-utils';
 import { getDb } from '$lib/server/database';
 import { ApiResponses } from '$lib/server/utils/api-responses';
 import { Logger } from '$lib/server/utils/logger';
@@ -25,10 +26,7 @@ import {
     getPlaylistById,
     getPlaylistWatchProgress,
 } from '$lib/server/database/queries/playlists.queries';
-import {
-    playlistIdToUuid,
-    uuidToPlaylistId,
-} from '$lib/server/jellyfin-compat/playlist-id';
+import { playlistIdToUuid, uuidToPlaylistId } from '$lib/server/jellyfin-compat/playlist-id';
 import { getUserRole } from '$lib/server/utils/playlist-utils';
 import {
     containerFromPath,
@@ -70,17 +68,10 @@ import {
 } from '$lib/server/cache/library-group-permissions-cache.js';
 import { getLiveTvProvider } from '$lib/server/services/livetv/index';
 import { canStreamLiveTvChannel } from '$lib/server/services/livetv/channel-access';
-import {
-    serializeChannel,
-    serializeProgram,
-} from '$lib/server/jellyfin-compat/serializers/livetv';
+import { serializeChannel, serializeProgram } from '$lib/server/jellyfin-compat/serializers/livetv';
 import { getProgramById } from '$lib/server/database/queries/livetv-programs.queries';
 import { getFavoriteChannelIds } from '$lib/server/database/queries/livetv-channels.queries';
-import {
-    partCountFor,
-    partLayout,
-    toPartItem,
-} from '$lib/server/jellyfin-compat/multi-part';
+import { partCountFor, partLayout, toPartItem } from '$lib/server/jellyfin-compat/multi-part';
 
 const logger = Logger.for('JellyfinCompat:ItemDetail');
 
@@ -241,6 +232,7 @@ export const GET: RequestHandler = withJellyfinAuth(async (event) => {
                     ServerId: JELLYFIN_SERVER_ID,
                     Type: 'CollectionFolder',
                     CollectionType: collectionType,
+                    DisplayPreferencesId: libraryDisplayPreferencesId(lib.library_group_id),
                     IsFolder: true,
                     MediaType: 'Unknown',
                     LocationType: 'FileSystem',
