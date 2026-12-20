@@ -184,6 +184,17 @@ export function handleDefaultOpen(item: UniversalMediaItem, _helpers: ItemOpenHe
             isAvailable: item.isAvailable,
             canRequest: item.canRequest,
             availabilitySource: item.isAvailable ? 'lumastra' : undefined,
+            // An episode opens its series: without the series' own id and name
+            // the modal looked the series up by the EPISODE title ("Theo") and
+            // could land on an unrelated title.
+            ...(isEpisode(mediaType)
+                ? {
+                      seriesInternalId: item.seriesId,
+                      seriesName: item.seriesName,
+                      seasonNumber: item.seasonNumber,
+                      episodeNumber: item.episodeNumber,
+                  }
+                : {}),
         },
         imageUrl ?? '',
     );

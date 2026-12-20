@@ -198,3 +198,32 @@ describe('parsed search availability through modal dispatch', () => {
         },
     );
 });
+
+describe('episode results', () => {
+    it('opens the series of an episode by its id and name, never by the episode title', () => {
+        openMediaModal.mockClear();
+        const item = transformSearchItem(
+            makeItem({
+                id: 'ep-uuid',
+                catalogId: 'ep-uuid',
+                type: 'episode',
+                title: 'The Lantern Night',
+                ids: { tmdb: '424242' },
+                context: {
+                    seasonNumber: 2,
+                    episodeNumber: 6,
+                    series: { id: 'series-uuid', title: 'Harbour Office' },
+                },
+            } as Partial<SearchResultItem>),
+            'lantern',
+        );
+        getItemOpenHandler(item.mediaType)(item, { closeSearch: vi.fn() });
+        expect(openMediaModal).toHaveBeenCalledTimes(1);
+        const [media] = openMediaModal.mock.calls[0] as [Record<string, unknown>];
+        expect(media.mediaType).toBe('episode');
+        expect(media.seriesInternalId).toBe('series-uuid');
+        expect(media.seriesName).toBe('Harbour Office');
+        expect(media.seasonNumber).toBe(2);
+        expect(media.episodeNumber).toBe(6);
+    });
+});
