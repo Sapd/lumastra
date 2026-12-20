@@ -268,6 +268,16 @@ describe('range file the catalog counts as one episode', () => {
         expect(second).toMatchObject({ title: 'Salt in the Gears', tmdb: '990402' });
     });
 
+    it('keeps the second half when the file claiming its episode only matches fuzzily', async () => {
+        const { backfillReconcileSeries } = await import('./episode-reconciliation.service.js');
+        const season = structuredClone(shiftedSeason);
+        season[1].name = 'S01E03 - Salt in the Gear - Bluray-720p.mkv';
+        const { seriesId, episodeIds } = await fixture(season);
+        await backfillReconcileSeries(sql, seriesId, { minConfidence: 0.9 });
+        const [, second] = await state(episodeIds);
+        expect(second).toMatchObject({ title: 'Salt in the Gears', tmdb: '990402' });
+    });
+
     it('keeps a locked second half and the shift it blocks', async () => {
         const { backfillReconcileSeries } = await import('./episode-reconciliation.service.js');
         const { seriesId, episodeIds } = await fixture(shiftedSeason);

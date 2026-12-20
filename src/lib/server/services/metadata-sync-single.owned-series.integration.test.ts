@@ -308,6 +308,59 @@ describe('syncSeriesWithChildren owned-series rule (integration)', () => {
         expect(links).toEqual([{ media_item_id: owner.id }]);
     });
 
+    // After episode reconciliation repaired a double pilot (file S01E01-02 is
+    // one catalog episode), the pilot's second half holds no identity and is
+    // titled "<pilot> (2)"; the later files are identity-bound one catalog
+    // episode back. A later positional sync must leave that repair alone.
+    it('keeps a reconciled range continuation and its identity-bound successors', async () => {
+        const seriesId = await seedSeries({ hasFiles: true });
+        const titles = ['The Lighthouse Opens', 'Salt in the Gears', 'The Ferry Bell'];
+        mocks.getSeriesChildren.mockResolvedValue({
+            seasons: [
+                {
+                    ...TREE.seasons[0],
+                    episodes: titles.map((title, index) => ({
+                        ...TREE.seasons[0].episodes[0],
+                        episode: index + 1,
+                        title,
+                        overview: `About ${title}`,
+                        externalId: String(990101 + index),
+                    })),
+                },
+            ],
+        });
+        const [season] = await sql<{ id: string }[]>`
+            INSERT INTO media_items (title, media_type, parent_id, season_number)
+            VALUES ('Season 1', 'season', ${seriesId}, 1) RETURNING id`;
+        const repaired: [string, string | null, string][] = [
+            ['The Lighthouse Opens', '990101', 'position'],
+            ['The Lighthouse Opens (2)', null, 'position'],
+            ['Salt in the Gears', '990102', 'identity'],
+            ['The Ferry Bell', '990103', 'identity'],
+        ];
+        const ids: string[] = [];
+        for (const [index, [title, tmdb, binding]] of repaired.entries()) {
+            const [row] = await sql<{ id: string }[]>`
+                INSERT INTO media_items (title, media_type, parent_id, season_number, episode_number, title_binding, has_files)
+                VALUES (${title}, 'episode', ${season.id}, 1, ${index + 1}, ${binding}, TRUE) RETURNING id`;
+            if (tmdb)
+                await sql`INSERT INTO external_ids (media_id, provider, external_id, media_type, is_primary, source)
+                    VALUES (${row.id}, 'tmdb', ${tmdb}, 'episode', TRUE, 'reconciliation')`;
+            ids.push(row.id);
+        }
+
+        await syncSeriesWithChildren(sql, seriesId, { force: true });
+
+        const rows = await sql<{ id: string; title: string; external_id: string | null }[]>`
+            SELECT mi.id, mi.title, ei.external_id FROM media_items mi
+            LEFT JOIN external_ids ei ON ei.media_id = mi.id AND ei.provider = 'tmdb'
+            WHERE mi.id = ANY(${ids}::uuid[])`;
+        expect(ids.map((id) => rows.find((row) => row.id === id))).toEqual(
+            repaired.map(([title, tmdb], index) => ({ id: ids[index], title, external_id: tmdb })),
+        );
+        expect(await childCounts(seriesId)).toEqual({ seasons: 1, episodes: 4 });
+    });
+
     it('creates the missing children for a series with library_added_at set', async () => {
         const seriesId = await seedSeries({ hasFiles: false, libraryAdded: true });
 

@@ -603,7 +603,9 @@ export function findRangeContinuations(
     const out = new Map<string, RangeContinuation>();
     const claimedByOtherFile = new Map<string, Set<string>>();
     for (const p of proposals) {
-        if (p.reason !== 'matched' || !p.matchedTmdbEpisodeId) continue;
+        // Only an exact title is evidence enough to take an identity off a
+        // file-backed row; a fuzzy lookalike must never do it.
+        if (p.reason !== 'matched' || !p.matchedTmdbEpisodeId || p.confidence < 1) continue;
         const files = claimedByOtherFile.get(p.matchedTmdbEpisodeId) ?? new Set<string>();
         files.add(p.fileId);
         claimedByOtherFile.set(p.matchedTmdbEpisodeId, files);
@@ -1101,6 +1103,7 @@ export async function applyReconciliation(
     try {
         await withTx(sql, async (txRaw) => {
             const tx = txRaw as unknown as postgres.Sql;
+            retitledContinuations.length = 0;
             // Serialize concurrent applies for the same series (auto-released at tx end).
             await tx`SELECT set_config('lock_timeout', '10s', true)`;
             await tx`SELECT pg_advisory_xact_lock(hashtext(${seriesMediaId})::bigint)`;
@@ -1277,6 +1280,7 @@ export async function applyReconciliation(
                             updated_at = NOW()
                         WHERE id = ${episodeId}
                           AND NOT metadata_locked
+                          AND title_binding IS DISTINCT FROM 'identity'
                         RETURNING id
                     `;
                     if (retitled.length !== 1)
