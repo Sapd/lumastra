@@ -39,7 +39,8 @@ interface MusicArtistRow {
     album_title: string | null;
     album_artist_id: string | null;
     album_artist_title: string | null;
-    track_artists: Array<{ id: string; title: string }> | null;
+    /** `id` is null for a credit whose name matched no artist row (canonical credits). */
+    track_artists: Array<{ id: string | null; title: string }> | null;
     display_artist: string | null;
     display_artist_id: string | null;
 }
@@ -104,12 +105,16 @@ export async function enrichItemsWithMusicArtists(
             continue;
         }
 
-        let artistItems: JellyfinNameIdPair[] = (row.track_artists ?? []).map((a) => ({
-            Name: a.title,
-            Id: String(a.id),
-        }));
-        let artistNames = artistItems.map((a) => a.Name);
-        if (artistItems.length === 0 && row.display_artist) {
+        const credits = row.track_artists ?? [];
+        let artistNames = credits.map((a) => a.title);
+        // ArtistItems is NameGuidPair (Id required): an unresolved credit
+        // (id null) keeps its name in `Artists` but gets no entry. Before,
+        // String(null) sent Id "null" and Jellyfin for Android TV's decoder
+        // threw "Invalid UUID string: null", failing the whole /Items page.
+        let artistItems: JellyfinNameIdPair[] = credits.flatMap((a) =>
+            a.id ? [{ Name: a.title, Id: String(a.id) }] : [],
+        );
+        if (credits.length === 0 && row.display_artist) {
             artistNames = [row.display_artist];
             // Jellyfin's ArtistItems are NameGuidPair (Id required): an unresolved
             // credit stays a name in `Artists` but gets no ArtistItems entry.
