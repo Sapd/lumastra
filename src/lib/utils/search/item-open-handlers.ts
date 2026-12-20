@@ -189,7 +189,7 @@ export function handleDefaultOpen(item: UniversalMediaItem, _helpers: ItemOpenHe
             // could land on an unrelated title.
             ...(isEpisode(mediaType)
                 ? {
-                      seriesInternalId: item.seriesId,
+                      seriesInternalId: originalItem?.context?.series?.catalogId ?? item.seriesId,
                       seriesName: item.seriesName,
                       seasonNumber: item.seasonNumber,
                       episodeNumber: item.episodeNumber,

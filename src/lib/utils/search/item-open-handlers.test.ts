@@ -212,16 +212,20 @@ describe('episode results', () => {
                 context: {
                     seasonNumber: 2,
                     episodeNumber: 6,
-                    series: { id: 'series-uuid', title: 'Harbour Office' },
+                    series: {
+                        id: 'series-handle',
+                        catalogId: '7d3c1f0e-2b4a-4c8e-9f10-123456789abc',
+                        title: 'Harbour Office',
+                    },
                 },
-            } as Partial<SearchResultItem>),
+            }),
             'lantern',
         );
         getItemOpenHandler(item.mediaType)(item, { closeSearch: vi.fn() });
         expect(openMediaModal).toHaveBeenCalledTimes(1);
         const [media] = openMediaModal.mock.calls[0] as [Record<string, unknown>];
         expect(media.mediaType).toBe('episode');
-        expect(media.seriesInternalId).toBe('series-uuid');
+        expect(media.seriesInternalId).toBe('7d3c1f0e-2b4a-4c8e-9f10-123456789abc');
         expect(media.seriesName).toBe('Harbour Office');
         expect(media.seasonNumber).toBe(2);
         expect(media.episodeNumber).toBe(6);
