@@ -54607,7 +54607,8 @@ paths:
         - Me
       summary: Dismiss a Live TV pick
       x-stability: beta
-      description: Stops suggesting one airing (the `titleKey` and `start` of a pick). Requires `FEATURE_LIVETV`.
+      description: Stops suggesting one airing (the `titleKey` and `start` of a pick). `start` must lie between one day ago
+        and three days ahead. A no-op for callers without Live TV picks. Requires `FEATURE_LIVETV`.
       security: *a2
       x-required-grant: write
       operationId: dismissMyLiveTvPick
@@ -54786,6 +54787,106 @@ paths:
                     type: integer
                     description: HTTP status code, mirrored into the body.
                     example: 404
+                  details:
+                    description: "Structured detail: field-level validation errors, quota info, or a freeform string."
+                    anyOf:
+                      - type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            message:
+                              type: string
+                            value: {}
+                          required:
+                            - field
+                            - message
+                          additionalProperties: false
+                      - type: object
+                        properties:
+                          bucket:
+                            type: string
+                          limit:
+                            type: integer
+                          used:
+                            type: integer
+                          remaining:
+                            type:
+                              - integer
+                              - "null"
+                        required:
+                          - bucket
+                          - limit
+                          - used
+                          - remaining
+                        additionalProperties: false
+                      - type: string
+                  requestId:
+                    description: Correlation ID, when available.
+                    type: string
+                  retryAfter:
+                    description: Seconds until retry (mirrors Retry-After header).
+                    type: integer
+                required:
+                  - code
+                  - error
+                  - status
+                additionalProperties: false
+        "422":
+          description: "`start` outside the window a pick can have"
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    enum:
+                      - unauthorized
+                      - invalid_token
+                      - invalid_grant
+                      - ip_mismatch
+                      - forbidden
+                      - scope_required
+                      - not_found
+                      - conflict
+                      - gone
+                      - payload_too_large
+                      - validation_failed
+                      - quota_exceeded
+                      - rate_limited
+                      - internal_error
+                      - bad_gateway
+                      - server_id_unavailable
+                      - dependency_unavailable
+                      - shutting_down
+                      - stream_limit
+                      - cap_unavailable
+                      - channel_offline
+                      - provider_auth_failed
+                      - provider_connection_limit
+                      - provider_unreachable
+                      - geo_blocked
+                      - no_video
+                      - encoder_failed
+                      - all_feeds_failed
+                      - upstream_stalled
+                      - ip_restricted
+                      - plugin_denied
+                      - prefetch_requires_current_session
+                      - route_retired
+                      - source_incompatible
+                      - transcode_not_allowed
+                    description: Stable, machine-parseable error code (switch on this).
+                    example: validation_failed
+                  error:
+                    type: string
+                    description: Human-readable description — display only.
+                  status:
+                    type: integer
+                    description: HTTP status code, mirrored into the body.
+                    example: 422
                   details:
                     description: "Structured detail: field-level validation errors, quota info, or a freeform string."
                     anyOf:
