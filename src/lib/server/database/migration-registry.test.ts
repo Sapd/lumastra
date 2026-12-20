@@ -49,6 +49,7 @@ describe('production migration registry', () => {
             { version: '16.478.0', name: 'user_assistant_dossier' },
             { version: '16.479.0', name: 'repair_series_watched_from_migration_backfill' },
             { version: '16.480.0', name: 'livetv_programme_views_and_picks' },
+            { version: '16.481.0', name: 'reopen_series_sync_for_shifted_episode_titles' },
         ]);
     });
 });
