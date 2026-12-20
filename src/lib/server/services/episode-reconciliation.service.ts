@@ -139,13 +139,31 @@ function protectedReason(ep: ReconcileEpisodeRow): ReconcileReason {
  */
 const FROZEN_REASONS: ReadonlySet<ReconcileReason> = new Set(['identity-bound', 'manually-locked']);
 
+/**
+ * A title made only of digits and punctuation that is still a real episode
+ * name (`11001001`, `11:59`, written `11-59` in a file name). Such titles read
+ * as "generic" because chapter names like `01` look the same, so they may only
+ * ever match EXACTLY, and only with enough digits that they cannot be a release
+ * ordinal or an episode number (`S01E05 - 042`).
+ */
+function isDistinctiveNumericTitle(title: string): boolean {
+    const trimmed = title.trim();
+    return /^[\p{P}\p{N}\s]+$/u.test(trimmed) && (trimmed.match(/\p{N}/gu)?.length ?? 0) >= 4;
+}
+
+/** Generic for matching purposes; a distinctive numeric title may still match exactly. */
+function unusableForExactMatch(title: string): boolean {
+    return isGenericChapterName(title) && !isDistinctiveNumericTitle(title);
+}
+
 /** Exact aliases are content proof only when they identify a single catalog identity. */
 function exactCatalogMatches(query: string, catalog: TmdbCatalogEpisode[]): TmdbCatalogEpisode[] {
-    if (isGenericChapterName(query)) return [];
+    if (unusableForExactMatch(query)) return [];
     const title = normalizeEpisodeTitle(query);
     return catalog.filter((entry) =>
         [entry.name, ...entry.altNames].some(
-            (variant) => !isGenericChapterName(variant) && normalizeEpisodeTitle(variant) === title,
+            (variant) =>
+                !unusableForExactMatch(variant) && normalizeEpisodeTitle(variant) === title,
         ),
     );
 }
@@ -161,7 +179,9 @@ function matchAgainstCatalog(
     threshold: number,
     filePart: number | null = null,
 ): { matched: TmdbCatalogEpisode; score: number } | null {
-    if (isGenericChapterName(query)) return null;
+    if (unusableForExactMatch(query)) return null;
+    // A numeric title is only ever an exact match (see isDistinctiveNumericTitle).
+    const exactOnly = isGenericChapterName(query);
     const queryPart = explicitPart(query);
     if (filePart !== null && queryPart !== null && queryPart !== filePart) return null;
     const part = filePart ?? queryPart;
@@ -177,6 +197,7 @@ function matchAgainstCatalog(
             ? { matched: exact[0], score: 1 }
             : null;
     }
+    if (exactOnly) return null;
     let bestScore = -1;
     let bestEntry: TmdbCatalogEpisode | null = null;
 
@@ -388,7 +409,12 @@ export function computeReconciliationProposals(
             continue;
         }
 
-        const fileSegments = group.fileName ? extractTitleSegmentsFromFilename(group.fileName) : [];
+        let fileSegments = group.fileName ? extractTitleSegmentsFromFilename(group.fileName) : [];
+        // A file for ONE episode names one title. More segments mean the title
+        // itself contains " - ": Sonarr writes "Course: Oblivion" as
+        // "Course - Oblivion". Read them back as the single title they are.
+        if (group.episodes.length === 1 && fileSegments.length > 1)
+            fileSegments = [fileSegments.join(' - ')];
         const exactFilename =
             fileSegments.length === group.episodes.length &&
             fileSegments.length > 0 &&
@@ -534,6 +560,86 @@ export function computeReconciliationProposals(
     }
 
     return proposals;
+}
+
+/**
+ * A trailing row of a range file that the catalog counts as ONE episode.
+ *
+ * Sonarr/TVDB number a double pilot `S01E01-02 - Pilot Title.mkv`; TMDB lists
+ * it once (E1) and starts E2 with the next story. The scanner links the file to
+ * local rows 1 and 2, and positional binding hands row 2 catalog E2, while the
+ * file named for E2's story sits on row 3. Every later file in the season is
+ * then bound one catalog episode early. The filename-title matcher proposes the
+ * right identity for each later file, but row 2 holds E2 and is file-backed,
+ * so the whole chain was refused.
+ *
+ * A row is a continuation only on positive evidence from both sides:
+ *  - its file is a single-title range whose title exactly names one catalog
+ *    episode C, already held by the file's first row; and
+ *  - the identity the row holds by position is the matched target of ANOTHER
+ *    file's proposal: some other file carries that episode's title.
+ * A genuine two-part file (`… E01-02 - Pilot`, catalog `Pilot` and
+ * `Pilot, Part Two`) never qualifies: no other file claims part two.
+ *
+ * The row keeps its file link and segment window. Its positional identity is
+ * released to the file that names it, and it is retitled as part `k` of C.
+ */
+export interface RangeContinuation {
+    episodeId: string;
+    /** The catalog episode the whole file is. */
+    leadTmdbEpisodeId: string;
+    /** The positional identity this row holds and gives up. */
+    heldTmdbEpisodeId: string;
+    title: string;
+    overview: string | null;
+    stillPath: string | null;
+}
+
+export function findRangeContinuations(
+    groups: ReconcileFileGroup[],
+    catalog: TmdbCatalogEpisode[],
+    proposals: ReconcileProposal[],
+): Map<string, RangeContinuation> {
+    const out = new Map<string, RangeContinuation>();
+    const claimedByOtherFile = new Map<string, Set<string>>();
+    for (const p of proposals) {
+        if (p.reason !== 'matched' || !p.matchedTmdbEpisodeId) continue;
+        const files = claimedByOtherFile.get(p.matchedTmdbEpisodeId) ?? new Set<string>();
+        files.add(p.fileId);
+        claimedByOtherFile.set(p.matchedTmdbEpisodeId, files);
+    }
+    const matchedOnFile = new Set(
+        proposals.filter((p) => p.reason === 'matched').map((p) => p.fileId),
+    );
+    for (const group of groups) {
+        if (group.episodes.length < 2 || !group.fileName) continue;
+        // The chapter or filename matcher already bound this file's rows itself.
+        if (matchedOnFile.has(group.fileId)) continue;
+        if (!/S\d{1,4}E\d{1,4}(?:-E?|E)\d{1,4}/i.test(group.fileName)) continue;
+        if (!consistentFilenameWindow(group)) continue;
+        const segments = extractTitleSegmentsFromFilename(group.fileName);
+        if (segments.length !== 1) continue;
+        const exact = exactCatalogMatches(segments[0], catalog);
+        if (new Set(exact.map((e) => e.tmdbEpisodeId)).size !== 1) continue;
+        const lead = exact[0];
+        const [first, ...rest] = group.episodes;
+        if (first.tmdbEpisodeId !== lead.tmdbEpisodeId) continue;
+        rest.forEach((ep, index) => {
+            const held = ep.tmdbEpisodeId;
+            if (!held || held === lead.tmdbEpisodeId || isProtectedEpisode(ep)) return;
+            const claimers = claimedByOtherFile.get(held);
+            if (!claimers || [...claimers].every((fileId) => fileId === group.fileId)) return;
+            out.set(ep.episodeId, {
+                episodeId: ep.episodeId,
+                leadTmdbEpisodeId: lead.tmdbEpisodeId,
+                heldTmdbEpisodeId: held,
+                title: `${lead.name} (${index + 2})`,
+                overview: lead.overview,
+                stillPath: lead.stillPath,
+            });
+        });
+    }
+    return out;
 }
 
 /**
@@ -931,6 +1037,12 @@ export async function applyReconciliation(
         threshold: minConfidence,
     });
     const allow = episodeIds ? new Set(episodeIds) : null;
+    // Reviewed applies never release holders (see releasedIds below), so a
+    // continuation can only give way in an automatic run.
+    const continuations = quarantine?.reviewed
+        ? new Map<string, RangeContinuation>()
+        : findRangeContinuations(originalGroups, catalog, proposals);
+    for (const id of continuations.keys()) if (allow && !allow.has(id)) continuations.delete(id);
 
     const toApply = proposals.filter(
         (p) =>
@@ -984,6 +1096,7 @@ export async function applyReconciliation(
     const resolvedQuarantineIds: string[] = [];
     let committedEvidence: ReconciliationEvidence | undefined;
     let pageChanged = false;
+    const retitledContinuations: string[] = [];
 
     try {
         await withTx(sql, async (txRaw) => {
@@ -1073,6 +1186,25 @@ export async function applyReconciliation(
                     .filter((p) => p.reason === 'matched' && p.changed)
                     .map((p) => p.episodeId),
             );
+            // A continuation row is file-backed, but its file is evidenced to be
+            // another catalog episode, so its positional identity may be released
+            // like a file-less holder's. Same eligibility as an applied row.
+            const releasableContinuations = new Set(
+                [...continuations.keys()].filter((id) => {
+                    const episode = originalGroups
+                        .flatMap((g) => g.episodes)
+                        .find((e) => e.episodeId === id);
+                    return (
+                        episode?.status === 'active' &&
+                        episode.seasonStatus === 'active' &&
+                        episode.seriesStatus === 'active' &&
+                        !episode.seasonLocked &&
+                        !episode.seriesLocked &&
+                        !isProtectedEpisode(episode) &&
+                        holderByTarget.get(continuations.get(id)!.heldTmdbEpisodeId) === id
+                    );
+                }),
+            );
             let removed: boolean;
             do {
                 const allowedIds = new Set(eligible.map((p) => p.episodeId));
@@ -1082,6 +1214,7 @@ export async function applyReconciliation(
                         !holder ||
                         holder === p.episodeId ||
                         allowedIds.has(holder) ||
+                        releasableContinuations.has(holder) ||
                         (!quarantine?.reviewed &&
                             !candidates.has(holder) &&
                             (p.source !== 'filename' || !fileBackedHolders.has(holder)))
@@ -1133,11 +1266,42 @@ export async function applyReconciliation(
 
             for (const episodeId of releasedIds) {
                 const prev = undo.get(episodeId)!;
+                const continuation = releasableContinuations.has(episodeId)
+                    ? continuations.get(episodeId)
+                    : undefined;
+                if (continuation) {
+                    const retitled = await tx<{ id: string }[]>`
+                        UPDATE media_items
+                        SET title = ${continuation.title},
+                            overview = ${continuation.overview},
+                            updated_at = NOW()
+                        WHERE id = ${episodeId}
+                          AND NOT metadata_locked
+                        RETURNING id
+                    `;
+                    if (retitled.length !== 1)
+                        throw new ReconciliationWriteRejected(
+                            'Range continuation title write rejected; transaction rolled back',
+                        );
+                    await refreshSortTitles(tx, [episodeId]);
+                    // The released id's still showed the other story.
+                    if (continuation.stillPath)
+                        await upsertProviderMetadataUnlessLocked(tx, episodeId, 'tmdb', {
+                            still_path: continuation.stillPath,
+                        });
+                    else
+                        await tx`
+                            UPDATE provider_metadata SET metadata = metadata - 'still_path', updated_at = NOW()
+                            WHERE media_id = ${episodeId} AND provider = 'tmdb'
+                              AND jsonb_typeof(metadata) = 'object'
+                        `;
+                    retitledContinuations.push(episodeId);
+                }
                 await insertReconciliationMove(tx, {
                     seriesId: seriesMediaId,
                     episodeId,
                     service: 'filename-title',
-                    evidence: 'released-positional-holder',
+                    evidence: continuation ? 'range-continuation' : 'released-positional-holder',
                     ghostId: null,
                     tmdbEpisodeId: prev.tmdb_id!,
                     prevTmdbEpisodeId: prev.tmdb_id,
@@ -1265,7 +1429,8 @@ export async function applyReconciliation(
     // but must compare against the resulting graph under locks again.
     if (committedEvidence) catalogEvidence.set(catalog, { ...origin, evidence: committedEvidence });
 
-    for (const episodeId of appliedEpisodeIds) {
+    updatedTitles += retitledContinuations.length;
+    for (const episodeId of [...appliedEpisodeIds, ...retitledContinuations]) {
         try {
             await MediaLifecycleService.afterMetadataChanged(episodeId, ['title', 'overview'], sql);
         } catch (err) {

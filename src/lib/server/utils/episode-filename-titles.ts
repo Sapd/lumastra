@@ -21,6 +21,17 @@
 const TECHNICAL_TOKEN_RE =
     /^(?:German|English|DL|MULTi|1080p|720p|480p|2160p|4K|WEB-DL|WEBRip|WEB|BluRay|BDRip|HDTV|x264|x265|H264|H265|HEVC|AAC|DDP|DD|AC3|FLAC|DSNP|NF|AMZN|iTunes|REPACK|PROPER|GERMAN|COMPLETE)$/i;
 
+/** One word of a release's quality name (Sonarr's `{Quality Full}`: `Bluray-720p`,
+ *  `WEBDL-1080p Proper`, `Bluray-1080p Remux`, `DVD`, `SDTV`). */
+const QUALITY_WORD_RE =
+    /^(?:\d{3,4}[pi]|4K|UHD|SDTV|HDTV|DVD|DVDRip|Bluray|BluRay|BDRip|BRRip|Remux|WEB|WEBDL|WEBRip|DL|Raw|HD|Proper|REPACK|v\d)$/i;
+
+/** True when a whole ` - ` segment is a quality name, never an episode title. */
+function isQualitySegment(segment: string): boolean {
+    const words = segment.split(/[\s._-]+/).filter((w) => w.length > 0);
+    return words.length > 0 && words.every((w) => QUALITY_WORD_RE.test(w));
+}
+
 /** Matches `S01E01`, `S01E01E02`, `s06e01e02`, etc. */
 const SEASON_EPISODE_RE = /[Ss]\d{1,4}[Ee]\d{1,4}(?:(?:[Ee]|-)[Ee]?\d{1,4})*/;
 
@@ -103,6 +114,10 @@ function parseDashSpaceRelease(rest: string): string[] {
         .split(' - ')
         .map((s) => s.trim())
         .filter((s) => s.length > 0);
+    // Sonarr appends its quality name as the last segment
+    // ("… - S01E03 - The Naked Now - Bluray-720p"); it would otherwise count as
+    // a second title and make a single-episode file look like a two-title one.
+    while (segments.length > 0 && isQualitySegment(segments[segments.length - 1])) segments.pop();
 
     return segments.length > 0 ? segments : [];
 }

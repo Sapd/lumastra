@@ -65,4 +65,44 @@ describe('extractTitleSegmentsFromFilename', () => {
         expect(result).toHaveLength(1);
         expect(result[0]).toBe('Episode Title');
     });
+
+    // Sonarr's default naming ends with its quality name as a ` - ` segment:
+    // "{Series} - S01E03 - {Title} - {Quality Full}". That segment is not a title.
+    it.each([
+        [
+            'Star Trek - The Next Generation - S01E03 - The Naked Now - Bluray-720p.mkv',
+            ['The Naked Now'],
+        ],
+        [
+            'Star Trek - Voyager - S06E04 - Tinker Tenor Doctor Spy - DVD.mkv',
+            ['Tinker Tenor Doctor Spy'],
+        ],
+        ['Amber Lantern - S02E11 - The Copper Moon - WEBDL-1080p Proper.mkv', ['The Copper Moon']],
+        [
+            'Amber Lantern - S02E12 - The Glass Harbour - Bluray-1080p Remux.mkv',
+            ['The Glass Harbour'],
+        ],
+        ['Amber Lantern - S01E01 - Pilot - SDTV.mkv', ['Pilot']],
+        ['Amber Lantern - S01E01-02 - Lanterns Lit - Bluray-720p.mkv', ['Lanterns Lit']],
+        [
+            'Amber Lantern - S01E05E06 - First Light - Last Light - HDTV-720p.mkv',
+            ['First Light', 'Last Light'],
+        ],
+    ])('drops a trailing Sonarr quality segment: %s', (name, expected) => {
+        expect(extractTitleSegmentsFromFilename(name)).toEqual(expected);
+    });
+
+    it('returns [] when the only segment after the episode token is a quality name', () => {
+        expect(
+            extractTitleSegmentsFromFilename('Amber Lantern - S01E04 - WEBDL-1080p.mkv'),
+        ).toEqual([]);
+    });
+
+    it('keeps a title word that is only quality-like inside a longer title', () => {
+        expect(
+            extractTitleSegmentsFromFilename(
+                'Amber Lantern - S01E07 - The DVD Thief - Bluray-720p.mkv',
+            ),
+        ).toEqual(['The DVD Thief']);
+    });
 });

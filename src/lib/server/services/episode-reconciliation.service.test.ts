@@ -812,6 +812,74 @@ describe('computeReconciliationProposals', () => {
             ).toBe(true);
         },
     );
+    describe('single-episode Sonarr names', () => {
+        const sonarrCatalog: TmdbCatalogEpisode[] = [
+            ['Harbour: Oblivion', 1],
+            ['10110111', 2],
+            ['11:59', 3],
+            ['42', 4],
+        ].map(([name, episodeNumber]) => ({
+            tmdbEpisodeId: `9905${episodeNumber}`,
+            name: name as string,
+            altNames: [],
+            overview: null,
+            seasonNumber: 1,
+            episodeNumber: episodeNumber as number,
+            stillPath: null,
+        }));
+        const propose = (title: string) =>
+            computeReconciliationProposals(
+                [
+                    {
+                        fileId: 'invented-file',
+                        fileName: `Amber Lantern - S01E09 - ${title} - DVD.mkv`,
+                        chapterNames: [],
+                        episodes: [
+                            {
+                                episodeId: 'invented-ep',
+                                seasonNumber: 1,
+                                episodeNumber: 9,
+                                currentTitle: 'Before',
+                                tmdbEpisodeId: null,
+                                metadataLocked: false,
+                                titleBinding: 'position',
+                            },
+                        ],
+                    },
+                ],
+                sonarrCatalog,
+                { threshold: 0.9 },
+            )[0];
+
+        // Sonarr writes ":" as " - ", so one title reads as two segments.
+        it('reads a colon title that the file name split in two as one title', () => {
+            expect(propose('Harbour - Oblivion')).toMatchObject({
+                reason: 'matched',
+                matchedTmdbEpisodeId: '99051',
+                confidence: 1,
+            });
+        });
+
+        it.each([
+            ['10110111', '99052'],
+            ['11-59', '99053'],
+        ])('matches the numeric title %s exactly', (title, id) => {
+            expect(propose(title)).toMatchObject({
+                reason: 'matched',
+                matchedTmdbEpisodeId: id,
+                confidence: 1,
+            });
+        });
+
+        it('never matches a short number, which may be a release ordinal', () => {
+            expect(propose('42').reason).not.toBe('matched');
+        });
+
+        it('never fuzzy-matches a numeric title', () => {
+            expect(propose('10110110').reason).not.toBe('matched');
+        });
+    });
+
     it('emits no-usable-chapters when fileName yields no parseable segments', () => {
         const proposals = computeReconciliationProposals(
             [
