@@ -315,6 +315,14 @@ export interface HomeListRow {
 }
 
 export interface HomeAssistantData {
+    /**
+     * `full` (absent counts as full): the box asks the assistant. `search`: the
+     * AI cannot be used for this user right now (feature off, provider not
+     * answering, age-restricted profile); the box is the library search only and
+     * never calls the assistant. A search-only object carries no chips, tiles,
+     * list row or persona.
+     */
+    mode?: 'full' | 'search';
     chatbotName: string;
     chips: HomeChip[];
     /** Poster tiles for the modal's empty state; absent or fewer than two: no row. */

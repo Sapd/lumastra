@@ -37,6 +37,12 @@
   The DOM stays until that ends. Only clip-path, transform and opacity move,
   so the page never shifts. `prefers-reduced-motion` gets opacity fades only.
 
+  Search only: when the server sends `mode: 'search'` (feature off, no AI provider
+  answering, age-restricted profile) the same box is the library search and nothing
+  else. Nothing calls the assistant: no asking (Enter opens the first result), no
+  quick answer, no question chips, no conversation history, no chips, no thread,
+  no assistant name or greeting.
+
   Inside the modal:
 
   - The INPUT sits under the header while the modal is empty or searching (search
@@ -143,6 +149,8 @@
     let panelInputEl = $state<HTMLTextAreaElement | null>(null);
     let composerEl = $state<HTMLFormElement | null>(null);
 
+    /** False: the box is the library search only and never calls the assistant. */
+    const aiEnabled = $derived(data.mode !== 'search');
     const chatbotName = $derived(data.chatbotName);
     const tiles = $derived(data.tiles ?? []);
     const listRow = $derived(data.listRow ?? null);
@@ -186,7 +194,8 @@
               )
             : null,
     );
-    const chips = $derived(personal?.chips ?? listChips);
+    // Search only: no suggestion chips, whatever the data carries.
+    const chips = $derived(aiEnabled ? (personal?.chips ?? listChips) : []);
     const hasRequestPermission = $derived($page.data?.user?.hasRequestPermission !== false);
     const requestsEnabled = $derived($page.data?.features?.requests === true);
     const hasLiveTv = $derived(
@@ -221,6 +230,7 @@
         // shows the very same list; the typed part only narrows the drill.
         draft: () => (drill.isActive ? drill.searchBase : draft),
         hasLiveTv: () => hasLiveTv,
+        aiEnabled: () => aiEnabled,
     });
 
     const selectedCategories = $derived(new Set(search.categories));
@@ -335,7 +345,7 @@
         open = true;
         await tick();
         panelInputEl?.focus();
-        chat.loadHistoryOnFirstOpen();
+        if (aiEnabled) chat.loadHistoryOnFirstOpen();
     }
 
     /**
@@ -430,6 +440,8 @@
         options: { fromSlot?: boolean; retry?: boolean } = {},
     ): Promise<void> {
         const question = text.trim();
+        // Search only: nothing is ever sent to the assistant.
+        if (!aiEnabled) return;
         if (!question || chat.waiting || question.length > MAX_MESSAGE_LENGTH) return;
         await openPanel(options.fromSlot === true);
         await chat.ask(question, origin, options.retry === true);
@@ -444,6 +456,7 @@
 
     /** A click on a chip: answered ones show at once, the others start a question. */
     function chooseChip(chip: HomeChip, fromSlot = false): void {
+        if (!aiEnabled) return;
         if (chip.kind !== 'resolved') {
             void send(chipLabel(chip), 'chip', { fromSlot });
             return;
@@ -481,7 +494,7 @@
      */
     export async function openAssistant(question?: string): Promise<void> {
         const text = question?.trim();
-        if (text) await send(text, 'chip');
+        if (text && aiEnabled) await send(text, 'chip');
         else await openPanel(false);
     }
 
@@ -623,8 +636,26 @@
         if (picked) return;
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
-            void send(draft, 'typed');
+            submitDraft(false);
         }
+    }
+
+    /**
+     * Enter or the send button. With the assistant it asks. Search only: it opens
+     * the first result once the list on screen is the list for this text; before
+     * that, or with no result, it does nothing (the text stays, the results keep
+     * coming).
+     */
+    function submitDraft(fromSlot: boolean): void {
+        if (aiEnabled) {
+            void send(draft, 'typed', { fromSlot });
+            return;
+        }
+        const first =
+            search.searching && search.resultsFor === search.resultsKey
+                ? search.shownResults?.[0]
+                : undefined;
+        if (first) openResult(first);
     }
 
     // What is typed after the query narrows the drill; an edited query ends it.
@@ -689,8 +720,8 @@
     function onSlotKeydown(event: KeyboardEvent): void {
         if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
         event.preventDefault();
-        if (draft.trim()) void send(draft, 'typed', { fromSlot: true });
-        else void openPanel(true);
+        if (!aiEnabled || !draft.trim()) void openPanel(true);
+        else submitDraft(true);
     }
 
     const cards = createCardActions({
@@ -735,6 +766,7 @@
 <BoxSlot
     {chips}
     {chatbotName}
+    {aiEnabled}
     placeholderLine={personal?.placeholder}
     bind:draft
     {open}
@@ -745,8 +777,7 @@
     bind:slotEl
     bind:inputEl={slotInputEl}
     onopen={() => void openPanel(true)}
-    onsend={() =>
-        draft.trim() ? void send(draft, 'typed', { fromSlot: true }) : void openPanel(true)}
+    onsend={() => (draft.trim() && aiEnabled ? submitDraft(true) : void openPanel(true))}
     onkeydown={onSlotKeydown}
     onchip={(chip) => chooseChip(chip, true)} />
 
@@ -770,7 +801,9 @@
             style={panelStyle}
             role="dialog"
             aria-modal="true"
-            aria-label={m.home_assistant_panel_label({ name: chatbotName })}
+            aria-label={aiEnabled
+                ? m.home_assistant_panel_label({ name: chatbotName })
+                : m.home_searchonly_panel_label()}
             tabindex="-1"
             use:trapFocus
             in:panelIn={{ slot: motionSlot }}
@@ -780,6 +813,7 @@
             data-testid="home-assistant-panel">
             <BoxHeader
                 {chatbotName}
+                {aiEnabled}
                 bare={!docked}
                 descriptions={docked && (chat.messages.length === 0 || search.searching)
                     ? {
@@ -808,6 +842,7 @@
             <!-- Under the header; docked to the bottom by `order` once a conversation exists. -->
             <BoxComposer
                 {chatbotName}
+                {aiEnabled}
                 bind:draft
                 bind:inputEl={panelInputEl}
                 maxLength={MAX_MESSAGE_LENGTH}
@@ -840,7 +875,7 @@
                 ontogglefulltext={() => search.toggleFulltext()}
                 onclose={closePanel}
                 onkeydown={onInputKeydown}
-                onsubmit={() => void send(draft, 'typed')} />
+                onsubmit={() => submitDraft(false)} />
 
             <div class="panel-scroll" bind:this={scroll.scrollEl}>
                 {#if drill.isActive}
@@ -892,7 +927,11 @@
                             const item = search.statusItem;
                             if (!item || !search.titleStatus) return;
                             // A series: the chip's question; a movie: the title itself.
-                            if (search.titleStatus.action === 'ask' && search.questions[0]) {
+                            if (
+                                aiEnabled &&
+                                search.titleStatus.action === 'ask' &&
+                                search.questions[0]
+                            ) {
                                 void send(search.questions[0], 'chip');
                             } else {
                                 openResult(item);
@@ -900,6 +939,7 @@
                         }}
                         activeIndex={search.activeResult}
                         {chatbotName}
+                        {aiEnabled}
                         listboxId={RESULTS_ID}
                         optionId={resultOptionId}
                         onopen={(item) => openResult(item)}
@@ -911,6 +951,7 @@
                         compact={phone} />
                 {:else if chat.messages.length === 0 && !chat.waiting && chat.emptyReady}
                     <BoxEmpty
+                        {aiEnabled}
                         {chips}
                         {tiles}
                         listRow={shownListRow}
@@ -927,24 +968,26 @@
                         ontip={draft.trim() === '' ? insertTip : undefined} />
                 {/if}
 
-                <!-- The drill list replaces the thread (it keeps its place); `display: contents` otherwise. -->
-                <div class="thread-wrap" hidden={showResults && chat.messages.length > 0}>
-                    <BoxThread
-                        {chat}
-                        {hasRequestPermission}
-                        spacerHeight={scroll.spacerHeight}
-                        bind:spacerEl={scroll.spacerEl}
-                        onfollowup={(text) => void send(text, 'chip')}
-                        onplay={cards.play}
-                        onrequest={cards.request}
-                        onmovieclick={cards.open}
-                        onopendialog={openDialog}
-                        onnavigate={() => closePanel()}
-                        onstop={() => chat.stopWaiting()}
-                        onretry={retryLast}
-                        {chips}
-                        onchip={(chip) => chooseChip(chip)} />
-                </div>
+                {#if aiEnabled}
+                    <!-- The drill list replaces the thread (it keeps its place); `display: contents` otherwise. -->
+                    <div class="thread-wrap" hidden={showResults && chat.messages.length > 0}>
+                        <BoxThread
+                            {chat}
+                            {hasRequestPermission}
+                            spacerHeight={scroll.spacerHeight}
+                            bind:spacerEl={scroll.spacerEl}
+                            onfollowup={(text) => void send(text, 'chip')}
+                            onplay={cards.play}
+                            onrequest={cards.request}
+                            onmovieclick={cards.open}
+                            onopendialog={openDialog}
+                            onnavigate={() => closePanel()}
+                            onstop={() => chat.stopWaiting()}
+                            onretry={retryLast}
+                            {chips}
+                            onchip={(chip) => chooseChip(chip)} />
+                    </div>
+                {/if}
             </div>
         </div>
     </div>

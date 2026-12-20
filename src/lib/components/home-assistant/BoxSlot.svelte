@@ -11,7 +11,7 @@
 <script lang="ts">
     import { dragScroll } from '$lib/actions/drag-scroll';
     import { fade } from 'svelte/transition';
-    import { Icon, Sparkles, PaperAirplane } from 'svelte-hero-icons';
+    import { Icon, Sparkles, PaperAirplane, MagnifyingGlass } from 'svelte-hero-icons';
     import * as m from '$lib/paraglide/messages.js';
     import type { HomeChip } from '$lib/schemas/assistant-ui.js';
     import { chipLabel } from '$lib/components/ai-assistant/assistant-ui-text.js';
@@ -23,6 +23,8 @@
     interface Props {
         chips: readonly HomeChip[];
         chatbotName: string;
+        /** False: the box is the library search only (no assistant wording, no chips). */
+        aiEnabled?: boolean;
         /** A time-aware line that comes first in the closed slot's rotation ("Good evening. What shall it be?"). */
         placeholderLine?: string;
         draft: string;
@@ -41,6 +43,7 @@
     let {
         chips,
         chatbotName,
+        aiEnabled = true,
         placeholderLine = '',
         draft = $bindable(),
         open,
@@ -61,10 +64,16 @@
     let slotFocused = $state(false);
     let documentHidden = $state(false);
 
-    const rotationTexts = $derived([
-        ...(placeholderLine ? [placeholderLine] : []),
-        ...chips.map((chip) => m.home_assistant_placeholder_chip({ text: chipLabel(chip) })),
-    ]);
+    const rotationTexts = $derived(
+        !aiEnabled
+            ? []
+            : [
+                  ...(placeholderLine ? [placeholderLine] : []),
+                  ...chips.map((chip) =>
+                      m.home_assistant_placeholder_chip({ text: chipLabel(chip) }),
+                  ),
+              ],
+    );
     /** The overlay replaces the native placeholder only where it can rotate. */
     const overlayShown = $derived(
         rotationTexts.length >= 2 && !reducedMotion && !open && !slotFocused && draft === '',
@@ -94,12 +103,19 @@
 </script>
 
 <!-- The slot: in the page flow, fixed height, identical open or closed. -->
-<div class="home-assistant-slot" bind:this={slotEl} data-testid="home-assistant-slot">
+<div
+    class="home-assistant-slot"
+    class:search-only={!aiEnabled}
+    bind:this={slotEl}
+    data-testid="home-assistant-slot">
     <label class="sr-only" for={inputId}>
-        {m.home_assistant_label({ name: chatbotName })}
+        {aiEnabled ? m.home_assistant_label({ name: chatbotName }) : m.home_searchonly_label()}
     </label>
     <div class="slot-input-row">
-        <Icon src={Sparkles} class="w-5 h-5 text-primary-400 shrink-0" aria-hidden="true" />
+        <Icon
+            src={aiEnabled ? Sparkles : MagnifyingGlass}
+            class="w-5 h-5 text-primary-400 shrink-0"
+            aria-hidden="true" />
         <div class="slot-input-wrap">
             <textarea
                 id={inputId}
@@ -107,7 +123,9 @@
                 bind:value={draft}
                 rows="1"
                 maxlength={maxLength}
-                placeholder={m.home_assistant_placeholder()}
+                placeholder={aiEnabled
+                    ? m.home_assistant_placeholder()
+                    : m.home_searchonly_placeholder()}
                 aria-haspopup="dialog"
                 aria-controls={panelId}
                 class="slot-input"
@@ -141,24 +159,33 @@
         <button
             type="button"
             class="slot-send"
-            aria-label={m.home_assistant_send()}
+            aria-label={aiEnabled ? m.home_assistant_send() : m.search()}
             aria-expanded={open}
             aria-controls={panelId}
             onclick={onsend}>
-            <Icon src={PaperAirplane} class="w-5 h-5" aria-hidden="true" />
+            <Icon
+                src={aiEnabled ? PaperAirplane : MagnifyingGlass}
+                class="w-5 h-5"
+                aria-hidden="true" />
         </button>
     </div>
-    <div class="slot-chips" role="group" aria-label={m.home_assistant_suggestions()} use:dragScroll>
-        {#each chips as chip, chipIndex (chipIndex)}
-            <button
-                type="button"
-                class="slot-chip"
-                aria-haspopup="dialog"
-                onclick={() => onchip(chip)}>
-                {chipLabel(chip)}
-            </button>
-        {/each}
-    </div>
+    {#if aiEnabled}
+        <div
+            class="slot-chips"
+            role="group"
+            aria-label={m.home_assistant_suggestions()}
+            use:dragScroll>
+            {#each chips as chip, chipIndex (chipIndex)}
+                <button
+                    type="button"
+                    class="slot-chip"
+                    aria-haspopup="dialog"
+                    onclick={() => onchip(chip)}>
+                    {chipLabel(chip)}
+                </button>
+            {/each}
+        </div>
+    {/if}
 </div>
 
 <style>
@@ -170,6 +197,11 @@
         flex-direction: column;
         gap: 0.5rem;
         overflow: hidden;
+    }
+
+    /* Search only: no chip row, so just the input row. */
+    .home-assistant-slot.search-only {
+        height: 3rem;
     }
 
     /* The input row, input and send button are repeated in BoxComposer (the

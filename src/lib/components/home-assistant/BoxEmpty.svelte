@@ -33,6 +33,8 @@
 
     interface Props {
         chips: readonly HomeChip[];
+        /** False: library search only; the hint does not mention asking. */
+        aiEnabled?: boolean;
         /** Poster tiles; fewer than two: no row, and the chips stay whole. */
         tiles?: readonly HomeTile[];
         /** A time-aware greeting above the hint; empty: just the hint. */
@@ -59,6 +61,7 @@
     }
     let {
         chips,
+        aiEnabled = true,
         tiles = [],
         greeting = '',
         canContinue,
@@ -106,7 +109,9 @@
 {#if greeting}
     <p class="text-surface-100 text-base" data-testid="home-assistant-greeting">{greeting}</p>
 {/if}
-<p class="text-surface-400 text-sm">{m.home_assistant_empty()}</p>
+<p class="text-surface-400 text-sm">
+    {aiEnabled ? m.home_assistant_empty() : m.home_searchonly_empty()}
+</p>
 {#if ontip}
     <BoxSearchHints onpick={ontip} />
 {/if}

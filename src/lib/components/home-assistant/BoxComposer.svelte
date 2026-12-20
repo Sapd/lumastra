@@ -30,6 +30,8 @@
 
     interface Props {
         chatbotName: string;
+        /** False: library search only; no assistant wording. */
+        aiEnabled?: boolean;
         draft: string;
         inputEl?: HTMLTextAreaElement | null;
         maxLength: number;
@@ -58,6 +60,7 @@
     }
     let {
         chatbotName,
+        aiEnabled = true,
         draft = $bindable(),
         inputEl = $bindable(null),
         maxLength,
@@ -107,8 +110,10 @@
         data-autofocus
         rows="1"
         maxlength={maxLength}
-        placeholder={m.home_assistant_placeholder()}
-        aria-label={m.home_assistant_label({ name: chatbotName })}
+        placeholder={aiEnabled ? m.home_assistant_placeholder() : m.home_searchonly_placeholder()}
+        aria-label={aiEnabled
+            ? m.home_assistant_label({ name: chatbotName })
+            : m.home_searchonly_label()}
         {role}
         aria-expanded={expanded}
         aria-autocomplete={autocomplete}
@@ -134,9 +139,12 @@
     <button
         type="submit"
         class="slot-send"
-        aria-label={m.home_assistant_send()}
+        aria-label={aiEnabled ? m.home_assistant_send() : m.search()}
         disabled={waiting || !draft.trim()}>
-        <Icon src={PaperAirplane} class="w-5 h-5" aria-hidden="true" />
+        <Icon
+            src={aiEnabled ? PaperAirplane : MagnifyingGlass}
+            class="w-5 h-5"
+            aria-hidden="true" />
     </button>
     {#if !docked}
         <DescriptionsToggle

@@ -67,6 +67,8 @@
         onstatus?: () => void;
         activeIndex: number;
         chatbotName: string;
+        /** False: library search only; no quick answer, no questions, no "ask" wording. */
+        aiEnabled?: boolean;
         listboxId: string;
         optionId: (index: number) => string;
         onopen: (item: SearchResultItem) => void;
@@ -100,6 +102,7 @@
         onstatus,
         activeIndex,
         chatbotName,
+        aiEnabled = true,
         listboxId,
         optionId,
         onopen,
@@ -149,7 +152,7 @@
     <div class="sr-only" role="status" aria-live="polite" data-testid="home-assistant-quick-live">
         {quick.status === 'done' ? plainAnswerText(quick.answer.text) : ''}
     </div>
-    {#if quick.status !== 'idle'}
+    {#if aiEnabled && quick.status !== 'idle'}
         <section
             class="quick"
             aria-label={m.home_search_quick_label()}
@@ -192,7 +195,7 @@
         </section>
     {/if}
 
-    {#if questions.length > 0 && !compact}
+    {#if aiEnabled && questions.length > 0 && !compact}
         <div
             class="questions"
             role="group"
@@ -297,7 +300,7 @@
     {:else if settled && !loading && programs.length === 0 && quick.status === 'idle'}
         <!-- Not next to a quick answer: it may be the very thing the answer found. -->
         <p class="text-surface-400 text-sm" data-testid="home-assistant-no-results">
-            {m.home_search_none({ name: chatbotName })}
+            {aiEnabled ? m.home_search_none({ name: chatbotName }) : m.home_searchonly_none()}
         </p>
     {/if}
 
@@ -307,7 +310,11 @@
     {/if}
 
     <div class="footer">
-        <span class="hint">{m.home_search_enter_hint({ name: chatbotName })}</span>
+        <span class="hint">
+            {aiEnabled
+                ? m.home_search_enter_hint({ name: chatbotName })
+                : m.home_searchonly_enter_hint()}
+        </span>
     </div>
 </div>
 

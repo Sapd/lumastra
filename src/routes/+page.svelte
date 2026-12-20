@@ -27,7 +27,6 @@
     import PinnedAnnouncementsBanner from '$lib/components/PinnedAnnouncementsBanner.svelte';
     import HomeAssistantBox from '$lib/components/home-assistant/HomeAssistantBox.svelte';
     import YearInReviewLauncher from '$lib/components/year-in-review/YearInReviewLauncher.svelte';
-    import Search from '$lib/Search.svelte';
     import UpcomingEpisodes from '$lib/UpcomingEpisodes.svelte';
     import HolidayRecommendations from '$lib/HolidayRecommendations.svelte';
     import Watchlist from '$lib/Watchlist.svelte';
@@ -128,8 +127,6 @@
     // =========================================================================
     // State
     // =========================================================================
-    /** The old search overlay: only where there is no assistant box to search in. */
-    let isSearchOpen = $state(false);
     let usesCommandKey = $state(false);
     onMount(() => {
         usesCommandKey = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
@@ -799,8 +796,8 @@
     // link carried a question): open the assistant modal, send that question
     // and drop both parameters from the address bar without a navigation.
     // `?q=` opens the modal in search mode with that text as the draft (results
-    // shown, nothing sent); the overlay only syncs `?q=` where there is no box.
-    // Without a box (feature off, age-restricted profile) the URL is just cleaned.
+    // shown, nothing sent). The box is always there for a signed-in user (search
+    // only where the assistant cannot be used), so the old overlay is not on this page.
     let assistantBox = $state<ReturnType<typeof HomeAssistantBox> | undefined>(undefined);
     afterNavigate(({ to }) => {
         if (!to) return;
@@ -875,18 +872,21 @@
     // MediaHoverCard hover tooltips have their own separate mute preference
 
     /**
-     * The hero's Search button and ⌘F / Ctrl+F: one door. With the assistant box
-     * the modal opens in search mode, the cursor in the input (type to search,
-     * Enter asks). Without a box (assistant off, an age-restricted profile) the
-     * search overlay is the fallback, so those users keep a search at all.
+     * The hero's Search button and ⌘F / Ctrl+F: one door, the box's modal in
+     * search mode with the cursor in the input. Where the assistant is off the
+     * box is search only (no asking); there is no separate search overlay here.
      */
     function openSearch() {
-        if (assistantBox) void assistantBox.openSearch();
-        else isSearchOpen = true;
+        void assistantBox?.openSearch();
     }
 
     function handleKeydown(event: KeyboardEvent) {
-        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+        if (
+            assistantBox &&
+            (event.ctrlKey || event.metaKey) &&
+            !event.altKey &&
+            event.key.toLowerCase() === 'f'
+        ) {
             event.preventDefault();
             openSearch();
         }
@@ -1027,10 +1027,6 @@
     </div>
 {:else}
     <div class="h-[550px] lg:h-[465px]"></div>
-{/if}
-
-{#if !data.homeAssistant}
-    <Search bind:isOpen={isSearchOpen} debounceMs={homepageConfig.searchDebounceMs} syncToUrl />
 {/if}
 
 <!-- Animated stars background (optional feature, FEATURE_STARS_BACKGROUND).
@@ -1231,9 +1227,10 @@
         </div>
 
         <!-- Assistant box: directly under the hero controls, above the pinned
-             announcements. Rendered only when the server says this user gets it
-             (feature on, not an age-restricted profile, chat provider
-             answering); otherwise there is no slot at all, not an empty one.
+             announcements. Rendered
+             for every signed-in user: the full assistant, or the library search only
+             where the assistant cannot be used (feature off, age-restricted profile,
+             chat provider not answering).
              Its slot has a fixed height and its panel is an overlay, so
              opening it never moves the content below. -->
         {#if data.homeAssistant}

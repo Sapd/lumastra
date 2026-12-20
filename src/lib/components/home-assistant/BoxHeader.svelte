@@ -12,12 +12,14 @@
   the title row has the toggle and the close button.
 -->
 <script lang="ts">
-    import { Icon, Sparkles, XMark } from 'svelte-hero-icons';
+    import { Icon, Sparkles, MagnifyingGlass, XMark } from 'svelte-hero-icons';
     import * as m from '$lib/paraglide/messages.js';
     import DescriptionsToggle from '$lib/components/search/DescriptionsToggle.svelte';
 
     interface Props {
         chatbotName: string;
+        /** False: library search only; the title is "Search", not the assistant's name. */
+        aiEnabled?: boolean;
         /** The input is the title: no name, no toggle, no close button here. */
         bare?: boolean;
         /** The descriptions toggle; omitted: none. */
@@ -31,6 +33,7 @@
     }
     let {
         chatbotName,
+        aiEnabled = true,
         bare = false,
         descriptions,
         hasMessages,
@@ -45,8 +48,13 @@
     <header class="panel-header" class:bare>
         {#if !bare}
             <span class="flex items-center gap-2 font-semibold min-w-0">
-                <Icon src={Sparkles} class="w-5 h-5 text-primary-400 shrink-0" aria-hidden="true" />
-                <span class="truncate">{chatbotName}</span>
+                <Icon
+                    src={aiEnabled ? Sparkles : MagnifyingGlass}
+                    class="w-5 h-5 text-primary-400 shrink-0"
+                    aria-hidden="true" />
+                <span class="truncate">
+                    {aiEnabled ? chatbotName : m.home_searchonly_label()}
+                </span>
             </span>
         {/if}
         <span class="flex items-center gap-2 shrink-0">

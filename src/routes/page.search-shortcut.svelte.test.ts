@@ -5,8 +5,9 @@
 
 /**
  * ⌘F / Ctrl+F and the hero's Search button on the homepage open the assistant
- * box in search mode (the cursor in its input); the old overlay is only the
- * fallback where there is no box.
+ * box in search mode (the cursor in its input). The box is always there for a
+ * signed-in user, search only where the assistant cannot be used; the old overlay
+ * is not on the homepage.
  */
 
 import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/svelte';
@@ -84,10 +85,25 @@ describe('homepage search shortcut', () => {
         await waitFor(() => expect(document.activeElement).toBe(panel.querySelector('textarea')));
     });
 
-    test('without a box the old overlay is the fallback', async () => {
-        render(HomePage, { data: baseData() } as never);
+    test('where the assistant is off the same shortcut opens the search-only box', async () => {
+        render(HomePage, {
+            data: baseData({
+                homeAssistant: { mode: 'search', chatbotName: '', chips: [] },
+            }),
+        } as never);
         await fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
-        expect(await screen.findByRole('dialog', { name: m.common_search() })).toBeTruthy();
+        const panel = await screen.findByTestId('home-assistant-panel');
+        await waitFor(() => expect(document.activeElement).toBe(panel.querySelector('textarea')));
+        expect(panel.getAttribute('aria-label')).toBe(m.home_searchonly_panel_label());
+        // One search dialog only: the box's own (the old overlay is not mounted).
+        expect(screen.getAllByRole('dialog', { name: m.common_search() })).toHaveLength(1);
+    });
+
+    test('with no box (nobody signed in) the old overlay is gone and the browser keeps ⌘F', async () => {
+        render(HomePage, { data: baseData() } as never);
+        const notPrevented = fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+        expect(await notPrevented).toBe(true);
+        expect(screen.queryByRole('dialog', { name: m.common_search() })).toBeNull();
         expect(screen.queryByTestId('home-assistant-panel')).toBeNull();
     });
 });

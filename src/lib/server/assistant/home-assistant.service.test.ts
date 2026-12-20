@@ -124,42 +124,66 @@ beforeEach(() => {
     getCachedAiChips.mockResolvedValue([]);
 });
 
-describe('loadHomeAssistant: who gets the box', () => {
-    it('is off by flag', async () => {
-        state.flag = false;
-        await expect(loadHomeAssistant({ user, sql })).resolves.toBeNull();
-        // Nothing is probed or read for a deployment that has the box off.
-        expect(getProviderHealth).not.toHaveBeenCalled();
+describe('loadHomeAssistant: who gets which box', () => {
+    const SEARCH_ONLY = { mode: 'search', chatbotName: '', chips: [] };
+
+    /** Nothing that costs a query or a model call ran. */
+    function expectNothingBuilt(): void {
         expect(buildAccess).not.toHaveBeenCalled();
+        expect(buildHistoryChipsAndTiles).not.toHaveBeenCalled();
+        expect(buildCuratedListRow).not.toHaveBeenCalled();
+        expect(getCachedAiChips).not.toHaveBeenCalled();
+        expect(scheduleAiChips).not.toHaveBeenCalled();
+        expect(cacheSet).not.toHaveBeenCalled();
+    }
+
+    it('is search only by flag', async () => {
+        state.flag = false;
+        await expect(loadHomeAssistant({ user, sql })).resolves.toEqual(SEARCH_ONLY);
+        // Nothing is probed or read for a deployment that has the assistant off.
+        expect(getProviderHealth).not.toHaveBeenCalled();
+        expectNothingBuilt();
     });
 
-    it('is absent when the assistant itself is not configured', async () => {
+    it('is search only when the assistant itself is not configured', async () => {
         state.assistant = false;
-        await expect(loadHomeAssistant({ user, sql })).resolves.toBeNull();
+        await expect(loadHomeAssistant({ user, sql })).resolves.toEqual(SEARCH_ONLY);
+        expect(getProviderHealth).not.toHaveBeenCalled();
+        expectNothingBuilt();
     });
 
     it('is absent without a signed-in user or a database', async () => {
         await expect(loadHomeAssistant({ user: null, sql })).resolves.toBeNull();
         await expect(loadHomeAssistant({ user, sql: null })).resolves.toBeNull();
+        state.flag = false;
+        await expect(loadHomeAssistant({ user: null, sql })).resolves.toBeNull();
     });
 
-    it('is absent for an age-restricted profile, before anything about them is read', async () => {
+    it('is search only for an age-restricted profile, before anything about them is read', async () => {
         const kid = assistantTestUser({ isAgeRestricted: true, maxAgeRating: 12 });
-        await expect(loadHomeAssistant({ user: kid, sql })).resolves.toBeNull();
+        await expect(loadHomeAssistant({ user: kid, sql })).resolves.toEqual(SEARCH_ONLY);
         expect(getProviderHealth).not.toHaveBeenCalled();
-        expect(buildAccess).not.toHaveBeenCalled();
-        expect(scheduleAiChips).not.toHaveBeenCalled();
+        expectNothingBuilt();
     });
 
-    it.each(['down', 'unknown'] as const)('is absent while the provider is %s', async (health) => {
-        state.health = health;
-        await expect(loadHomeAssistant({ user, sql })).resolves.toBeNull();
-        expect(buildAccess).not.toHaveBeenCalled();
-    });
+    it.each(['down', 'unknown'] as const)(
+        'is search only while the provider is %s',
+        async (health) => {
+            state.health = health;
+            await expect(loadHomeAssistant({ user, sql })).resolves.toEqual(SEARCH_ONLY);
+            expectNothingBuilt();
+        },
+    );
 
-    it('is absent, not an error, when something throws', async () => {
+    it('is search only, not an error, when something throws', async () => {
         buildAccess.mockRejectedValue(new Error('db down'));
-        await expect(loadHomeAssistant({ user, sql })).resolves.toBeNull();
+        await expect(loadHomeAssistant({ user, sql })).resolves.toEqual(SEARCH_ONLY);
+    });
+
+    it('is the full box when everything is on', async () => {
+        const data = await loadHomeAssistant({ user, sql });
+        expect(data?.mode).toBe('full');
+        expect(data?.chatbotName).toBe('Lumi');
     });
 });
 
@@ -171,6 +195,7 @@ describe('loadHomeAssistant: chips', () => {
         const first = await loadHomeAssistant({ user, sql });
         // The load returned while the history queries are still running.
         expect(first).toEqual({
+            mode: 'full',
             chatbotName: 'Lumi',
             // Compact context (the setting's default): six earlier turns.
             historyTurns: 6,

@@ -213,4 +213,18 @@ describe('homepage: search and ask share one door', () => {
         );
         expect(replaceState).toHaveBeenCalled();
     });
+
+    test('?q= opens the search-only box too, with the text as the draft', async () => {
+        render(HomePage, {
+            data: baseData({ homeAssistant: { mode: 'search', chatbotName: '', chips: [] } }),
+        } as never);
+        const navigated = vi.mocked(afterNavigate).mock.calls.map((call) => call[0]);
+        for (const callback of navigated) {
+            callback({ to: { url: new URL('http://localhost/?q=dune') }, type: 'enter' } as never);
+        }
+        const panel = await screen.findByTestId('home-assistant-panel');
+        await waitFor(() =>
+            expect((panel.querySelector('textarea') as HTMLTextAreaElement).value).toBe('dune'),
+        );
+    });
 });

@@ -78,6 +78,12 @@ export interface SearchInputs {
     waiting(): boolean;
     draft(): string;
     hasLiveTv(): boolean;
+    /**
+     * False: the box is the library search only. The quick answer is never
+     * requested and no question chips are built (both would call or lead to the
+     * assistant). Absent counts as true.
+     */
+    aiEnabled?(): boolean;
 }
 
 export class BoxSearchState {
@@ -173,7 +179,7 @@ export class BoxSearchState {
     readonly exactResults = $derived(
         this.searching && this.resultsFor === this.searchText ? this.searchResults : null,
     );
-    readonly questions = $derived(instantQuestions(this.shownResults ?? []));
+    readonly questions = $derived(this.aiEnabled ? instantQuestions(this.shownResults ?? []) : []);
     /**
      * The title the status line is about: a bare title (no quick answer) whose
      * results are those of this text (never over a conversation: `searchText` is empty there).
@@ -194,6 +200,11 @@ export class BoxSearchState {
 
     private keyFor(categories: readonly string[], text: string): string {
         return categories.length === 0 ? text : `${[...categories].sort().join('+')}:${text}`;
+    }
+
+    /** The assistant may be called from this box (false: search only). */
+    private get aiEnabled(): boolean {
+        return this.inputs.aiEnabled?.() ?? true;
     }
 
     constructor(inputs: SearchInputs) {
@@ -325,7 +336,7 @@ export class BoxSearchState {
         $effect(() => {
             const text = this.searching ? this.searchText : '';
             const results = this.exactResults;
-            const off = this.quickOff;
+            const off = this.quickOff || !this.aiEnabled;
             if (text !== this.quickFor) {
                 if (this.quickController) {
                     // Thrown away mid-answer: wait longer before the next one.

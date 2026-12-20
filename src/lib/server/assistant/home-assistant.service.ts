@@ -13,9 +13,13 @@
  *   for it and that render does not use its result;
  * - chips come from caches; a miss starts a background rebuild and this
  *   render gets the fixed chips;
- * - anything that goes wrong means "no box", never a thrown load.
+ * - anything that goes wrong means "search only", never a thrown load.
  *
- * Age-restricted profiles do not get the feature at all.
+ * Every signed-in user gets the box. Where the assistant cannot be used (feature
+ * off, no AI provider answering, age-restricted profile) the data is the
+ * search-only object: no chips, tiles, list row or persona, so none of the
+ * history/AI-chip work below runs for them (a kid's visit stays as cheap as it
+ * was) and the box never calls the assistant.
  *
  * @module server/assistant/home-assistant.service
  */
@@ -127,18 +131,28 @@ export interface LoadHomeAssistantArgs {
     locale?: string;
 }
 
-/** The box's data, or null when this user must not see a box on this render. */
+/** The box without the assistant: the library search only. Nothing here costs a query. */
+export function searchOnlyHomeAssistant(): HomeAssistantData {
+    return { mode: 'search', chatbotName: '', chips: [] };
+}
+
+/**
+ * The box's data: the full assistant box, the search-only box where the AI
+ * cannot be used, or null when there is no signed-in user (or no database).
+ */
 export async function loadHomeAssistant(
     args: LoadHomeAssistantArgs,
 ): Promise<HomeAssistantData | null> {
+    const { user, sql } = args;
+    if (!user?.userId || !sql) return null;
     try {
-        const { user, sql } = args;
-        if (!config.FEATURE_HOME_ASSISTANT || !features.aiAssistant) return null;
-        if (!user?.userId || !sql) return null;
-        if (user.isAgeRestricted) return null;
+        if (!config.FEATURE_HOME_ASSISTANT || !features.aiAssistant) {
+            return searchOnlyHomeAssistant();
+        }
+        if (user.isAgeRestricted) return searchOnlyHomeAssistant();
         // Read (and, when stale, refresh in the background) only for users who
-        // could get the box. 'unknown' counts as not green.
-        if (getProviderHealth() !== 'ok') return null;
+        // could get the assistant. 'unknown' counts as not green.
+        if (getProviderHealth() !== 'ok') return searchOnlyHomeAssistant();
 
         const accessCtx = await buildSearchAccessContext(sql, user);
         // The answered chips are written in the request locale, so each locale has its own entry.
@@ -185,6 +199,7 @@ export async function loadHomeAssistant(
         }
 
         return {
+            mode: 'full',
             chatbotName: getAiConfig().assistantName || 'Assistant',
             historyTurns: assistantContextLimits(getAiConfig().assistantContextSize)
                 .boxHistoryTurns,
@@ -199,10 +214,10 @@ export async function loadHomeAssistant(
             }),
         };
     } catch (err) {
-        logger.warn('Homepage assistant box unavailable', {
+        logger.warn('Homepage assistant box unavailable, search only', {
             error: err instanceof Error ? err.message : String(err),
         });
-        return null;
+        return searchOnlyHomeAssistant();
     }
 }
 
