@@ -42,6 +42,7 @@ import { migration_16_478_0 } from './migrations/16.478.0_user_assistant_dossier
 import { migration_16_479_0 } from './migrations/16.479.0_repair_series_watched_from_migration_backfill.js';
 import { migration_16_480_0 } from './migrations/16.480.0_livetv_programme_views_and_picks.js';
 import { migration_16_481_0 } from './migrations/16.481.0_reopen_series_sync_for_shifted_episode_titles.js';
+import { migration_16_482_0 } from './migrations/16.482.0_full_resync_for_shifted_episode_titles.js';
 import { BASE_SCHEMA_MIGRATION } from './base-schema.js';
 import { Logger } from '../utils/logger';
 import { EMBEDDING_SOURCE } from '../utils/embedding-source.js';
@@ -72,6 +73,7 @@ export const MIGRATIONS: Migration[] = [
     migration_16_479_0,
     migration_16_480_0,
     migration_16_481_0,
+    migration_16_482_0,
     // Append new migrations above this line, one per line.
 ];
 
