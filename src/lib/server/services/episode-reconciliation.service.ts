@@ -156,15 +156,37 @@ function unusableForExactMatch(title: string): boolean {
     return isGenericChapterName(title) && !isDistinctiveNumericTitle(title);
 }
 
+/** A catalog title without its trailing part marker: "Homefront (1)" → "Homefront". */
+function withoutPartMarker(title: string): string | null {
+    const stripped = title.replace(/\s*(?:\(\d+\)|,?\s+(?:part|teil)\s+\d+)\s*$/i, '');
+    return stripped !== title && stripped.trim().length > 0 ? stripped : null;
+}
+
 /** Exact aliases are content proof only when they identify a single catalog identity. */
 function exactCatalogMatches(query: string, catalog: TmdbCatalogEpisode[]): TmdbCatalogEpisode[] {
     if (unusableForExactMatch(query)) return [];
     const title = normalizeEpisodeTitle(query);
-    return catalog.filter((entry) =>
+    const exact = catalog.filter((entry) =>
         [entry.name, ...entry.altNames].some(
             (variant) =>
                 !unusableForExactMatch(variant) && normalizeEpisodeTitle(variant) === title,
         ),
+    );
+    if (exact.length > 0 || explicitPart(query) !== null) return exact;
+    // TMDB marks the halves of a two-parter ("Homefront (1)", "Paradise Lost (2)")
+    // where TVDB/Sonarr file names carry the bare title. The bare title still
+    // names exactly one episode when only one catalog entry has that base; two
+    // parts sharing it ("Pilot (1)", "Pilot (2)") match both, which callers
+    // treat as no match.
+    return catalog.filter((entry) =>
+        [entry.name, ...entry.altNames].some((variant) => {
+            const base = withoutPartMarker(variant);
+            return (
+                base !== null &&
+                !unusableForExactMatch(base) &&
+                normalizeEpisodeTitle(base) === title
+            );
+        }),
     );
 }
 

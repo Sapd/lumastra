@@ -871,6 +871,93 @@ describe('computeReconciliationProposals', () => {
             });
         });
 
+        it.each([
+            ['Homefront', 'Homefront (1)'],
+            ['Paradise Lost', 'Paradise Lost (2)'],
+            ['Harbour Lights', 'Harbour Lights, Part 2'],
+        ])('matches the bare title %s to the one catalog part %s', (title, catalogName) => {
+            const proposal = computeReconciliationProposals(
+                [
+                    {
+                        fileId: 'invented-file',
+                        fileName: `Amber Lantern - S04E11 - ${title} - DVD.mkv`,
+                        chapterNames: [],
+                        episodes: [
+                            {
+                                episodeId: 'invented-ep',
+                                seasonNumber: 4,
+                                episodeNumber: 11,
+                                currentTitle: 'Before',
+                                tmdbEpisodeId: null,
+                                metadataLocked: false,
+                                titleBinding: 'position',
+                            },
+                        ],
+                    },
+                ],
+                [
+                    {
+                        tmdbEpisodeId: '99070',
+                        name: catalogName,
+                        altNames: [],
+                        overview: null,
+                        seasonNumber: 4,
+                        episodeNumber: 10,
+                        stillPath: null,
+                    },
+                    {
+                        tmdbEpisodeId: '99071',
+                        name: 'Night Tide',
+                        altNames: [],
+                        overview: null,
+                        seasonNumber: 4,
+                        episodeNumber: 11,
+                        stillPath: null,
+                    },
+                ],
+                { threshold: 0.9 },
+            )[0];
+            expect(proposal).toMatchObject({
+                reason: 'matched',
+                matchedTmdbEpisodeId: '99070',
+                confidence: 1,
+            });
+        });
+
+        it('matches no part when the bare title names both parts of a two-parter', () => {
+            const proposal = computeReconciliationProposals(
+                [
+                    {
+                        fileId: 'invented-file',
+                        fileName: 'Amber Lantern - S04E11 - Homefront - DVD.mkv',
+                        chapterNames: [],
+                        episodes: [
+                            {
+                                episodeId: 'invented-ep',
+                                seasonNumber: 4,
+                                episodeNumber: 11,
+                                currentTitle: 'Before',
+                                tmdbEpisodeId: null,
+                                metadataLocked: false,
+                                titleBinding: 'position',
+                            },
+                        ],
+                    },
+                ],
+                [1, 2].map((part) => ({
+                    tmdbEpisodeId: `9908${part}`,
+                    name: `Homefront (${part})`,
+                    altNames: [],
+                    overview: null,
+                    seasonNumber: 4,
+                    episodeNumber: 9 + part,
+                    stillPath: null,
+                })),
+                { threshold: 0.9 },
+            )[0];
+            expect(proposal.matchedTmdbEpisodeId).toBeNull();
+        });
+
         it('never matches a short number, which may be a release ordinal', () => {
             expect(propose('42').reason).not.toBe('matched');
         });
