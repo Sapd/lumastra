@@ -224,6 +224,44 @@ describe('range file the catalog counts as one episode', () => {
         expect(again.updatedTitles).toBe(0);
     });
 
+    // The shift starts before the double episode, and the file title drops an
+    // article ("Lighthouse Opens" for "The Lighthouse Opens"): the double file's
+    // first row holds a later episode, not the one the file names.
+    it('rebinds a range file whose first row does not hold its episode yet', async () => {
+        const { backfillReconcileSeries } = await import('./episode-reconciliation.service.js');
+        const { seriesId, episodeIds } = await fixture([
+            {
+                name: 'S01E01 - Lighthouse Opens - Bluray-720p.mkv',
+                rows: [{ title: 'Salt in the Gears', tmdb: '990402' }],
+            },
+            {
+                name: 'S01E02-03 - Salt in the Gears - Bluray-720p.mkv',
+                rows: [
+                    { title: 'The Ferry Bell', tmdb: '990403' },
+                    { title: 'Night Tide', tmdb: '990404' },
+                ],
+            },
+            {
+                name: 'S01E04 - The Ferry Bell - Bluray-720p.mkv',
+                rows: [{ title: 'The Ferry Bell', tmdb: null }],
+            },
+            {
+                name: 'S01E05 - Night Tide - Bluray-720p.mkv',
+                rows: [{ title: 'Night Tide', tmdb: null }],
+            },
+        ]);
+
+        await backfillReconcileSeries(sql, seriesId, { minConfidence: 0.9 });
+
+        expect((await identities(episodeIds)).map(({ title, tmdb }) => ({ title, tmdb }))).toEqual([
+            { title: 'The Lighthouse Opens', tmdb: '990401' },
+            { title: 'Salt in the Gears', tmdb: '990402' },
+            { title: 'Salt in the Gears (2)', tmdb: null },
+            { title: 'The Ferry Bell', tmdb: '990403' },
+            { title: 'Night Tide', tmdb: '990404' },
+        ]);
+    });
+
     it('undoes the whole shift as one group', async () => {
         const { backfillReconcileSeries } = await import('./episode-reconciliation.service.js');
         const { undoReconciliationMove } = await import('./episode-reconciliation-undo.service.js');

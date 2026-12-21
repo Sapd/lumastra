@@ -875,6 +875,8 @@ describe('computeReconciliationProposals', () => {
             ['Homefront', 'Homefront (1)'],
             ['Paradise Lost', 'Paradise Lost (2)'],
             ['Harbour Lights', 'Harbour Lights, Part 2'],
+            ['Keeper and Lamplighter', 'The Keeper and the Lamplighter'],
+            ['Keeper and Lamplighter', 'The Keeper and the Lamplighter (1)'],
         ])('matches the bare title %s to the one catalog part %s', (title, catalogName) => {
             const proposal = computeReconciliationProposals(
                 [
@@ -922,6 +924,10 @@ describe('computeReconciliationProposals', () => {
                 matchedTmdbEpisodeId: '99070',
                 confidence: 1,
             });
+        });
+
+        it('never ignores a word other than an article', () => {
+            expect(propose('Harbour Oblivion Night').reason).not.toBe('matched');
         });
 
         it('matches no part when the bare title names both parts of a two-parter', () => {
