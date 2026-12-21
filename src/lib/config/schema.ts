@@ -5894,7 +5894,7 @@ export const configSchema: SettingDefinition[] = [
         type: 'select',
         label: 'Conversation History: Compaction Strategy',
         description:
-            'How dropped older turns are handled. "Truncate" simply drops the oldest turns. "Summarize" makes one cheap LLM call to condense them into a synthetic summary turn (falls back to truncate on failure). Keep "Truncate" when your provider caches prompt prefixes (Exoscale on-demand, OpenAI, Anthropic): a summary rewrites the earlier turns, so nothing after the system prompt can be served from the cache.',
+            'How dropped older turns are handled. "Truncate" simply drops the oldest turns. "Summarize" makes one cheap LLM call to condense them into a synthetic summary turn (falls back to truncate on failure). Keep "Truncate" when your provider caches prompt prefixes (OpenAI, Anthropic, many vLLM-based hosts): a summary rewrites the earlier turns, so nothing after the system prompt can be served from the cache.',
         defaultValue: 'truncate',
         section: 'ai-assistant',
         validation: {
@@ -5928,7 +5928,7 @@ export const configSchema: SettingDefinition[] = [
         type: 'boolean',
         label: 'Assistant Knows the User (Dossier)',
         description:
-            'Give the assistant a compact, deterministic summary of what this user watches, rates, listens to and has left open (open series with episodes left, dropped series, rewatches, favourite artists, usual viewing times) instead of the last watched titles and ratings. Built from the database for the signed-in user only, restricted to titles that user may see, cached for 30 minutes, never sent on a shared surface. Adds roughly 300 tokens to a question in "Compact" and 4-6k in "Large". Off by default.',
+            'Give the assistant a compact, deterministic summary of what this user watches, rates, listens to and has left open (open series with episodes left, dropped series, rewatches, favourite artists, usual viewing times) instead of the last watched titles and ratings. Built from the database for the signed-in user only, restricted to titles that user may see, cached for 30 minutes, never sent on a shared surface. The summary goes to the configured chat backend with each question, so with a hosted provider it leaves this server. Every user is included once this is on; users can switch it off or hide parts of it under Settings > Assistant. Adds roughly 300 tokens to a question in "Compact" and 4-6k in "Large". Off by default.',
         defaultValue: false,
         section: 'ai-assistant',
         dependsOn: 'FEATURE_AI_ASSISTANT',
@@ -7927,8 +7927,9 @@ export const configSchema: SettingDefinition[] = [
         key: 'ANTHROPIC_CHAT_MODEL',
         type: 'string',
         label: 'Claude Chat Model',
-        description: 'Anthropic Claude model to use when the Anthropic backend is active',
-        defaultValue: 'claude-opus-4-8',
+        description:
+            'Anthropic Claude model to use when the Anthropic backend is active. The default, Sonnet 5.5, costs about half as much as Opus; pick an Opus or Fable model only if you want the larger model and accept the higher token cost.',
+        defaultValue: 'claude-sonnet-5-5',
         section: 'ai-assistant',
         validation: { minLength: 1, maxLength: 50 },
         dependsOn: 'FEATURE_AI_ASSISTANT',
@@ -7948,7 +7949,7 @@ export const configSchema: SettingDefinition[] = [
         type: 'select',
         label: 'Claude Reasoning Effort',
         description:
-            'Caps reasoning depth + token spend on effort-capable Claude models (Opus 4.5+, Sonnet 4.6). Lower = cheaper. Ignored by Haiku/Sonnet-4.5 and OpenAI.',
+            'Caps reasoning depth + token spend on effort-capable Claude models (the 5.x models, Opus 4.5+, Sonnet 4.6). Lower = cheaper. Ignored by Haiku 4.5, Sonnet 4.5 and OpenAI.',
         defaultValue: 'medium',
         section: 'ai-assistant',
         validation: {

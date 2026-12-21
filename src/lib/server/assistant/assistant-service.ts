@@ -1176,8 +1176,8 @@ Actions (edit_watchlist, mark_watched, set_rating, play${requestWritesEnabled ? 
         const now = new Date();
         const todayLine = `Today is ${now.toISOString().slice(0, 10)} (${now.toLocaleDateString('en-US', { weekday: 'long' })}).`;
 
-        // PROMPT CACHING. Providers cache identical prompt prefixes (Exoscale
-        // on-demand and OpenAI automatically, Anthropic through the breakpoints
+        // PROMPT CACHING. Providers cache identical prompt prefixes (vLLM-based
+        // hosts and OpenAI automatically, Anthropic through the breakpoints
         // its provider sets), and with Qwen's chat template the tool schemas
         // are rendered into the system block. So the system prompt must be
         // byte-identical for every user and every day that share this

@@ -4395,9 +4395,9 @@ export const config = {
     get ANTHROPIC_BASE_URL(): string {
         return getString('ANTHROPIC_BASE_URL', env.ANTHROPIC_BASE_URL, '');
     },
-    // Claude chat model (default: claude-opus-4-8).
+    // Claude chat model (default: claude-sonnet-5-5).
     get ANTHROPIC_CHAT_MODEL(): string {
-        return getString('ANTHROPIC_CHAT_MODEL', env.ANTHROPIC_CHAT_MODEL, 'claude-opus-4-8');
+        return getString('ANTHROPIC_CHAT_MODEL', env.ANTHROPIC_CHAT_MODEL, 'claude-sonnet-5-5');
     },
 
     // Embeddings configuration

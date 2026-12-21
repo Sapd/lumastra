@@ -33,7 +33,7 @@ type AssistantProvider = (typeof PROVIDERS)[number];
 // Mirror the config.ts chat-model defaults (OPENAI_CHAT_MODEL / ANTHROPIC_CHAT_MODEL)
 // so a blank model tests exactly what the saved config would use.
 const DEFAULT_OPENAI_CHAT_MODEL = 'gpt-4o-mini';
-const DEFAULT_ANTHROPIC_CHAT_MODEL = 'claude-opus-4-8';
+const DEFAULT_ANTHROPIC_CHAT_MODEL = 'claude-sonnet-5-5';
 const ANTHROPIC_VERSION = '2023-06-01';
 const TEST_PROMPT = 'Reply with the single word: OK';
 const PROBE_TIMEOUT_MS = 20_000;

@@ -70,7 +70,7 @@ describe('POST /api/setup/assistant-test', () => {
     it('hits Anthropic messages with x-api-key + version and default model', async () => {
         mockFetch.mockResolvedValue(anthropicOk('OK'));
         const body = await (await callPost({ provider: 'anthropic', apiKey: 'sk-ant' })).json();
-        expect(body).toEqual({ ok: true, model: 'claude-opus-4-8', reply: 'OK' });
+        expect(body).toEqual({ ok: true, model: 'claude-sonnet-5-5', reply: 'OK' });
         const [url, init] = mockFetch.mock.calls[0];
         expect(url).toBe('https://api.anthropic.com/v1/messages');
         const headers = (init as { headers: Record<string, string> }).headers;

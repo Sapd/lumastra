@@ -47,7 +47,8 @@ export type AnthropicEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /**
  * Per-model thinking capability. Verified against the Models API:
- * - adaptive + effort: Opus 4.5+/4.6/4.7/4.8, Sonnet 4.6, Fable/Mythos 5.
+ * - adaptive + effort: Opus 4.5+/4.6/4.7/4.8, Sonnet 4.6, every 5.x model
+ *   (Opus/Sonnet/Haiku 5.x, Fable/Mythos 5).
  * - budget thinking only (no adaptive, no effort): Haiku 4.5, Sonnet 4.5,
  *   Opus 4.0/4.1, Claude 3.7 Sonnet.
  * - unknown models: no thinking / no effort (safe — never 400 on an
@@ -58,7 +59,11 @@ export function thinkingCapability(model: string): {
     effort: boolean;
 } {
     const m = model.toLowerCase();
-    if (/^claude-(opus-4-[5-8]|sonnet-4-6|fable-5|mythos-(5|preview))/.test(m)) {
+    if (
+        /^claude-(opus-4-[5-8]|opus-5|sonnet-4-6|sonnet-5|haiku-5|fable-5|mythos-(5|preview))/.test(
+            m,
+        )
+    ) {
         return { mode: 'adaptive', effort: true };
     }
     if (/^claude-(haiku-4-5|sonnet-4-5|opus-4-[01]|3-7-sonnet)/.test(m)) {

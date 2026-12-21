@@ -124,8 +124,8 @@ const QWEN_MODEL_RE = /(^|\/)qwen[34]/i;
 
 /**
  * Prefix-cache counters, when the backend reports them. OpenAI reports
- * `prompt_tokens_details.cached_tokens`; Exoscale on-demand (reached through
- * OpenWebUI) passes the same field plus `created_cache_tokens`. A backend that
+ * `prompt_tokens_details.cached_tokens`; some vLLM-based hosts (also when reached
+ * through OpenWebUI) pass the same field plus `created_cache_tokens`. A backend that
  * reports neither yields nothing here, which is different from "0 cached".
  */
 export function cacheUsage(usage: unknown): {

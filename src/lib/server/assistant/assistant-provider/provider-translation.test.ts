@@ -255,9 +255,12 @@ describe('buildAnthropicParams (streaming/non-streaming param parity)', () => {
 });
 
 describe('thinkingCapability (model-aware thinking/effort)', () => {
-    it('uses adaptive + effort for Sonnet 4.6 / Opus / Fable', () => {
+    it('uses adaptive + effort for Sonnet 4.6 / Opus / Fable / the 5.x models', () => {
         for (const m of [
             'claude-sonnet-4-6',
+            'claude-sonnet-5-5',
+            'claude-haiku-5-5',
+            'claude-opus-5-5',
             'claude-opus-4-8',
             'claude-opus-4-5',
             'claude-fable-5',

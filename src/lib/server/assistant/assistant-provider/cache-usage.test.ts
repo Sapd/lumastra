@@ -8,7 +8,7 @@ vi.mock('openai', () => ({ default: class OpenAI {} }));
 import { cacheUsage } from './openai-provider.js';
 
 describe('cacheUsage (OpenAI-compatible prefix-cache counters)', () => {
-    it('reads cached and created tokens as Exoscale on-demand reports them', () => {
+    it('reads cached and created tokens as vLLM-based hosts report them', () => {
         expect(
             cacheUsage({
                 prompt_tokens: 11_000,
