@@ -51,6 +51,7 @@ describe('production migration registry', () => {
             { version: '16.480.0', name: 'livetv_programme_views_and_picks' },
             { version: '16.481.0', name: 'reopen_series_sync_for_shifted_episode_titles' },
             { version: '16.482.0', name: 'full_resync_for_shifted_episode_titles' },
+            { version: '16.483.0', name: 'full_resync_for_shifted_episode_titles_again' },
         ]);
     });
 });
