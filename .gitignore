@@ -97,6 +97,8 @@ config/settings.json
 # Auto-generated encryption key (LUMASTRA_MASTER_KEY) — NEVER commit a real key
 config/master.key
 **/master.key
+# Backups and sealed copies the key rotation leaves next to it
+**/master.key.backup-*
 
 # Plugin-specific config files (contain credentials)
 config/plugins/
