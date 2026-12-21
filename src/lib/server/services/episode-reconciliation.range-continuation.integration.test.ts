@@ -227,29 +227,34 @@ describe('range file the catalog counts as one episode', () => {
     // The shift starts before the double episode, and the file title drops an
     // article ("Lighthouse Opens" for "The Lighthouse Opens"): the double file's
     // first row holds a later episode, not the one the file names.
+    // The shift starts before the double episode, and the file title drops an
+    // article ("Lighthouse Opens" for "The Lighthouse Opens"): the double file's
+    // first row holds a later episode, not the one the file names.
+    const shiftedBeforeRange = [
+        {
+            name: 'S01E01 - Lighthouse Opens - Bluray-720p.mkv',
+            rows: [{ title: 'Salt in the Gears', tmdb: '990402' }],
+        },
+        {
+            name: 'S01E02-03 - Salt in the Gears - Bluray-720p.mkv',
+            rows: [
+                { title: 'The Ferry Bell', tmdb: '990403' },
+                { title: 'Night Tide', tmdb: '990404' },
+            ],
+        },
+        {
+            name: 'S01E04 - The Ferry Bell - Bluray-720p.mkv',
+            rows: [{ title: 'The Ferry Bell', tmdb: null }],
+        },
+        {
+            name: 'S01E05 - Night Tide - Bluray-720p.mkv',
+            rows: [{ title: 'Night Tide', tmdb: null }],
+        },
+    ];
+
     it('rebinds a range file whose first row does not hold its episode yet', async () => {
         const { backfillReconcileSeries } = await import('./episode-reconciliation.service.js');
-        const { seriesId, episodeIds } = await fixture([
-            {
-                name: 'S01E01 - Lighthouse Opens - Bluray-720p.mkv',
-                rows: [{ title: 'Salt in the Gears', tmdb: '990402' }],
-            },
-            {
-                name: 'S01E02-03 - Salt in the Gears - Bluray-720p.mkv',
-                rows: [
-                    { title: 'The Ferry Bell', tmdb: '990403' },
-                    { title: 'Night Tide', tmdb: '990404' },
-                ],
-            },
-            {
-                name: 'S01E04 - The Ferry Bell - Bluray-720p.mkv',
-                rows: [{ title: 'The Ferry Bell', tmdb: null }],
-            },
-            {
-                name: 'S01E05 - Night Tide - Bluray-720p.mkv',
-                rows: [{ title: 'Night Tide', tmdb: null }],
-            },
-        ]);
+        const { seriesId, episodeIds } = await fixture(shiftedBeforeRange);
 
         await backfillReconcileSeries(sql, seriesId, { minConfidence: 0.9 });
 
@@ -260,6 +265,34 @@ describe('range file the catalog counts as one episode', () => {
             { title: 'The Ferry Bell', tmdb: '990403' },
             { title: 'Night Tide', tmdb: '990404' },
         ]);
+    });
+
+    it('undoes a newly bound range lead together with its continuation', async () => {
+        const { backfillReconcileSeries } = await import('./episode-reconciliation.service.js');
+        const { undoReconciliationMove } = await import('./episode-reconciliation-undo.service.js');
+        const { seriesId, episodeIds } = await fixture(shiftedBeforeRange);
+        const before = await identities(episodeIds);
+        await backfillReconcileSeries(sql, seriesId, { minConfidence: 0.9 });
+        const [move] =
+            await sql`SELECT id FROM episode_reconciliation_moves WHERE episode_id = ${episodeIds[2]}`;
+        await undoReconciliationMove(sql, move.id, 'range-continuation-test');
+        expect(await identities(episodeIds)).toEqual(before);
+    });
+
+    it('never retitles a continuation whose lead stays where it is', async () => {
+        const { backfillReconcileSeries } = await import('./episode-reconciliation.service.js');
+        const { seriesId, episodeIds } = await fixture(shiftedBeforeRange);
+        // The row holding the lead's episode is locked: the lead cannot take it.
+        await sql`UPDATE media_items SET metadata_locked = true WHERE id = ${episodeIds[0]}`;
+
+        await backfillReconcileSeries(sql, seriesId, { minConfidence: 0.9 });
+
+        const after = await identities(episodeIds);
+        expect(after[0]).toMatchObject({ title: 'Salt in the Gears', tmdb: '990402' });
+        expect(after[2].title).not.toBe('Salt in the Gears (2)');
+        const moves = await sql<{ evidence: string }[]>`
+            SELECT evidence FROM episode_reconciliation_moves WHERE episode_id = ${episodeIds[2]}`;
+        expect(moves.map((m) => m.evidence)).not.toContain('range-continuation');
     });
 
     it('undoes the whole shift as one group', async () => {

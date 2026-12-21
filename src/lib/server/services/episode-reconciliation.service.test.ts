@@ -930,6 +930,57 @@ describe('computeReconciliationProposals', () => {
             expect(propose('Harbour Oblivion Night').reason).not.toBe('matched');
         });
 
+        // A file title against a catalog holding ONE other title: never a match.
+        const proposeAgainst = (title: string, catalogName: string) =>
+            computeReconciliationProposals(
+                [
+                    {
+                        fileId: 'invented-file',
+                        fileName: `Amber Lantern - S04E11 - ${title} - DVD.mkv`,
+                        chapterNames: [],
+                        episodes: [
+                            {
+                                episodeId: 'invented-ep',
+                                seasonNumber: 4,
+                                episodeNumber: 11,
+                                currentTitle: 'Before',
+                                tmdbEpisodeId: null,
+                                metadataLocked: false,
+                                titleBinding: 'position',
+                            },
+                        ],
+                    },
+                ],
+                [
+                    {
+                        tmdbEpisodeId: '99070',
+                        name: catalogName,
+                        altNames: [],
+                        overview: null,
+                        seasonNumber: 4,
+                        episodeNumber: 10,
+                        stillPath: null,
+                    },
+                ],
+                { threshold: 0.9 },
+            )[0];
+
+        it.each([
+            ['Hard Harbour', 'Die Hard Harbour'], // German articles are English words
+            ['Plan for Lanterns', 'Plan A for Lanterns'], // "a" inside a title is content
+            ['Gift', 'The Gift'], // too little left to be evidence
+            ['Harbour Lights', 'Harbour Lights (2019)'], // a year, not a part
+            ['Harbour Lights (2)', 'Harbour Lights (1)'], // the other half
+        ])('never matches %s to the catalog title %s', (title, catalogName) => {
+            expect(proposeAgainst(title, catalogName).matchedTmdbEpisodeId).toBeNull();
+        });
+
+        it('drops a leading "A" like "The"', () => {
+            expect(
+                proposeAgainst('Lantern for the Keeper', 'A Lantern for the Keeper'),
+            ).toMatchObject({ reason: 'matched', matchedTmdbEpisodeId: '99070' });
+        });
+
         it('matches no part when the bare title names both parts of a two-parter', () => {
             const proposal = computeReconciliationProposals(
                 [
@@ -970,6 +1021,88 @@ describe('computeReconciliationProposals', () => {
 
         it('never fuzzy-matches a numeric title', () => {
             expect(propose('10110110').reason).not.toBe('matched');
+        });
+    });
+
+    describe('range file named for one catalog episode', () => {
+        const rangeCatalog: TmdbCatalogEpisode[] = [
+            ['Manager and Lamplighter', 15],
+            ['The Ferry Bell', 16],
+            ['Night Tide', 17],
+        ].map(([name, episodeNumber]) => ({
+            tmdbEpisodeId: `9906${episodeNumber}`,
+            name: name as string,
+            altNames: [],
+            overview: null,
+            seasonNumber: 6,
+            episodeNumber: episodeNumber as number,
+            stillPath: null,
+        }));
+        const row = (
+            episodeNumber: number,
+            over: Partial<ReconcileFileGroup['episodes'][number]> = {},
+        ) => ({
+            episodeId: `ep-${episodeNumber}`,
+            seasonNumber: 6,
+            episodeNumber,
+            currentTitle: `Positional ${episodeNumber}`,
+            tmdbEpisodeId: `held-${episodeNumber}`,
+            metadataLocked: false,
+            titleBinding: 'position' as const,
+            ...over,
+        });
+        const propose = (
+            fileName: string,
+            first: Partial<ReconcileFileGroup['episodes'][number]> = {},
+            catalog = rangeCatalog,
+        ) =>
+            computeReconciliationProposals(
+                [
+                    {
+                        fileId: 'range-file',
+                        fileName,
+                        chapterNames: [],
+                        episodes: [row(17, first), row(18)],
+                    },
+                ],
+                catalog,
+                { threshold: 0.9 },
+            );
+
+        it('proposes the first row for the episode the file names, nothing for the rest', () => {
+            const [lead, rest] = propose('Amber - S06E17-18 - The Ferry Bell - DVD.mkv');
+            expect(lead).toMatchObject({
+                reason: 'matched',
+                source: 'filename',
+                matchedTmdbEpisodeId: '990616',
+                confidence: 1,
+            });
+            expect(rest).toMatchObject({
+                reason: 'no-usable-chapters',
+                matchedTmdbEpisodeId: null,
+            });
+        });
+
+        it('keeps a locked first row', () => {
+            const [lead] = propose('Amber - S06E17-18 - The Ferry Bell - DVD.mkv', {
+                metadataLocked: true,
+            });
+            expect(lead.reason).not.toBe('matched');
+            expect(lead.matchedTmdbEpisodeId).toBeNull();
+        });
+
+        it('proposes nothing when the title names two catalog episodes', () => {
+            const twice = [
+                ...rangeCatalog,
+                { ...rangeCatalog[1], tmdbEpisodeId: '990699', episodeNumber: 19 },
+            ];
+            const proposals = propose('Amber - S06E17-18 - The Ferry Bell - DVD.mkv', {}, twice);
+            expect(proposals.every((p) => p.matchedTmdbEpisodeId === null)).toBe(true);
+        });
+
+        it('proposes nothing for a multi-episode file without a range in its name', () => {
+            const proposals = propose('Amber - S06E17 - The Ferry Bell - DVD.mkv');
+            expect(proposals.every((p) => p.matchedTmdbEpisodeId === null)).toBe(true);
         });
     });
 

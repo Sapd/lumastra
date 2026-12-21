@@ -13,6 +13,9 @@ import { generateMigrationChecksum, type Migration } from '../migration-system';
  * "The Delivery" on its first row. The matcher now ignores articles in an
  * exact title match and proposes the first row of such a range file for the
  * episode it names, so a full-season reconciliation can rebind the season.
+ * The signature does not strip articles, so it reaches The Office only
+ * because other rows of the series carry it; a series shifted ONLY by a dropped
+ * article is not reopened here and waits for its routine monthly full fetch.
  * Prod 2026-12-21: 37 series carry the signature; most of them re-sync
  * without a change.
  */

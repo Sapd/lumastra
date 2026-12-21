@@ -158,16 +158,25 @@ function unusableForExactMatch(title: string): boolean {
 
 /** A catalog title without its trailing part marker: "Homefront (1)" → "Homefront". */
 function withoutPartMarker(title: string): string | null {
-    const stripped = title.replace(/\s*(?:\(\d+\)|,?\s+(?:part|teil)\s+\d+)\s*$/i, '');
+    // One digit only: "(2019)" or "(13)" is a year or a number, not a part.
+    const stripped = title.replace(/\s*(?:\([1-9]\)|,?\s+(?:part|teil)\s+[1-9])\s*$/i, '');
     return stripped !== title && stripped.trim().length > 0 ? stripped : null;
 }
 
-/** Leading and inner articles, which file names drop or keep at will. */
-const ARTICLE_RE = /\b(?:the|a|an|der|die|das|ein|eine)\b/g;
-
-/** A normalized title without its articles: "The Manager and the Salesman" → "manager and salesman". */
+/**
+ * A normalized title without the English articles file names drop or keep at
+ * will: "The Manager and the Salesman" → "manager and salesman". "the" goes
+ * anywhere; "a"/"an" only in front, since inside a title they are often content
+ * ("Plan A", "Vitamin A"). German articles stay: "die"/"das" are English words.
+ * Too little left over ("The Gift" → "gift") is no key at all.
+ */
 function articleFreeKey(title: string): string {
-    return normalizeEpisodeTitle(title).replace(ARTICLE_RE, ' ').replace(/\s+/g, ' ').trim();
+    const key = normalizeEpisodeTitle(title)
+        .replace(/^(?:a|an)\s+/, ' ')
+        .replace(/\bthe\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return key.length >= 6 && !unusableForExactMatch(key) ? key : '';
 }
 
 /** Exact aliases are content proof only when they identify a single catalog identity. */
@@ -185,10 +194,11 @@ function exactCatalogMatches(query: string, catalog: TmdbCatalogEpisode[]): Tmdb
     // and the Salesman"). Still exact: every other word must agree, and callers
     // accept only a single catalog identity.
     const key = articleFreeKey(query);
-    if (!key) return [];
-    const articleFree = catalog.filter((entry) =>
-        variantsOf(entry).some((variant) => articleFreeKey(variant) === key),
-    );
+    const articleFree = key
+        ? catalog.filter((entry) =>
+              variantsOf(entry).some((variant) => articleFreeKey(variant) === key),
+          )
+        : [];
     if (articleFree.length > 0 || explicitPart(query) !== null) return articleFree;
     // TMDB marks the halves of a two-parter ("Homefront (1)", "Paradise Lost (2)")
     // where TVDB/Sonarr file names carry the bare title. The bare title still
@@ -198,7 +208,8 @@ function exactCatalogMatches(query: string, catalog: TmdbCatalogEpisode[]): Tmdb
     return catalog.filter((entry) =>
         variantsOf(entry).some((variant) => {
             const base = withoutPartMarker(variant);
-            return base !== null && usable(base) && articleFreeKey(base) === key;
+            if (base === null || !usable(base)) return false;
+            return normalizeEpisodeTitle(base) === title || (!!key && articleFreeKey(base) === key);
         }),
     );
 }
@@ -273,6 +284,11 @@ function expandFilenameEpisodes(first: number, suffix: string): number[] | null 
         }
     }
     return episodes;
+}
+
+/** "S06E17-18" / "S06E17E18": one file the release numbers as several episodes. */
+function isRangeFileName(fileName: string | null): boolean {
+    return /S\d{1,4}E\d{1,4}(?:-E?|E)\d{1,4}/i.test(fileName ?? '');
 }
 
 /** A filename window is a contradiction fence, never content proof. Only
@@ -453,7 +469,11 @@ export function computeReconciliationProposals(
         const exactFilename =
             fileSegments.length === group.episodes.length &&
             fileSegments.length > 0 &&
-            fileSegments.every((segment) => exactCatalogMatches(segment, catalog).length > 0);
+            fileSegments.every(
+                (segment) =>
+                    new Set(exactCatalogMatches(segment, catalog).map((e) => e.tmdbEpisodeId))
+                        .size === 1,
+            );
         if (contentChapters.length === 0 || exactFilename) {
             // Filename segments correspond positionally to the episode rows on the
             // file (segment[i] ↔ episode[i] in episode_number order), exactly like
@@ -505,14 +525,17 @@ export function computeReconciliationProposals(
                 // Its first row is that episode; the rest are its continuation
                 // (findRangeContinuations), so they get no proposal here.
                 const lead =
-                    group.episodes.length > 1 && fileSegments.length === 1
+                    group.episodes.length > 1 &&
+                    fileSegments.length === 1 &&
+                    isRangeFileName(group.fileName) &&
+                    consistentFilenameWindow(group)
                         ? exactCatalogMatches(fileSegments[0], catalog)
                         : [];
                 const leadEntry =
                     new Set(lead.map((e) => e.tmdbEpisodeId)).size === 1 ? lead[0] : null;
                 group.episodes.forEach((ep, idx) => {
                     if (isProtectedEpisode(ep)) {
-                        proposals.push(base(ep, protectedReason(ep), 'filename'));
+                        proposals.push(base(ep, protectedReason(ep)));
                         return;
                     }
                     if (idx !== 0 || !leadEntry) {
@@ -684,7 +707,7 @@ export function findRangeContinuations(
         if (group.episodes.length < 2 || !group.fileName) continue;
         // The chapter or filename matcher already bound this file's later rows itself.
         if (group.episodes.slice(1).some((ep) => matchedByEpisode.has(ep.episodeId))) continue;
-        if (!/S\d{1,4}E\d{1,4}(?:-E?|E)\d{1,4}/i.test(group.fileName)) continue;
+        if (!isRangeFileName(group.fileName)) continue;
         if (!consistentFilenameWindow(group)) continue;
         const segments = extractTitleSegmentsFromFilename(group.fileName);
         if (segments.length !== 1) continue;
@@ -693,12 +716,10 @@ export function findRangeContinuations(
         const lead = exact[0];
         const [first, ...rest] = group.episodes;
         // The first row holds the whole episode already, or is proposed for it.
+        const firstProposal = matchedByEpisode.get(first.episodeId);
+        if (firstProposal && firstProposal.matchedTmdbEpisodeId !== lead.tmdbEpisodeId) continue;
         const leadAlreadyBound = first.tmdbEpisodeId === lead.tmdbEpisodeId;
-        if (
-            !leadAlreadyBound &&
-            matchedByEpisode.get(first.episodeId)?.matchedTmdbEpisodeId !== lead.tmdbEpisodeId
-        )
-            continue;
+        if (!leadAlreadyBound && !firstProposal) continue;
         rest.forEach((ep, index) => {
             const held = ep.tmdbEpisodeId;
             if (!held || held === lead.tmdbEpisodeId || isProtectedEpisode(ep)) return;
@@ -1306,6 +1327,18 @@ export async function applyReconciliation(
             });
             const targetIds = eligible.map((p) => p.matchedTmdbEpisodeId!);
             const appliedIds = new Set(eligible.map((p) => p.episodeId));
+            // Retitled as part k of the lead only when the lead row is, or is now
+            // being bound as, that episode; otherwise it is released like any
+            // positional holder.
+            const retitledContinuation = (id: string): RangeContinuation | undefined => {
+                const candidate = releasableContinuations.has(id)
+                    ? continuations.get(id)
+                    : undefined;
+                return candidate &&
+                    (candidate.leadAlreadyBound || appliedIds.has(candidate.leadEpisodeId))
+                    ? candidate
+                    : undefined;
+            };
             const releasedIds = quarantine?.reviewed
                 ? []
                 : (await getEpisodesHoldingTmdbIds(tx, seriesMediaId, targetIds)).filter(
@@ -1333,6 +1366,17 @@ export async function applyReconciliation(
                 ]);
                 for (const id of merged) components.set(id, merged);
             }
+            // A continuation retitled "<lead> (2)" depends on its lead's binding:
+            // undo them together.
+            for (const id of releasedIds) {
+                const c = retitledContinuation(id);
+                if (!c || !components.has(c.leadEpisodeId)) continue;
+                const merged = new Set([
+                    ...components.get(id)!,
+                    ...components.get(c.leadEpisodeId)!,
+                ]);
+                for (const member of merged) components.set(member, merged);
+            }
             const groupIds = new Map<string, string>();
             for (const members of components.values()) {
                 if (members.size < 2 || groupIds.has([...members][0])) continue;
@@ -1344,17 +1388,7 @@ export async function applyReconciliation(
 
             for (const episodeId of releasedIds) {
                 const prev = undo.get(episodeId)!;
-                const candidate = releasableContinuations.has(episodeId)
-                    ? continuations.get(episodeId)
-                    : undefined;
-                // Retitled as part k of the lead only when the lead row is, or is
-                // now being bound as, that episode; otherwise it is released like
-                // any positional holder.
-                const continuation =
-                    candidate &&
-                    (candidate.leadAlreadyBound || appliedIds.has(candidate.leadEpisodeId))
-                        ? candidate
-                        : undefined;
+                const continuation = retitledContinuation(episodeId);
                 if (continuation) {
                     const retitled = await tx<{ id: string }[]>`
                         UPDATE media_items
