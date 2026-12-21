@@ -91,18 +91,18 @@ export function normalizeGuideTitle(title: string): string {
         .trim();
 }
 
-/** The zone the guide is read in: the server's `TZ`, else Europe/Berlin (never the host default). */
+/** The zone the guide is read in: the server's `TZ`, else UTC (never the host default). */
 function guideZone(timeZone?: string): string {
-    const wanted = timeZone || process.env.TZ || 'Europe/Berlin';
+    const wanted = timeZone || process.env.TZ || 'UTC';
     try {
         new Intl.DateTimeFormat('en-GB', { timeZone: wanted });
         return wanted;
     } catch {
-        return 'Europe/Berlin';
+        return 'UTC';
     }
 }
 
-/** Hour of day (0-23) of an instant in an explicit IANA zone (default: `TZ`, else Europe/Berlin). */
+/** Hour of day (0-23) of an instant in an explicit IANA zone (default: `TZ`, else UTC). */
 export function localHourOf(date: Date, timeZone?: string): number {
     const hour = new Intl.DateTimeFormat('en-GB', {
         hour: '2-digit',

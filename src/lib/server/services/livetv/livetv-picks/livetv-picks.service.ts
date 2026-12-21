@@ -71,14 +71,14 @@ export const HOME_PICKS_LIMIT = 2;
 // Time zone
 // ---------------------------------------------------------------------------
 
-/** The zone habits are read in: the server's `TZ`, else Europe/Berlin (as the guide tools). */
+/** The zone habits are read in: the server's `TZ`, else UTC (as the guide tools). */
 export function picksTimeZone(): string {
-    const wanted = process.env.TZ?.trim() || 'Europe/Berlin';
+    const wanted = process.env.TZ?.trim() || 'UTC';
     try {
         new Intl.DateTimeFormat('en-GB', { timeZone: wanted });
         return wanted;
     } catch {
-        return 'Europe/Berlin';
+        return 'UTC';
     }
 }
 

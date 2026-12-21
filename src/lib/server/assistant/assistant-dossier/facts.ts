@@ -251,12 +251,12 @@ export function emptyDossierFacts(size: AssistantContextSize): DossierFacts {
 /** Zone the hour and weekday buckets are read in (the same rule as personal stats). */
 function appTimezone(): string {
     const candidate = process.env.TZ?.trim();
-    if (!candidate) return 'Europe/Berlin';
+    if (!candidate) return 'UTC';
     try {
         new Intl.DateTimeFormat('en-US', { timeZone: candidate });
         return candidate;
     } catch {
-        return 'Europe/Berlin';
+        return 'UTC';
     }
 }
 

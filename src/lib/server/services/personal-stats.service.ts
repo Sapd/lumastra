@@ -100,7 +100,7 @@ function finishedSession(sql: postgres.Sql, alias?: string): postgres.Fragment {
  * App display timezone for hour/day-of-week bucketing.
  *
  * `session_start_time` is `timestamptz` and prod Postgres runs in UTC, but the
- * audience is Europe/Berlin. Without an explicit `AT TIME ZONE`, all
+ * audience lives in a local zone (TZ). Without an explicit `AT TIME ZONE`, all
  * hour/day-of-week derivations (peak hours, night-owl window, weekend score)
  * are skewed by the UTC offset. We bucket in this single fixed zone so every
  * call site agrees. Overridable via the standard `TZ` env var.
@@ -108,17 +108,18 @@ function finishedSession(sql: postgres.Sql, alias?: string): postgres.Fragment {
  * The value is validated against the runtime's IANA database at module load — an
  * unrecognized `TZ` (typo / non-IANA value the OS tolerates) would otherwise make
  * Postgres throw `time zone "…" not recognized` at query time and 500 every
- * timezone-bucketed stat. On an invalid value we fall back to Europe/Berlin.
+ * timezone-bucketed stat. On a missing or invalid value we fall back to UTC
+ * (set TZ for local hours).
  */
 function resolveAppTimezone(): string {
     const candidate = process.env.TZ && process.env.TZ.trim() !== '' ? process.env.TZ.trim() : null;
-    if (!candidate) return 'Europe/Berlin';
+    if (!candidate) return 'UTC';
     try {
         // Throws RangeError for an unknown IANA zone name.
         new Intl.DateTimeFormat('en-US', { timeZone: candidate });
         return candidate;
     } catch {
-        return 'Europe/Berlin';
+        return 'UTC';
     }
 }
 /** One candidate for a month of the year-in-review journey (see getYearJourneyCandidates). */

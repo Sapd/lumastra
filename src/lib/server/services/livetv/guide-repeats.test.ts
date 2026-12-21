@@ -84,16 +84,16 @@ describe('isMatchShapedTitle', () => {
 });
 
 describe('localHourOf', () => {
-    it('uses an explicit zone: TZ, else Europe/Berlin', () => {
+    it('uses an explicit zone: TZ, else UTC', () => {
         const instant = new Date(Date.UTC(2026, 11, 18, 3, 0));
         const saved = process.env.TZ;
         try {
             delete process.env.TZ;
-            expect(localHourOf(instant)).toBe(4);
+            expect(localHourOf(instant)).toBe(3);
             process.env.TZ = 'America/New_York';
             expect(localHourOf(instant)).toBe(22);
             process.env.TZ = 'Not/AZone';
-            expect(localHourOf(instant)).toBe(4);
+            expect(localHourOf(instant)).toBe(3);
         } finally {
             if (saved === undefined) delete process.env.TZ;
             else process.env.TZ = saved;

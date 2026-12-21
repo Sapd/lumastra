@@ -92,7 +92,7 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
  * App display timezone for hour/day-of-week bucketing (B2).
  *
  * `watch_history.session_start_time` is `timestamptz` and prod Postgres runs in
- * UTC, but the audience is Europe/Berlin. Without an explicit `AT TIME ZONE`,
+ * UTC, but the audience lives in a local zone (TZ). Without an explicit `AT TIME ZONE`,
  * all hour/day-of-week derivations (the "when do people watch" charts) skew by
  * the UTC offset (1-2h, and near-midnight sessions land on the wrong day).
  *
@@ -102,18 +102,18 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
  * `src/lib/server/services/personal-stats.service.ts` (module-local there). The
  * logic is duplicated here intentionally — that constant is not exported and the
  * editable surface for this change is the query module — but the resolution
- * (TZ env var, validated against the IANA database, default Europe/Berlin) is
+ * (TZ env var, validated against the IANA database, default UTC) is
  * kept byte-identical so the two surfaces stay in lockstep.
  */
 function resolveAppTimezone(): string {
     const candidate = process.env.TZ && process.env.TZ.trim() !== '' ? process.env.TZ.trim() : null;
-    if (!candidate) return 'Europe/Berlin';
+    if (!candidate) return 'UTC';
     try {
         // Throws RangeError for an unknown IANA zone name.
         new Intl.DateTimeFormat('en-US', { timeZone: candidate });
         return candidate;
     } catch {
-        return 'Europe/Berlin';
+        return 'UTC';
     }
 }
 const APP_TIMEZONE = resolveAppTimezone();

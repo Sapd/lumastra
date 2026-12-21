@@ -28,7 +28,12 @@ import { toUserId, type UserId } from '$lib/shared/user-id.js';
 
 let sql: postgres.Sql;
 
-const { mockGetTestSql } = vi.hoisted(() => ({ mockGetTestSql: vi.fn() }));
+// The stats zone is read from TZ at module load (UTC when unset); the fixtures
+// below are written in Berlin wall time, so pin it before the service loads.
+const { mockGetTestSql } = vi.hoisted(() => {
+    process.env.TZ = 'Europe/Berlin';
+    return { mockGetTestSql: vi.fn() };
+});
 
 vi.mock('../database/connection.js', async (importActual) => {
     const actual = await importActual<typeof import('../database/connection.js')>();
