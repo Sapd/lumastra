@@ -81,8 +81,10 @@ export interface EpisodeWalkOptions {
     /** User-facing walks hide retained metadata-only episodes before pagination. */
     availableOnly?: boolean;
     /**
-     * For user-facing walks that include episodes without a file: drops dismissed rows and
-     * episodes of a season the caller may not see (a fileless episode has no library of its own).
+     * For user-facing walks that include episodes without a file. Losing its file also marks
+     * an episode dismissed, so a dismissed row is dropped only when it has no provider id (a
+     * rejected or leftover file). Drops episodes of a season the caller may not see, because a
+     * fileless episode has no library of its own.
      */
     includeUnavailable?: boolean;
     limit?: number;
@@ -216,7 +218,7 @@ export async function getSeriesEpisodesWithWatchState(
         WHERE ${seriesFilter}
           AND ep.media_type = 'episode' AND ep.status = 'active'
           ${options.availableOnly ? sql`AND ${isAvailableExpr(sql, sql`ep.id`)} AND ep.is_dismissed = false` : sql``}
-          ${options.includeUnavailable ? sql`AND ep.is_dismissed = false` : sql``}
+          ${options.includeUnavailable ? sql`AND (ep.is_dismissed = false OR EXISTS (SELECT 1 FROM external_ids known WHERE known.media_id = ep.id))` : sql``}
           ${options.includeUnavailable && options.access ? buildLibraryAccessFilter(sql, options.access.library, 'season') : sql``}
           ${options.physicalSeasonId ? sql`AND season.id = ${options.physicalSeasonId}::uuid` : options.physical ? sql`` : buildUnmappedEpisodeFilterFragment(sql)}
           ${options.specials === 'exclude' ? sql`AND COALESCE(eo.order_season_number, ep.season_number) != 0` : sql``}

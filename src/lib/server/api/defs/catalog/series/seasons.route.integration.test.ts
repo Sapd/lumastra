@@ -222,13 +222,17 @@ describe.runIf(RUN)('GET /series/{id}/seasons (route-level, C8, both mounts)', (
         const upcomingSeasonId = randomUUID();
         const upcomingId = randomUUID();
         const dismissedId = randomUUID();
+        const removedId = randomUUID();
         const deniedFilelessId = randomUUID();
         await sql`INSERT INTO media_items (id, title, media_type, parent_id, status, season_number) VALUES (${upcomingSeasonId}::uuid, 'Season 3', 'season', ${seriesId}::uuid, 'active', 3)`;
         await sql`INSERT INTO media_items (id, title, media_type, parent_id, status, season_number, episode_number, is_dismissed) VALUES
             (${upcomingId}::uuid, 'Upcoming', 'episode', ${upcomingSeasonId}::uuid, 'active', 3, 1, false),
-            (${dismissedId}::uuid, 'Dismissed', 'episode', ${upcomingSeasonId}::uuid, 'active', 3, 2, true),
+            (${dismissedId}::uuid, 'Leftover.S03E02.mkv', 'episode', ${upcomingSeasonId}::uuid, 'active', 3, 2, true),
+            (${removedId}::uuid, 'File removed', 'episode', ${upcomingSeasonId}::uuid, 'active', 3, 3, true),
             (${deniedFilelessId}::uuid, 'Denied fileless', 'episode', ${season2Id}::uuid, 'active', 2, 2, false)`;
         try {
+            // Losing its file also dismisses an episode; the provider id tells it from a leftover.
+            await sql`INSERT INTO external_ids (media_id, provider, external_id, media_type) VALUES (${removedId}::uuid, 'imdb', ${`tt${Date.now()}`}, 'episode')`;
             const { GET: getSeasons } =
                 await import('../../../../../../routes/api/series/[id]/seasons/+server.js');
             const { GET: getEpisodes } =
@@ -253,19 +257,19 @@ describe.runIf(RUN)('GET /series/{id}/seasons (route-level, C8, both mounts)', (
                 items: (SeasonNodeDto & { episodeCount: number; episodes: { href: string } })[];
             };
             expect(body.items.map((s) => s.id)).toEqual([season1Id, upcomingSeasonId]);
-            expect(body.items[1].episodeCount).toBe(1);
+            expect(body.items[1].episodeCount).toBe(2);
             expect(body.items[1].episodes.href).toContain('season=3&availability=all');
 
             expect(await ids(await getEpisodes(event('episodes', '?season=3')))).toEqual([]);
             expect(
                 await ids(await getEpisodes(event('episodes', '?season=3&availability=all'))),
-            ).toEqual([upcomingId]);
+            ).toEqual([upcomingId, removedId]);
             // The fileless episode carries no library itself; its season is denied.
             expect(
                 await ids(await getEpisodes(event('episodes', '?season=2&availability=all'))),
             ).toEqual([]);
         } finally {
-            await sql`DELETE FROM media_items WHERE id = ANY(${[upcomingId, dismissedId, deniedFilelessId]}::uuid[])`;
+            await sql`DELETE FROM media_items WHERE id = ANY(${[upcomingId, dismissedId, removedId, deniedFilelessId]}::uuid[])`;
             await sql`DELETE FROM media_items WHERE id = ${upcomingSeasonId}::uuid`;
             await cleanup();
         }
