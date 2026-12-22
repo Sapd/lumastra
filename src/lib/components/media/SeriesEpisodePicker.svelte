@@ -466,15 +466,25 @@
             if (token !== seriesLoadToken) return;
             if (!fetchError && responseData) {
                 const listed = responseData.items.map((s) => toSeason(s));
-                // The list leaves out seasons without files. When the caller asked for
-                // exactly such a season (a calendar entry of a new season), add that one.
+                // The list leaves out seasons without files. When nothing of the series is
+                // on the server, offer all of its seasons. Otherwise add only the season the
+                // caller asked for (a calendar entry of a new season).
                 if (
-                    targetSeasonNum !== undefined &&
-                    !listed.some((s) => s.seasonNumber === targetSeasonNum)
+                    !playlistMode &&
+                    (listed.length === 0 ||
+                        (targetSeasonNum !== undefined &&
+                            !listed.some((s) => s.seasonNumber === targetSeasonNum)))
                 ) {
-                    const upcoming = await loadSeasonWithoutFiles(seriesId, targetSeasonNum);
+                    const { data: all } = await contentApi.getSeriesSeasons(seriesId, {
+                        availability: 'all',
+                    });
                     if (token !== seriesLoadToken) return;
-                    if (upcoming) listed.push(upcoming);
+                    const nothingListed = listed.length === 0;
+                    for (const s of all?.items ?? []) {
+                        if (nothingListed || s.seasonNumber === targetSeasonNum) {
+                            listed.push(toSeason(s, true));
+                        }
+                    }
                 }
                 seasons = listed;
                 // Specials (season 0) sort last — regular seasons stay in
@@ -582,16 +592,6 @@
             href: s.href,
             withoutFiles,
         };
-    }
-
-    /** A season the normal list leaves out because none of its episodes has a file. */
-    async function loadSeasonWithoutFiles(
-        seriesId: string,
-        seasonNum: number,
-    ): Promise<Season | null> {
-        const { data } = await contentApi.getSeriesSeasons(seriesId, { availability: 'all' });
-        const season = data?.items.find((s) => s.seasonNumber === seasonNum);
-        return season ? toSeason(season, true) : null;
     }
 
     async function loadSeasonEpisodes(season: Season | null): Promise<void> {

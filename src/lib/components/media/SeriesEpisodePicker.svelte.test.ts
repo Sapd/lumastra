@@ -1183,24 +1183,23 @@ describe('SeriesEpisodePicker opened for a season without files', () => {
         images: {},
     });
 
-    function mockApi(allSeasons: number[]) {
+    function mockApi(allSeasons: number[], listed: number[] = [1]) {
         getSeriesSeasons.mockReset().mockImplementation(async (_id, options) => ({
             data: {
                 items:
                     options?.availability === 'all'
                         ? allSeasons.map((n) => season(n, '&availability=all'))
-                        : [season(1)],
+                        : listed.map((n) => season(n)),
             },
             error: null,
         }));
         getSeriesEpisodes.mockReset().mockImplementation(async (_id, n, options) => ({
             data: {
-                items:
-                    n === 1
-                        ? [episode(1, true)]
-                        : options?.href?.includes('availability=all')
-                          ? [episode(n, false)]
-                          : [],
+                items: listed.includes(n)
+                    ? [episode(n, true)]
+                    : options?.href?.includes('availability=all')
+                      ? [episode(n, false)]
+                      : [],
             },
             error: null,
         }));
@@ -1239,6 +1238,32 @@ describe('SeriesEpisodePicker opened for a season without files', () => {
         await fireEvent.click(still);
         expect(onselectEpisode).not.toHaveBeenCalled();
         expect(onshowEpisodeDetails).toHaveBeenCalledOnce();
+    });
+
+    test('offers every season when nothing of the series is on the server', async () => {
+        mockApi([1, 2, 3], []);
+        open(3);
+        await screen.findByText('Upcoming S3');
+        await fireEvent.click(screen.getByText('Season 3'));
+        expect(screen.getAllByRole('option')).toHaveLength(3);
+        await fireEvent.click(screen.getByText('Season 1'));
+        await screen.findByText('Upcoming S1');
+        expect(screen.queryByText('Upcoming S3')).toBeNull();
+    });
+
+    test('offers every season of such a series without an explicit season too', async () => {
+        mockApi([1, 2], []);
+        open(undefined);
+        await screen.findByText('Upcoming S1');
+        await fireEvent.click(screen.getByText('Season 1'));
+        expect(screen.getAllByRole('option')).toHaveLength(2);
+    });
+
+    test('playlist mode does not offer seasons without files', async () => {
+        mockApi([1, 2], []);
+        open(undefined, { playlistMode: true });
+        await screen.findByText(m.episode_picker_no_episodes());
+        expect(getSeriesSeasons).toHaveBeenCalledTimes(1);
     });
 
     test('falls back to the last listed season when the season does not exist', async () => {
