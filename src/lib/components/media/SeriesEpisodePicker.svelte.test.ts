@@ -1279,3 +1279,82 @@ describe('SeriesEpisodePicker opened for a season without files', () => {
         expect(getSeriesSeasons).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('SeriesEpisodePicker opened for a missing episode of a partly available season', () => {
+    afterEach(() => cleanup());
+
+    const row = (n: number, hasFile: boolean) => ({
+        id: `ep-${n}`,
+        title: `Episode ${n} ${hasFile ? 'here' : 'gone'}`,
+        context: { seasonNumber: 2, episodeNumber: n, airDate: '2099-12-15T00:00:00.000Z' },
+        availability: { isAvailable: hasFile, hasFile, canRequest: false },
+        images: {},
+    });
+
+    function open(initialEpisode: number | undefined, props = {}) {
+        getSeriesSeasons.mockReset().mockResolvedValue({
+            data: {
+                items: [
+                    {
+                        id: 'season-2',
+                        title: 'Season 2',
+                        seasonNumber: 2,
+                        episodeCount: 2,
+                        watchedCount: 0,
+                        images: {},
+                        episodes: { href: '/api/series/series-1/episodes?season=2' },
+                    },
+                ],
+            },
+            error: null,
+        });
+        getSeriesEpisodes.mockReset().mockImplementation(async (_id, _season, options) => ({
+            data: {
+                items:
+                    options?.availability === 'all'
+                        ? [row(2, false), row(3, true), row(4, true), row(7, false)]
+                        : [
+                              row(3, true),
+                              {
+                                  ...row(4, true),
+                                  context: { ...row(4, true).context, endEpisodeNumber: 5 },
+                              },
+                          ],
+            },
+            error: null,
+        }));
+        return render(SeriesEpisodePicker, {
+            series: { seriesId: 'series-1', name: 'Harbor Radio' },
+            inline: true,
+            initialSeason: 2,
+            initialEpisode,
+            ...props,
+        });
+    }
+
+    test('lists the whole season with the requested episode', async () => {
+        open(7);
+        await screen.findByText('Episode 7 gone');
+        expect(screen.getByText('Episode 2 gone')).toBeTruthy();
+        expect(screen.getByText('Episode 3 here')).toBeTruthy();
+        expect(document.querySelector('.episode-initial[data-episode="7"]')).toBeTruthy();
+    });
+
+    test.each([
+        ['an available episode', 3, {}],
+        ['an episode inside a combined file', 5, {}],
+        ['no episode', undefined, {}],
+        ['playlist mode', 7, { playlistMode: true }],
+    ])('keeps the normal list for %s', async (_name, episode, props) => {
+        open(episode, props);
+        await screen.findByText('Episode 3 here');
+        expect(screen.queryByText('Episode 7 gone')).toBeNull();
+        expect(getSeriesEpisodes).toHaveBeenCalledTimes(1);
+    });
+
+    test('keeps the normal list when the requested episode does not exist', async () => {
+        open(99);
+        await screen.findByText('Episode 3 here');
+        expect(screen.queryByText('Episode 7 gone')).toBeNull();
+    });
+});

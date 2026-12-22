@@ -541,7 +541,10 @@
                 ) {
                     // Prefetch targeted exactly the season we selected — apply it,
                     // saving the second serial RTT.
-                    await fetchAndApplyEpisodes(episodesPrefetch, targetSeasonNum);
+                    await fetchAndApplyEpisodes(
+                        withRequestedEpisode(episodesPrefetch, seriesId, targetSeasonNum),
+                        targetSeasonNum,
+                    );
                 } else if (seasons.length > 0) {
                     // Target season wasn't in the list: we fell back to a different
                     // season, or added it without files (its own link lists those
@@ -571,6 +574,34 @@
             loadError = 'Could not load season data';
             await loadSeasonEpisodes(null);
         }
+    }
+
+    /**
+     * The normal list leaves out episodes without a file. When the caller asked for exactly
+     * such an episode (a calendar entry), return the whole season so the episode is there.
+     */
+    async function withRequestedEpisode(
+        request: ReturnType<typeof contentApi.getSeriesEpisodes>,
+        seriesId: string,
+        seasonNum: number,
+    ): ReturnType<typeof contentApi.getSeriesEpisodes> {
+        const wanted = initialEpisode;
+        const listed = await request;
+        if (playlistMode || wanted === undefined || wanted === null || !listed.data) return listed;
+        const includesWanted = (result: typeof listed): boolean =>
+            !!result.data?.items.some(({ context }) => {
+                const first = context?.episodeNumber;
+                if (first === undefined || first === null) return false;
+                return (
+                    first <= Number(wanted) &&
+                    Number(wanted) <= (context?.endEpisodeNumber ?? first)
+                );
+            });
+        if (includesWanted(listed)) return listed;
+        const all = await contentApi.getSeriesEpisodes(seriesId, seasonNum, {
+            availability: 'all',
+        });
+        return includesWanted(all) ? all : listed;
     }
 
     type SeasonsResponse = NonNullable<

@@ -223,13 +223,24 @@ export function getSeriesSeasons(
 export async function getSeriesEpisodes(
     seriesId: string,
     season: number,
-    options?: { limit?: number; href?: string; signal?: AbortSignal },
+    options?: {
+        limit?: number;
+        href?: string;
+        signal?: AbortSignal;
+        /** `all` also lists episodes without a file. */
+        availability?: 'all';
+    },
 ) {
     const endpoint = options?.href ?? `/api/series/${encodeURIComponent(seriesId)}/episodes`;
     const limit = Math.min(100, Math.max(1, options?.limit ?? 100));
     const load = (offset: number) =>
         apiGet(endpoint, EpisodesCollectionResponseSchema, {
-            params: { ...(options?.href ? {} : { season }), limit, offset },
+            params: {
+                ...(options?.href ? {} : { season }),
+                ...(options?.availability ? { availability: options.availability } : {}),
+                limit,
+                offset,
+            },
             ...(options?.signal ? { signal: options.signal } : {}),
         });
     const first = await load(0);
