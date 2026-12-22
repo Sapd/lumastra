@@ -343,6 +343,12 @@
         padding: 0.25rem 0.25rem 0.75rem;
         scroll-snap-type: x proximity;
     }
+    /* Snapping fights the wheel; see .smooth-scroll in global-components.css. */
+    @media (hover: hover) and (pointer: fine) {
+        .mix-rail {
+            scroll-snap-type: none;
+        }
+    }
     .rail-item,
     .skeleton {
         flex: 0 0 10.5rem;

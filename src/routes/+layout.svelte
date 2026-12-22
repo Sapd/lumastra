@@ -64,6 +64,7 @@
     import { isMinPlayerVisible, musicPlayerStore } from '$lib/stores/music-player.store';
     import { isMusicBottomNavRoute } from '$lib/utils/music-bottom-nav';
     import { debounce } from '$lib/utils/debounce';
+    import { enableRowWheelScroll } from '$lib/utils/horizontal-wheel';
     import { watchStateSSE } from '$lib/services/sse/watch-state-sse';
     import { notificationDrawerOpen } from '$lib/stores/notification-drawer.js';
     import { notificationInbox } from '$lib/stores/notification-inbox.js';
@@ -286,6 +287,7 @@
         checkMobile();
         const debouncedCheckMobile = debounce(checkMobile, 150);
         window.addEventListener('resize', debouncedCheckMobile);
+        const disableRowWheelScroll = enableRowWheelScroll();
 
         // Start authentication monitoring — but NOT on the standalone auth /
         // onboarding pages. Those are intentionally reachable while
@@ -379,6 +381,7 @@
             stopDesktopNotificationsListener?.();
             stopPlayerLoader?.();
             window.removeEventListener('resize', debouncedCheckMobile);
+            disableRowWheelScroll();
             document.removeEventListener('visibilitychange', checkVersionOnVisible);
             cleanup();
         };

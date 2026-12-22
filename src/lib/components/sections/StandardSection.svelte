@@ -1329,9 +1329,9 @@
     }
 
     /* Horizontal scroll-snap for carousels: cards settle on a clean left edge
-       when scrolled (mouse, touch, or keyboard Arrow/Home/End). proximity (not
-       mandatory) keeps free-scroll/drag from feeling sticky. A visible focus
-       ring marks the scroller as a focusable group for keyboard users. */
+       when flicked by touch; global-components.css turns snapping off for
+       mouse/trackpad, where it fights the wheel. A visible focus ring marks
+       the scroller as a focusable group for keyboard users. */
     .carousel-scroll {
         scroll-snap-type: x proximity;
         scroll-padding-left: 0.25rem;

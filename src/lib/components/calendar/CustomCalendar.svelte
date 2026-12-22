@@ -2182,6 +2182,13 @@
         }
     }
 
+    /* Snapping fights the wheel; see .smooth-scroll in global-components.css. */
+    @media (max-width: 1200px) and (hover: hover) and (pointer: fine) {
+        .calendar-week-rail {
+            scroll-snap-type: none;
+        }
+    }
+
     /* Phone portrait layout: seven day rows, with wrapping poster icons. */
     @media (max-width: 640px) {
         .calendar-week-rail,

@@ -27,6 +27,11 @@
     import { isSeries, isEpisode, isAudiobook } from '$lib/shared/media-types';
     import { toMovieOrSeries } from '$lib/shared/media-type-domain';
     import { prefetchSimilar } from '$lib/utils/similar-prefetch';
+    import {
+        isHorizontalWheel,
+        isRowWheelScrolling,
+        scrollRowByWheel,
+    } from '$lib/utils/horizontal-wheel';
     import { computePosition, autoUpdate, offset, shift, flip } from '@floating-ui/dom';
     import type { UniversalMediaItem } from '$lib/types/server-driven-ui';
     import { imageFromIds } from '$lib/utils/image-utils';
@@ -465,16 +470,22 @@
         clearTimeout(showTimeout);
         clearTimeout(hideTimeout);
 
-        if (delay <= 0) {
+        // Cards sliding past a resting pointer must not flash their popups; the
+        // one the row comes to rest on still opens.
+        const rowMoving = isRowWheelScrolling();
+        if (delay <= 0 && !rowMoving) {
             showPopup();
             return;
         }
 
-        showTimeout = setTimeout(() => {
-            if (isHovering) {
-                showPopup();
-            }
-        }, delay);
+        showTimeout = setTimeout(
+            () => {
+                if (!isHovering) return;
+                if (isRowWheelScrolling()) handlePlayButtonEnter();
+                else showPopup();
+            },
+            rowMoving ? Math.max(delay, 250) : delay,
+        );
     }
 
     function handlePlayButtonLeave() {
@@ -681,7 +692,7 @@
         content.addEventListener('mouseenter', handlePopupMouseEnter);
         content.addEventListener('mouseleave', handlePopupMouseLeave);
         content.addEventListener('mousemove', handlePopupMouseMove);
-        content.addEventListener('wheel', handlePopupWheel, { passive: true });
+        content.addEventListener('wheel', handlePopupWheel, { passive: false });
         content.addEventListener('contextmenu', handlePopupContextMenu);
         content.addEventListener('focusin', () => clearTimeout(hideTimeout));
         content.addEventListener('focusout', schedulePopupHide);
@@ -740,6 +751,14 @@
 
     function handlePopupWheel(event: Event) {
         const wheelEvent = event as WheelEvent;
+        // The popup covers its card but lives in a body portal, so a sideways
+        // scroll has to be handed to the card's row explicitly.
+        if (isHorizontalWheel(wheelEvent) && scrollRowByWheel(wheelEvent, triggerElement ?? null)) {
+            // The card is moving away from under the popup.
+            isHovering = false;
+            hidePopup();
+            return;
+        }
         const scrollContainer = document.querySelector('.main-content');
         if (scrollContainer) {
             scrollContainer.scrollBy({

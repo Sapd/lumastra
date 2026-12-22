@@ -748,3 +748,39 @@ describe('Continue Watching episode context menus', () => {
         expect(labels).not.toContain(unwatchedLabel);
     });
 });
+
+// Last in the file: the wheel gesture briefly holds back popups module-wide.
+describe('MediaHoverCard — sideways scrolling over the popup', () => {
+    afterEach(() => cleanup());
+
+    test('scrolls the card row and closes the popup', async () => {
+        const row = document.createElement('div');
+        row.style.overflowX = 'auto';
+        Object.defineProperty(row, 'clientWidth', { value: 300 });
+        Object.defineProperty(row, 'scrollWidth', { value: 1000 });
+        const scrollBy = vi.fn();
+        row.scrollBy = scrollBy as unknown as typeof row.scrollBy;
+        document.body.append(row);
+        render(MediaHoverCard, {
+            target: row,
+            props: { item: episodeItem, children: cardSnippet, delay: 0 },
+        });
+        await hover();
+        const popup = document.querySelector('.popup-content');
+        if (!popup) throw new Error('popup not rendered');
+
+        await fireEvent.wheel(popup, { deltaX: 0, deltaY: 40 });
+        expect(scrollBy).not.toHaveBeenCalled();
+        await fireEvent.wheel(popup, { deltaX: 40, deltaY: 0 });
+        expect(scrollBy).toHaveBeenCalledWith({ left: 40, behavior: 'instant' });
+        expect(document.querySelector('.popup-content')).toBeNull();
+
+        // No popup while the row moves; it opens once the row has come to rest.
+        const card = document.querySelector('[data-play-button]')!;
+        await fireEvent.mouseOut(card);
+        await hover();
+        expect(document.querySelector('.popup-content')).toBeNull();
+        await waitFor(() => expect(document.querySelector('.popup-content')).not.toBeNull());
+        row.remove();
+    });
+});

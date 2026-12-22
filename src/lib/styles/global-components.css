@@ -98,6 +98,15 @@
     cursor: grabbing;
 }
 
+/* Snapping suits touch flicks. With a wheel or trackpad it pulls every small
+ * step back to the card it came from, so slow scrolling never leaves the spot. */
+@media (hover: hover) and (pointer: fine) {
+    .smooth-scroll,
+    .snap-x {
+        scroll-snap-type: none !important;
+    }
+}
+
 .smooth-scroll::-webkit-scrollbar {
     height: 8px;
     width: 8px;

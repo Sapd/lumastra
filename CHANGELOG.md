@@ -27,6 +27,9 @@ Live TV proxy: no update needed
 
 ### Fixed
 
+- Rows of cards scroll sideways reliably with a mouse or trackpad. Before, a row stopped as soon
+  as a card's hover preview opened, and slow scrolling jumped back to the same card. Alt + mouse
+  wheel now scrolls the row under the pointer, like Shift.
 - Clicking an upcoming episode in the calendar opens its season even when none of that season's
   episodes is on the server yet. Before, the series opened on another season. For a series with
   nothing on the server you can switch between all its seasons. A missing episode of a partly
