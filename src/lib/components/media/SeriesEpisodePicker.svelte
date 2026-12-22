@@ -536,6 +536,7 @@
 
                 if (
                     episodesPrefetch &&
+                    targetSeasonNum !== undefined &&
                     selectedSeasonNum === targetSeasonNum &&
                     !selectedSeason?.withoutFiles
                 ) {
