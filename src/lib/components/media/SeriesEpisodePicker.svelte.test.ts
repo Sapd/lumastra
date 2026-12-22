@@ -678,6 +678,7 @@ describe('SeriesEpisodePicker hover panel', () => {
                         id: 'ep-1',
                         title: 'Pilot',
                         overview: 'First episode overview.',
+                        availability: { isAvailable: true, hasFile: true, canRequest: false },
                         context: { seasonNumber: 1, episodeNumber: 1 },
                         progress: {
                             finished: false,
@@ -1159,5 +1160,97 @@ describe('SeriesEpisodePicker season dropdown scroll position', () => {
         } finally {
             restoreGeometry();
         }
+    });
+});
+
+describe('SeriesEpisodePicker opened for a season without files', () => {
+    afterEach(() => cleanup());
+
+    const season = (n: number, query = '') => ({
+        id: `season-${n}`,
+        title: `Season ${n}`,
+        seasonNumber: n,
+        episodeCount: 1,
+        watchedCount: 0,
+        images: {},
+        episodes: { href: `/api/series/series-1/episodes?season=${n}${query}` },
+    });
+    const episode = (n: number, hasFile: boolean) => ({
+        id: `ep-${n}`,
+        title: hasFile ? `Playable S${n}` : `Upcoming S${n}`,
+        context: { seasonNumber: n, episodeNumber: 5, airDate: '2099-12-15T00:00:00.000Z' },
+        availability: { isAvailable: hasFile, hasFile, canRequest: false },
+        images: {},
+    });
+
+    function mockApi(allSeasons: number[]) {
+        getSeriesSeasons.mockReset().mockImplementation(async (_id, options) => ({
+            data: {
+                items:
+                    options?.availability === 'all'
+                        ? allSeasons.map((n) => season(n, '&availability=all'))
+                        : [season(1)],
+            },
+            error: null,
+        }));
+        getSeriesEpisodes.mockReset().mockImplementation(async (_id, n, options) => ({
+            data: {
+                items:
+                    n === 1
+                        ? [episode(1, true)]
+                        : options?.href?.includes('availability=all')
+                          ? [episode(n, false)]
+                          : [],
+            },
+            error: null,
+        }));
+    }
+
+    function open(initialSeason: number | undefined, callbacks = {}) {
+        return render(SeriesEpisodePicker, {
+            series: { seriesId: 'series-1', name: 'Harbor Radio' },
+            inline: true,
+            initialSeason,
+            initialEpisode: initialSeason === undefined ? undefined : 5,
+            ...callbacks,
+        });
+    }
+
+    test('shows that season and its upcoming episodes, not season 1', async () => {
+        mockApi([1, 2, 3]);
+        open(2);
+        await screen.findByText('Upcoming S2');
+        expect(screen.getByText('Season 2')).toBeTruthy();
+        expect(screen.getByText(m.episode_picker_unreleased_badge())).toBeTruthy();
+        expect(screen.queryByText('Playable S1')).toBeNull();
+
+        // Other seasons without files stay hidden.
+        await fireEvent.click(screen.getByText('Season 2'));
+        expect(screen.getAllByRole('option')).toHaveLength(2);
+    });
+
+    test('clicking the still of an episode without a file opens its details, not the player', async () => {
+        mockApi([1, 2]);
+        const onselectEpisode = vi.fn();
+        const onshowEpisodeDetails = vi.fn();
+        open(2, { onselectEpisode, onshowEpisodeDetails });
+        await screen.findByText('Upcoming S2');
+        const still = document.querySelector<HTMLButtonElement>('.episode-item button')!;
+        await fireEvent.click(still);
+        expect(onselectEpisode).not.toHaveBeenCalled();
+        expect(onshowEpisodeDetails).toHaveBeenCalledOnce();
+    });
+
+    test('falls back to the last listed season when the season does not exist', async () => {
+        mockApi([1]);
+        open(7);
+        await screen.findByText('Playable S1');
+    });
+
+    test('does not ask for hidden seasons without an explicit season', async () => {
+        mockApi([1, 2]);
+        open(undefined);
+        await screen.findByText('Playable S1');
+        expect(getSeriesSeasons).toHaveBeenCalledTimes(1);
     });
 });

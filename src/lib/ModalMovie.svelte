@@ -106,6 +106,7 @@
         imageTag?: string;
         runTimeTicks?: number;
         played?: boolean;
+        hasFile?: boolean;
         externalIds?: Record<string, string | undefined>;
     };
 
@@ -1363,12 +1364,8 @@
                 // enriched one in mergeModalValue, so a minutes value here made
                 // every sub-hour episode render as "00m".
                 duration: runTimeTicksToSeconds(episode.runTimeTicks),
-                // Intentional: `episode` always comes from the split-episode
-                // picker, which lists episodes fetched from the library for
-                // this series (fetchEpisodes -> getSeriesEpisodes) — every
-                // entry here is a real, locally
-                // playable file, so it's always available.
-                isAvailable: true,
+                // The picker can also list episodes without a file (an upcoming season).
+                isAvailable: episode.hasFile !== false,
             },
             episodeImageUrl,
             // In-modal episode details click — open as sub-modal on top of
@@ -1944,8 +1941,9 @@
                                             aria-controls="movie-chapters"
                                             onclick={() =>
                                                 (movieChaptersExpanded = !movieChaptersExpanded)}>
-                                            <span
-                                                >{m.media_files_chapters_title()} ({movieChapters.length})</span>
+                                            <span>
+                                                {m.media_files_chapters_title()} ({movieChapters.length})
+                                            </span>
                                             <Icon
                                                 src={movieChaptersExpanded
                                                     ? ChevronUp

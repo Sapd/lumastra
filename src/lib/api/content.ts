@@ -205,12 +205,18 @@ export function searchSeries(name: string) {
     });
 }
 
-export function getSeriesSeasons(seriesId: string, options?: { signal?: AbortSignal }) {
-    return apiGet(
-        `/api/series/${seriesId}/seasons`,
-        SeasonsCollectionResponseSchema,
-        options?.signal ? { signal: options.signal } : undefined,
-    );
+export function getSeriesSeasons(
+    seriesId: string,
+    options?: {
+        signal?: AbortSignal;
+        /** `all` also lists seasons whose episodes have no file yet. */
+        availability?: 'all';
+    },
+) {
+    return apiGet(`/api/series/${seriesId}/seasons`, SeasonsCollectionResponseSchema, {
+        ...(options?.signal ? { signal: options.signal } : {}),
+        ...(options?.availability ? { params: { availability: options.availability } } : {}),
+    });
 }
 
 /** Fetch the complete season, following the server's episode link when supplied. */

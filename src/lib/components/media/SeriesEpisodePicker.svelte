@@ -82,6 +82,8 @@
         imageTag?: string;
         episodesHref?: string;
         href?: string;
+        /** Added on request although no episode has a file yet. */
+        withoutFiles?: boolean;
     }
 
     interface Episode {
@@ -463,19 +465,18 @@
                 await contentApi.getSeriesSeasons(seriesId);
             if (token !== seriesLoadToken) return;
             if (!fetchError && responseData) {
-                seasons = responseData.items.map((s) => ({
-                    Id: s.id,
-                    id: s.id,
-                    Name: s.title,
-                    name: s.title,
-                    IndexNumber: s.seasonNumber,
-                    seasonNumber: s.seasonNumber,
-                    episodeCount: s.episodeCount || 0,
-                    watchedCount: s.watchedCount || 0,
-                    imageTag: pickVariant(s.images?.poster, 'thumb'),
-                    episodesHref: s.episodes.href,
-                    href: s.href,
-                }));
+                const listed = responseData.items.map((s) => toSeason(s));
+                // The list leaves out seasons without files. When the caller asked for
+                // exactly such a season (a calendar entry of a new season), add that one.
+                if (
+                    targetSeasonNum !== undefined &&
+                    !listed.some((s) => s.seasonNumber === targetSeasonNum)
+                ) {
+                    const upcoming = await loadSeasonWithoutFiles(seriesId, targetSeasonNum);
+                    if (token !== seriesLoadToken) return;
+                    if (upcoming) listed.push(upcoming);
+                }
+                seasons = listed;
                 // Specials (season 0) sort last — regular seasons stay in
                 // ascending order, Specials just moves to the end of the list.
                 seasons.sort((a, b) => {
@@ -523,13 +524,18 @@
                     ? Number(selectedSeason.IndexNumber ?? selectedSeason.seasonNumber ?? 0)
                     : undefined;
 
-                if (episodesPrefetch && selectedSeasonNum === targetSeasonNum) {
+                if (
+                    episodesPrefetch &&
+                    selectedSeasonNum === targetSeasonNum &&
+                    !selectedSeason?.withoutFiles
+                ) {
                     // Prefetch targeted exactly the season we selected — apply it,
                     // saving the second serial RTT.
                     await fetchAndApplyEpisodes(episodesPrefetch, targetSeasonNum);
                 } else if (seasons.length > 0) {
-                    // Target season wasn't in the list and we fell back to a
-                    // different season — discard the prefetch and load the season
+                    // Target season wasn't in the list: we fell back to a different
+                    // season, or added it without files (its own link lists those
+                    // episodes, the prefetch does not) — discard the prefetch and load the season
                     // we actually selected.
                     discardPrefetch(episodesPrefetch);
                     await loadSeasonEpisodes(seasons[selectedSeasonIndex]);
@@ -555,6 +561,37 @@
             loadError = 'Could not load season data';
             await loadSeasonEpisodes(null);
         }
+    }
+
+    type SeasonsResponse = NonNullable<
+        Awaited<ReturnType<typeof contentApi.getSeriesSeasons>>['data']
+    >;
+
+    function toSeason(s: SeasonsResponse['items'][number], withoutFiles = false): Season {
+        return {
+            Id: s.id,
+            id: s.id,
+            Name: s.title,
+            name: s.title,
+            IndexNumber: s.seasonNumber,
+            seasonNumber: s.seasonNumber,
+            episodeCount: s.episodeCount || 0,
+            watchedCount: s.watchedCount || 0,
+            imageTag: pickVariant(s.images?.poster, 'thumb'),
+            episodesHref: s.episodes.href,
+            href: s.href,
+            withoutFiles,
+        };
+    }
+
+    /** A season the normal list leaves out because none of its episodes has a file. */
+    async function loadSeasonWithoutFiles(
+        seriesId: string,
+        seasonNum: number,
+    ): Promise<Season | null> {
+        const { data } = await contentApi.getSeriesSeasons(seriesId, { availability: 'all' });
+        const season = data?.items.find((s) => s.seasonNumber === seasonNum);
+        return season ? toSeason(season, true) : null;
     }
 
     async function loadSeasonEpisodes(season: Season | null): Promise<void> {
@@ -681,6 +718,11 @@
     }
 
     function handleSelectEpisode(episode: Episode) {
+        // Nothing to play: show the details instead of opening a player that fails.
+        if (onshowEpisodeDetails && episodeAvailability(episode) !== 'available') {
+            handleShowEpisodeDetails(episode);
+            return;
+        }
         onselectEpisode?.(episode);
     }
 
@@ -798,7 +840,7 @@
     let currentSeason = $derived(seasons[selectedSeasonIndex]);
     // Only a real integer season gets a season download button (never a silent season 0).
     let downloadSeason = $derived(
-        currentSeason
+        currentSeason && !currentSeason.withoutFiles
             ? downloadSeasonNumber(currentSeason.IndexNumber, currentSeason.seasonNumber)
             : undefined,
     );
@@ -1113,8 +1155,9 @@
                                                     class="w-4 h-4 text-green-400"
                                                     solid />
                                             {:else if season.watchedCount > 0}
-                                                <span class="text-xs text-surface-400"
-                                                    >{season.watchedCount}/{season.episodeCount}</span>
+                                                <span class="text-xs text-surface-400">
+                                                    {season.watchedCount}/{season.episodeCount}
+                                                </span>
                                             {/if}
                                         {/if}
                                     </button>
@@ -1190,7 +1233,9 @@
                             onfocusout={handleRowPointerLeave}>
                             <!-- Episode thumbnail - Click to play -->
                             <Tooltip
-                                text={m.episode_picker_play()}
+                                text={isUnplayable
+                                    ? m.episode_picker_details()
+                                    : m.episode_picker_play()}
                                 position="top"
                                 fixed
                                 disabled={hoveredEpisode?.id === episode.id}
@@ -1214,7 +1259,7 @@
                                                 <Icon src={Play} class="w-4 h-4 text-white" solid />
                                             </div>
                                         </div>
-                                    {:else}
+                                    {:else if !isUnplayable}
                                         <!-- Play overlay on hover -->
                                         <div
                                             class="absolute inset-0 center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity rounded-md">
@@ -1282,10 +1327,12 @@
                                                         <div
                                                             class="flex items-baseline gap-2 min-w-0">
                                                             <span
-                                                                class="text-surface-400 whitespace-nowrap shrink-0"
-                                                                >E{seg.episodeNumber}</span>
-                                                            <span class="truncate"
-                                                                >{seg.title}</span>
+                                                                class="text-surface-400 whitespace-nowrap shrink-0">
+                                                                E{seg.episodeNumber}
+                                                            </span>
+                                                            <span class="truncate">
+                                                                {seg.title}
+                                                            </span>
                                                         </div>
                                                     {/each}
                                                 </div>
@@ -1394,12 +1441,14 @@
                                                 </span>
                                             {/if}
                                             {#if episode.runTimeTicks}
-                                                <span class="shrink-0 whitespace-nowrap"
-                                                    >{formatRuntime(episode.runTimeTicks)}</span>
+                                                <span class="shrink-0 whitespace-nowrap">
+                                                    {formatRuntime(episode.runTimeTicks)}
+                                                </span>
                                             {/if}
                                             {#if episode.premiereDate}
-                                                <span class="shrink-0 whitespace-nowrap"
-                                                    >{formatDate(episode.premiereDate)}</span>
+                                                <span class="shrink-0 whitespace-nowrap">
+                                                    {formatDate(episode.premiereDate)}
+                                                </span>
                                             {/if}
                                             <EpisodeLanguageBadges
                                                 originalLanguage={episode.originalLanguage}

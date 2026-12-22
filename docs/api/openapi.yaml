@@ -151527,6 +151527,18 @@ paths:
             enum:
               - none
           description: Return only the item's own images; roles that would be inherited from a season/series are omitted.
+        - in: query
+          name: availability
+          schema:
+            default: available
+            description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+              upcoming ones, and the seasons that hold them."
+            type: string
+            enum:
+              - available
+              - all
+          description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+            upcoming ones, and the seasons that hold them."
       responses:
         "200":
           description: Season node or complete {ordering, items, page} collection
@@ -152151,6 +152163,18 @@ paths:
             enum:
               - none
           description: Return only the item's own images; roles that would be inherited from a season/series are omitted.
+        - in: query
+          name: availability
+          schema:
+            default: available
+            description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+              upcoming ones, and the seasons that hold them."
+            type: string
+            enum:
+              - available
+              - all
+          description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+            upcoming ones, and the seasons that hold them."
       responses:
         "200":
           description: Paged episode previews
@@ -152940,6 +152964,18 @@ paths:
             enum:
               - none
           description: Return only the item's own images; roles that would be inherited from a season/series are omitted.
+        - in: query
+          name: availability
+          schema:
+            default: available
+            description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+              upcoming ones, and the seasons that hold them."
+            type: string
+            enum:
+              - available
+              - all
+          description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+            upcoming ones, and the seasons that hold them."
       responses:
         "200":
           description: Season node or complete {ordering, items, page} collection
@@ -153279,6 +153315,18 @@ paths:
             enum:
               - none
           description: Return only the item's own images; roles that would be inherited from a season/series are omitted.
+        - in: query
+          name: availability
+          schema:
+            default: available
+            description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+              upcoming ones, and the seasons that hold them."
+            type: string
+            enum:
+              - available
+              - all
+          description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+            upcoming ones, and the seasons that hold them."
       responses:
         "200":
           description: Season node or complete {ordering, items, page} collection
@@ -153674,6 +153722,18 @@ paths:
             enum:
               - none
           description: Return only the item's own images; roles that would be inherited from a season/series are omitted.
+        - in: query
+          name: availability
+          schema:
+            default: available
+            description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+              upcoming ones, and the seasons that hold them."
+            type: string
+            enum:
+              - available
+              - all
+          description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+            upcoming ones, and the seasons that hold them."
       responses:
         "200":
           description: Exactly one episode

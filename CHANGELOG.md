@@ -27,6 +27,8 @@ Live TV proxy: no update needed
 
 ### Fixed
 
+- Clicking an upcoming episode in the calendar opens its season even when none of that season's
+  episodes is on the server yet. Before, the series opened on another season.
 - Subsonic apps such as Symfonium and SubD2000 no longer show music stations as playlists that
   can't be deleted ("Playlist not found"). Stations stay in the web app; leftover entries go
   away on the app's next playlist refresh or can now be deleted.

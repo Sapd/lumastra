@@ -30,6 +30,7 @@ import { isEffectivelyWatched } from '$lib/server/utils/watch-constants.js';
 import { getPrimaryExternalIdProvider } from '$lib/server/utils/provider-config.js';
 import { findPlaybackDurationsMs } from '$lib/server/database/queries/media-items.queries.js';
 import { resolveSeriesId } from './resolve-series-id.js';
+import { AvailabilityQuerySchema } from './availability-query.js';
 
 const INT32_MAX = 2147483647;
 
@@ -47,6 +48,7 @@ export const EpisodesQuery = z
         absolute: z.coerce.number().int().min(1).max(INT32_MAX).optional(),
     })
     .merge(InheritQuerySchema)
+    .merge(AvailabilityQuerySchema)
     .meta({
         id: 'SeriesEpisodesQuery',
         description:
@@ -185,6 +187,7 @@ export const def = defineEndpoint({
                           limit: 1,
                           offset: 0,
                           specials: 'include',
+                          availability: undefined,
                       }
                     : {}),
             });
@@ -208,7 +211,9 @@ export const def = defineEndpoint({
                     ...q,
                     limit: q.absolute !== undefined ? 1 : q.limit + 1,
                     access,
-                    availableOnly: true,
+                    ...(q.availability === 'all'
+                        ? { includeUnavailable: true }
+                        : { availableOnly: true }),
                 },
             );
             const hasMore = rows.length > q.limit;

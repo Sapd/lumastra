@@ -151313,6 +151313,18 @@ paths:
             enum:
               - none
           description: Return only the item's own images; roles that would be inherited from a season/series are omitted.
+        - in: query
+          name: availability
+          schema:
+            default: available
+            description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+              upcoming ones, and the seasons that hold them."
+            type: string
+            enum:
+              - available
+              - all
+          description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+            upcoming ones, and the seasons that hold them."
         - $ref: "#/components/parameters/AcceptLanguage"
       responses:
         "200":
@@ -151939,6 +151951,18 @@ paths:
             enum:
               - none
           description: Return only the item's own images; roles that would be inherited from a season/series are omitted.
+        - in: query
+          name: availability
+          schema:
+            default: available
+            description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+              upcoming ones, and the seasons that hold them."
+            type: string
+            enum:
+              - available
+              - all
+          description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+            upcoming ones, and the seasons that hold them."
         - $ref: "#/components/parameters/AcceptLanguage"
       responses:
         "200":
@@ -152730,6 +152754,18 @@ paths:
             enum:
               - none
           description: Return only the item's own images; roles that would be inherited from a season/series are omitted.
+        - in: query
+          name: availability
+          schema:
+            default: available
+            description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+              upcoming ones, and the seasons that hold them."
+            type: string
+            enum:
+              - available
+              - all
+          description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+            upcoming ones, and the seasons that hold them."
         - $ref: "#/components/parameters/AcceptLanguage"
       responses:
         "200":
@@ -153070,6 +153106,18 @@ paths:
             enum:
               - none
           description: Return only the item's own images; roles that would be inherited from a season/series are omitted.
+        - in: query
+          name: availability
+          schema:
+            default: available
+            description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+              upcoming ones, and the seasons that hold them."
+            type: string
+            enum:
+              - available
+              - all
+          description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+            upcoming ones, and the seasons that hold them."
         - $ref: "#/components/parameters/AcceptLanguage"
       responses:
         "200":
@@ -153466,6 +153514,18 @@ paths:
             enum:
               - none
           description: Return only the item's own images; roles that would be inherited from a season/series are omitted.
+        - in: query
+          name: availability
+          schema:
+            default: available
+            description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+              upcoming ones, and the seasons that hold them."
+            type: string
+            enum:
+              - available
+              - all
+          description: "`available` (default) lists only what can be played. `all` also lists episodes without a file, such as
+            upcoming ones, and the seasons that hold them."
         - $ref: "#/components/parameters/AcceptLanguage"
       responses:
         "200":

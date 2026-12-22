@@ -33,6 +33,7 @@
         imageTag?: string;
         runTimeTicks?: number;
         played?: boolean;
+        hasFile?: boolean;
         externalIds?: Record<string, string | undefined>;
     };
 
@@ -178,7 +179,7 @@
                 // enriched one in mergeModalValue, so a minutes value here made
                 // every sub-hour episode render as "00m".
                 duration: runTimeTicksToSeconds(episode.runTimeTicks),
-                isAvailable: true,
+                isAvailable: episode.hasFile !== false,
             },
             episodeImageUrl,
         );

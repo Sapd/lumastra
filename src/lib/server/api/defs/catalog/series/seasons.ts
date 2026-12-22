@@ -11,6 +11,7 @@ import { ApiProblem } from '$lib/server/api/problem.js';
 import { getDb } from '$lib/server/database/connection.js';
 import { checkMediaAccess } from '$lib/server/middleware/media-access.js';
 import { resolveSeriesId } from './resolve-series-id.js';
+import { AvailabilityQuerySchema } from './availability-query.js';
 import {
     getSeriesOrdering,
     getSeasonsByInternalId,
@@ -40,6 +41,8 @@ import { getMediaNavContext } from '$lib/server/database/queries/media-lookup.qu
 
 const INT32_MAX = 2147483647;
 
+const SeasonsQuery = InheritQuerySchema.merge(AvailabilityQuerySchema);
+
 function canBuildVirtualHandle(seriesId: string, ordering: SeasonOrdering): boolean {
     try {
         buildVirtualSeasonHandle(seriesId, ordering, 0);
@@ -59,13 +62,14 @@ export async function buildSeasonNodes(
     access: MediaAccessBoundary,
     physical = false,
     imageOptions?: ResolveImageOptions,
+    includeUnavailable = false,
 ): Promise<{ ordering: SeasonOrdering; items: SeasonNode[] }> {
     const storedOrdering = physical ? 'standard' : await getSeriesOrdering(sql, seriesId);
     const ordering = canBuildVirtualHandle(seriesId, storedOrdering) ? storedOrdering : 'standard';
     const rows = await getSeasonsByInternalId(sql, seriesId, userId, access);
     const episodes = await getSeriesEpisodesWithWatchState(sql, seriesId, userId, undefined, {
         access,
-        availableOnly: true,
+        ...(includeUnavailable ? { includeUnavailable: true } : { availableOnly: true }),
         ...(physical ? { physical: true } : {}),
     });
     const raw =
@@ -142,7 +146,7 @@ export async function buildSeasonNodes(
             episodes: {
                 href: apiUrl(
                     surface,
-                    `/series/${seriesId}/episodes?season=${r.seasonNumber}${physical ? `&physicalSeasonId=${r.id}` : ''}`,
+                    `/series/${seriesId}/episodes?season=${r.seasonNumber}${physical ? `&physicalSeasonId=${r.id}` : ''}${includeUnavailable ? '&availability=all' : ''}`,
                 ),
             },
         };
@@ -153,10 +157,10 @@ export async function buildSeasonNodes(
 
 export const def = defineEndpoint({
     auth: { kind: 'user' },
-    request: { query: InheritQuerySchema },
+    request: { query: SeasonsQuery },
     docsByPath: (path) => ({
         GET: {
-            query: InheritQuerySchema,
+            query: SeasonsQuery,
             tags: ['Series'],
             summary: path.endsWith('/seasons')
                 ? 'List seasons in the active ordering'
@@ -216,6 +220,7 @@ export const def = defineEndpoint({
                 access,
                 !!physicalId,
                 ctx.input?.query?.inherit === 'none' ? { inherit: 'none' } : undefined,
+                ctx.input?.query?.availability === 'all',
             );
             if (
                 virtual &&
@@ -228,8 +233,8 @@ export const def = defineEndpoint({
                 );
                 return node ? json(node) : ApiProblem.notFound('Season not found');
             }
-            // The list offers only seasons with at least one playable episode; catalog
-            // seasons without files stay reachable by id or number.
+            // episodeCount follows `availability`, so by default the list offers only seasons
+            // with a playable episode. Seasons without files stay reachable by id or number.
             const items = result.items.filter((s) => s.episodeCount > 0);
             return json({
                 ...result,

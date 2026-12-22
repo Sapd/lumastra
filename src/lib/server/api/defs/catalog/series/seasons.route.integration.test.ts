@@ -217,6 +217,60 @@ describe.runIf(RUN)('GET /series/{id}/seasons (route-level, C8, both mounts)', (
         }
     });
 
+    it('availability=all adds seasons without files and their episodes, never a denied season', async () => {
+        const { seriesId, season1Id, season2Id, cleanup } = await seedMixedGroupSeries();
+        const upcomingSeasonId = randomUUID();
+        const upcomingId = randomUUID();
+        const dismissedId = randomUUID();
+        const deniedFilelessId = randomUUID();
+        await sql`INSERT INTO media_items (id, title, media_type, parent_id, status, season_number) VALUES (${upcomingSeasonId}::uuid, 'Season 3', 'season', ${seriesId}::uuid, 'active', 3)`;
+        await sql`INSERT INTO media_items (id, title, media_type, parent_id, status, season_number, episode_number, is_dismissed) VALUES
+            (${upcomingId}::uuid, 'Upcoming', 'episode', ${upcomingSeasonId}::uuid, 'active', 3, 1, false),
+            (${dismissedId}::uuid, 'Dismissed', 'episode', ${upcomingSeasonId}::uuid, 'active', 3, 2, true),
+            (${deniedFilelessId}::uuid, 'Denied fileless', 'episode', ${season2Id}::uuid, 'active', 2, 2, false)`;
+        try {
+            const { GET: getSeasons } =
+                await import('../../../../../../routes/api/series/[id]/seasons/+server.js');
+            const { GET: getEpisodes } =
+                await import('../../../../../../routes/api/series/[id]/episodes/+server.js');
+            if (!getSeasons || !getEpisodes) throw new Error('GET handler is not defined');
+            const event = (kind: 'seasons' | 'episodes', query: string) => {
+                const url = new URL(`http://localhost/api/series/${seriesId}/${kind}${query}`);
+                return {
+                    ...buildEvent(seriesId, ['kids'], `/api/series/[id]/${kind}`),
+                    url,
+                    request: new Request(url),
+                } as unknown as RequestEvent<{ id: string }, never>;
+            };
+            const ids = async (res: Response) => {
+                expect(res.status).toBe(200);
+                return ((await res.json()) as { items: { id: string }[] }).items.map((i) => i.id);
+            };
+
+            expect(await ids(await getSeasons(event('seasons', '')))).toEqual([season1Id]);
+            const all = await getSeasons(event('seasons', '?availability=all'));
+            const body = (await all.json()) as {
+                items: (SeasonNodeDto & { episodeCount: number; episodes: { href: string } })[];
+            };
+            expect(body.items.map((s) => s.id)).toEqual([season1Id, upcomingSeasonId]);
+            expect(body.items[1].episodeCount).toBe(1);
+            expect(body.items[1].episodes.href).toContain('season=3&availability=all');
+
+            expect(await ids(await getEpisodes(event('episodes', '?season=3')))).toEqual([]);
+            expect(
+                await ids(await getEpisodes(event('episodes', '?season=3&availability=all'))),
+            ).toEqual([upcomingId]);
+            // The fileless episode carries no library itself; its season is denied.
+            expect(
+                await ids(await getEpisodes(event('episodes', '?season=2&availability=all'))),
+            ).toEqual([]);
+        } finally {
+            await sql`DELETE FROM media_items WHERE id = ANY(${[upcomingId, dismissedId, deniedFilelessId]}::uuid[])`;
+            await sql`DELETE FROM media_items WHERE id = ${upcomingSeasonId}::uuid`;
+            await cleanup();
+        }
+    });
+
     it('GET /api/v1/series/{id}/seasons (public mount) excludes the denied season', async () => {
         const { seriesId, season1Id, season2Id, cleanup } = await seedMixedGroupSeries();
         try {
