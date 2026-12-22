@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RequestEvent } from '@sveltejs/kit';
 import { resolveImageSets } from '$lib/server/services/image-descriptor/index.js';
 import { checkMediaAccess } from '$lib/server/middleware/media-access.js';
-import { getSeasonsByInternalId, getSeriesOrdering } from '$lib/server/database/queries/season-detail.queries.js';
+import {
+    getSeasonsByInternalId,
+    getSeriesOrdering,
+} from '$lib/server/database/queries/season-detail.queries.js';
 
 vi.mock('$lib/server/services/image-descriptor/index.js', () => ({
     resolveImageSets: vi.fn().mockResolvedValue(new Map()),
@@ -78,6 +81,7 @@ describe('GET /seasons/{id} — image inheritance', () => {
         expect((await response.json()).id).toBe(seasonId);
         expect(def.docsByPath!('/seasons/{id}')!.GET!.query!.parse({ inherit })).toEqual({
             inherit,
+            availability: 'available',
         });
     });
 });
