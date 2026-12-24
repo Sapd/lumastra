@@ -5,6 +5,8 @@ import { buildMediaPreview } from '$lib/server/services/media-preview.service.js
 import { buildPreviewIdentity } from '$lib/server/services/media-handle.js';
 import { resolveImageSets } from '$lib/server/services/image-descriptor/resolver.js';
 import type { MediaPreview } from '$lib/schemas/api-media-preview.js';
+import type { ImageSet } from '$lib/schemas/api-image-descriptor.js';
+import { buildImageSet } from '$lib/shared/image-descriptor.js';
 import type { ApiSurface } from '$lib/shared/api-urls.js';
 
 /**
@@ -58,6 +60,18 @@ export function canonicalizeCalendarRow(
     return preview
         ? { ...preview, monitored: item.source === 'monitored', hasFile: item.has_files }
         : null;
+}
+
+/**
+ * Poster of a Sonarr/Radarr-only row. The image resolver reads catalog rows only,
+ * but the image route serves a `tmdb:` handle straight from TMDB, uncached by the
+ * browser, so a poster TMDB adds later shows up. Poster only: whether TMDB has a
+ * backdrop is unknown here, and clients fall back to the poster.
+ */
+function monitoredPoster(surface: ApiSurface, item: MediaPreview): ImageSet {
+    return buildImageSet(surface, {
+        poster: { ownerId: item.id, source: item.type === 'episode' ? 'series' : 'self' },
+    });
 }
 
 /**
@@ -127,7 +141,9 @@ export async function handleCalendarView(
             pagedItems.map((item) => ({ id: item.id, mediaType: item.type })),
         );
         for (const item of pagedItems) {
-            const set = images.get(item.id) ?? {};
+            const set = item.id.startsWith('tmdb:')
+                ? monitoredPoster(surface, item)
+                : (images.get(item.id) ?? {});
             item.images =
                 item.type === 'episode' && item.catalogId === null && set.thumb
                     ? { ...set, thumb: { ...set.thumb, source: 'series' } }
