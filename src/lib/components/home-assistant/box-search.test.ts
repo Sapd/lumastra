@@ -11,6 +11,8 @@ import {
     filterFromText,
     filterOfCategories,
     groupEpisodes,
+    videosFirst,
+    SEARCH_RESULT_LIMIT,
     isBroaderMatch,
     searchTypesFor,
     SEARCH_TIPS,
@@ -191,6 +193,59 @@ describe('filterFromText', () => {
         expect(filterFromText('Quillon Folge 7', true)).toBe('episode');
         expect(filterFromText('Folge 7', true)).toBeNull();
         expect(filterFromText('Quillon im TV', true)).toBe('tv');
+    });
+});
+
+describe('videosFirst', () => {
+    const scored = (title: string, type: SearchResultItem['type'], score: number) =>
+        ({ ...item(title, type), id: `${type}-${title}`, score }) as SearchResultItem;
+    const titles = (items: SearchResultItem[]) => items.map((i) => i.title);
+
+    it('shows the films of a franchise although its audiobooks score a hair higher', () => {
+        // Four audiobooks to one film, as the server mixes them.
+        const items = Array.from({ length: 40 }, (_, n) =>
+            n % 5 === 4
+                ? scored(`Quillon Film ${n}`, 'movie', 4.8)
+                : scored(`Quillon Book ${n}`, 'audiobook', 4.8333),
+        );
+        const shown = groupEpisodes(videosFirst(items, 'quillon'), SEARCH_RESULT_LIMIT).items;
+        expect(shown.slice(0, 8).every((i) => i.type === 'movie')).toBe(true);
+        expect(shown.slice(8).every((i) => i.type === 'audiobook')).toBe(true);
+        expect(shown).toHaveLength(SEARCH_RESULT_LIMIT);
+        expect(videosFirst(items, 'quillon')).toHaveLength(items.length);
+    });
+
+    it('leaves a clearly weaker film where it is', () => {
+        const items = [
+            scored('Quillon Harbour', 'audiobook', 4.83),
+            scored('Quillon Nights', 'audiobook', 4.83),
+            scored('Dirty Quillon', 'movie', 4.5),
+        ];
+        expect(titles(videosFirst(items, 'quillon ha'))).toEqual(titles(items));
+    });
+
+    it('keeps a title typed in full on top, whatever its type', () => {
+        const items = [
+            scored('Quillon Harbour', 'audiobook', 4.85),
+            scored('Quillon Harbour Lights', 'movie', 4.8),
+        ];
+        expect(titles(videosFirst(items, 'quillon harbour'))).toEqual(titles(items));
+    });
+
+    it('does not lift titles the library lacks', () => {
+        const items = [
+            scored('Quillon Nights', 'audiobook', 4.83),
+            {
+                ...scored('Quillon', 'movie', 4.8),
+                title: 'Quillon II',
+                availability: { isAvailable: false },
+            },
+        ] as SearchResultItem[];
+        expect(titles(videosFirst(items, 'quillon'))).toEqual(titles(items));
+    });
+
+    it('returns an empty list for no results', () => {
+        expect(videosFirst([], 'quillon')).toEqual([]);
     });
 });
 

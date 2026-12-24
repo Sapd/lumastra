@@ -1122,7 +1122,7 @@ describe('search while typing', () => {
         ]);
         expect(searchLibrary).toHaveBeenCalledWith(
             'The Long Harbour',
-            expect.objectContaining({ limit: 16, types: undefined }),
+            expect.objectContaining({ limit: 50, types: undefined }),
         );
         expect(sent).toHaveLength(0);
     });

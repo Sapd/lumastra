@@ -34,10 +34,23 @@ export const QUICK_PAUSE_AFTER_ABORT_MS = 2000;
  * as real questions (10 a minute by default), so most of it stays for Enter.
  */
 export const QUICK_PASSES_PER_MINUTE = 3;
-/** Results shown in the box under "All"; the ⌘F overlay has the rest. */
-export const SEARCH_RESULT_LIMIT = 8;
-/** Fetched under "All", so grouping episodes still leaves a full list. */
-export const SEARCH_FETCH_LIMIT = 16;
+/** Results shown in the box under "All"; the filter chips have the rest. */
+export const SEARCH_RESULT_LIMIT = 14;
+/**
+ * Fetched under "All". Well above what is shown: a franchise with dozens of
+ * audiobooks fills four of five places of the server's list, so its films only
+ * appear further down (see {@link videosFirst}).
+ */
+export const SEARCH_FETCH_LIMIT = 50;
+/** Description matches fetched under "All" (only a few are shown). */
+export const DESCRIPTION_FETCH_LIMIT = 16;
+/** Films and series moved to the front under "All"; the other places stay mixed. */
+export const VIDEOS_FIRST_LIMIT = 10;
+/**
+ * Scores this close to the best one are the same quality of match: the
+ * difference comes from title length and extra text, not from the words found.
+ */
+export const NEAR_TIE_SCORE = 0.1;
 /** Results fetched and shown under one filter (the list scrolls). */
 export const FILTERED_RESULT_LIMIT = 20;
 /** Episodes of one series shown under "All"; the rest are one click away. */
@@ -413,6 +426,36 @@ export function filterFromText(text: string, liveTv: boolean): SearchFilter | nu
         }
     }
     return null;
+}
+
+/**
+ * Under "All", films and series that match as well as the best result come
+ * before audiobooks, music and the rest, so one type with many near-identical
+ * titles cannot push them off the list. A title typed in full stays on top
+ * whatever its type, and a clearly weaker film gains nothing.
+ */
+export function videosFirst(items: readonly SearchResultItem[], query: string): SearchResultItem[] {
+    const best = items[0]?.score;
+    if (best === undefined) return [...items];
+    const wanted = query.trim().toLowerCase();
+    const isVideo = (item: SearchResultItem) => item.type === 'movie' || item.type === 'series';
+    const exact = items.filter((item) => item.title.trim().toLowerCase() === wanted);
+    const videos = items
+        .filter(
+            (item) =>
+                isVideo(item) &&
+                !exact.includes(item) &&
+                !isMissingFromLibrary(item) &&
+                (item.score ?? 0) >= best - NEAR_TIE_SCORE,
+        )
+        .slice(0, VIDEOS_FIRST_LIMIT);
+    const moved = new Set([...exact, ...videos]);
+    return [
+        ...exact.filter(isVideo),
+        ...exact.filter((item) => !isVideo(item)),
+        ...videos,
+        ...items.filter((item) => !moved.has(item)),
+    ];
 }
 
 /**

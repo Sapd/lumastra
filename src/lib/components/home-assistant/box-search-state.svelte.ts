@@ -32,6 +32,7 @@ import {
     CATEGORY_OF_FILTER,
     DESCRIPTION_CATEGORIES,
     DESCRIPTION_EXTRA_LIMIT,
+    DESCRIPTION_FETCH_LIMIT,
     FILTERED_RESULT_LIMIT,
     MIN_SEARCH_LENGTH,
     PROGRAM_FILTER_LIMIT,
@@ -45,6 +46,7 @@ import {
     SEARCH_RESULT_LIMIT,
     filterFromText,
     groupEpisodes,
+    videosFirst,
     NUMBERED_EPISODE_LIMIT,
     parseSearchText,
     rankNumberedEpisodes,
@@ -168,7 +170,10 @@ export class BoxSearchState {
         if (this.categories.length > 0) return { items: this.searchResults, hiddenEpisodes: 0 };
         const primary = this.searchResults.filter((item) => !isBroaderMatch(item));
         const broader = this.searchResults.filter(isBroaderMatch).slice(0, DESCRIPTION_EXTRA_LIMIT);
-        const titles = groupEpisodes(primary, SEARCH_RESULT_LIMIT);
+        const titles = groupEpisodes(
+            videosFirst(primary, this.operators.query || this.resultsFor),
+            SEARCH_RESULT_LIMIT,
+        );
         return { items: [...titles.items, ...broader], hiddenEpisodes: titles.hiddenEpisodes };
     });
     /** Library titles first, titles it lacks last (their own heading in the list). */
@@ -287,7 +292,7 @@ export class BoxSearchState {
                     withDescriptions
                         ? contentApi
                               .search(parsed.query || '*', {
-                                  limit,
+                                  limit: narrowed || catalogOnly ? limit : DESCRIPTION_FETCH_LIMIT,
                                   types: searchTypesFor(descriptionCategories),
                                   operators,
                                   fulltext: true,
