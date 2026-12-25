@@ -20,7 +20,8 @@
  *
  * - `available`  — a file is present (or presence is unknown, which callers
  *                  have always treated as present); no badge.
- * - `unreleased` — premiere date is strictly after the start of today.
+ * - `unreleased` — premiere date is strictly after the start of today, and no
+ *                  file is known to be present.
  * - `missing`    — premiere date is known and has passed, but no file.
  * - `undated`    — no usable premiere date AND no file. We do not know whether
  *                  it aired, so nothing about airing may be asserted.
@@ -30,7 +31,10 @@ export type EpisodeAvailability = 'available' | 'unreleased' | 'missing' | 'unda
 export interface EpisodeAvailabilityInput {
     /** ISO date/datetime string. Missing or unparseable ⇒ unknown air date. */
     premiereDate?: string | null;
-    /** `true` and `undefined` both mean "file present" — only `false` is absence. */
+    /**
+     * `true` = file present, whatever the air date. `undefined` = not reported:
+     * treated as present too, unless the air date is still ahead.
+     */
     hasFile?: boolean;
 }
 
@@ -69,8 +73,10 @@ export function classifyEpisodeAvailability(
     const parsed = episode.premiereDate ? new Date(episode.premiereDate) : null;
     const airDate = parsed && !Number.isNaN(parsed.getTime()) ? parsed : null;
 
-    // A future air date wins over file presence: a pre-seeded file for an
-    // unaired episode is still not something we claim is on disk today.
+    // A file we know is there wins over the air date: early releases and listings
+    // that are a day off are playable now, so they must not be badged or hidden.
+    if (episode.hasFile === true) return 'available';
+
     if (airDate && airDayNumber(airDate) > todayNumber(now)) return 'unreleased';
 
     if (episode.hasFile !== false) return 'available';

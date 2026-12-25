@@ -37,6 +37,21 @@ describe('classifyEpisodeAvailability', () => {
         ).toBe('unreleased');
     });
 
+    // Early releases and air dates that are a day off: the file is there and plays,
+    // so the row must not be badged, dimmed or hidden as unreleased.
+    it('reports available for a future premiere date when the file is present', () => {
+        expect(
+            classifyEpisodeAvailability(
+                { premiereDate: '2026-07-31T00:00:00.000Z', hasFile: true },
+                NOW,
+            ),
+        ).toBe('available');
+    });
+
+    it('keeps unreleased for a future premiere date when file presence is unknown', () => {
+        expect(classifyEpisodeAvailability({ premiereDate: '2026-08-28' }, NOW)).toBe('unreleased');
+    });
+
     it('treats an episode airing today as released, not unreleased', () => {
         expect(
             classifyEpisodeAvailability({ premiereDate: '2026-07-30', hasFile: false }, NOW),

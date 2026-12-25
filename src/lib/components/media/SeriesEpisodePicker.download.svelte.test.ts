@@ -49,6 +49,9 @@ vi.mock('$lib/stores/toast.store', () => ({
 
 import SeriesEpisodePicker from './SeriesEpisodePicker.svelte';
 import { downloadQueue } from '$lib/downloads/download-queue.svelte';
+import { m } from '$lib/paraglide/messages';
+
+const unreleasedBadge = m.episode_picker_unreleased_badge();
 
 beforeEach(() => {
     vi.stubGlobal(
@@ -109,7 +112,10 @@ beforeEach(() => {
                     context: { airDate: '2001-01-01' },
                     availability: { hasFile: false, isAvailable: false },
                 }),
-                ep(3, { context: { airDate: '2999-01-01' } }),
+                ep(3, {
+                    context: { airDate: '2999-01-01' },
+                    availability: { hasFile: false, isAvailable: false },
+                }),
                 // undated: no air date and no file
                 ep(4, { availability: { hasFile: false, isAvailable: false } }),
             ],
@@ -168,6 +174,17 @@ describe('SeriesEpisodePicker download icons', () => {
         const icon = screen.getByRole('button', { name: 'Download episode' });
         expect(icon.classList.contains('download-reveal')).toBe(true);
         expect(icon.closest('.download-row')).toBeTruthy();
+    });
+
+    test('an episode with a file but a future air date is available: no badge, downloadable', async () => {
+        const { data } = await getSeriesEpisodes();
+        const early = data.items[2];
+        early.availability = { ...early.availability, hasFile: true, isAvailable: true };
+        getSeriesEpisodes.mockResolvedValue({ data: { items: [early] }, error: null });
+        render(SeriesEpisodePicker, { series: { id: 'series-1' }, inline: true });
+        await screen.findByText('Ep 3');
+        expect(await screen.findByRole('button', { name: 'Download episode' })).toBeTruthy();
+        expect(screen.queryByText(unreleasedBadge)).toBeNull();
     });
 
     test('Enter and Space on the download icon do not also open the episode details', async () => {
