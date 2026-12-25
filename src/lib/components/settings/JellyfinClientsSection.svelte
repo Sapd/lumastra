@@ -7,7 +7,7 @@
 
   These are a THIRD kind of session, distinct from both the web logins and the
   device/OAuth tokens listed elsewhere on this page: each client login mints its
-  own 30-day compat session. They used to be invisible here, with no lever short
+  own compat session, which ends after 30 days without use. They used to be invisible here, with no lever short
   of deleting the whole client password (which signs out every client at once).
 
   Loaded client-side on purpose. The page loader does not import the /j tree;

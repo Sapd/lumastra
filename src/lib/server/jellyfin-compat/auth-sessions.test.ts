@@ -10,10 +10,16 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { store, sets, scanImpl } = vi.hoisted(() => ({
+const { store, sets, ttls, scanImpl } = vi.hoisted(() => ({
+    ttls: new Map<string, number>(),
     store: new Map<string, string>(),
     sets: new Map<string, Set<string>>(),
-    scanImpl: { shouldThrow: false, onIndex: null as null | (() => Promise<void>) },
+    scanImpl: {
+        shouldThrow: false,
+        ttlThrows: false,
+        onIndex: null as null | (() => Promise<void>),
+        onTtl: null as null | (() => Promise<void>),
+    },
 }));
 
 vi.mock('$lib/server/cache/valkey', () => ({
@@ -23,8 +29,9 @@ vi.mock('$lib/server/cache/valkey', () => ({
             throw Object.assign(new Error('Valkey unavailable'), { code: 'ECONNREFUSED' });
         return store.get(key) ?? null;
     },
-    cacheSet: async (key: string, value: string) => {
+    cacheSet: async (key: string, value: string, ttlSeconds?: number) => {
         store.set(key, value);
+        if (ttlSeconds !== undefined) ttls.set(key, ttlSeconds);
         return true;
     },
     cacheDel: async (key: string | string[]) => {
@@ -37,7 +44,17 @@ vi.mock('$lib/server/cache/valkey', () => ({
         return n;
     },
     cacheExists: async (key: string) => store.has(key),
-    expire: async () => true,
+    expire: async (key: string, seconds: number) => {
+        if (!store.has(key) && !sets.has(key)) return false;
+        ttls.set(key, seconds);
+        return true;
+    },
+    getKeyTtlSeconds: async (key: string) => {
+        if (scanImpl.ttlThrows) throw new Error('ttl unavailable');
+        const ttl = store.has(key) ? (ttls.get(key) ?? -1) : -2;
+        if (scanImpl.onTtl) await scanImpl.onTtl();
+        return ttl;
+    },
     sAdd: async (key: string, ...members: string[]) => {
         const set = sets.get(key) ?? new Set<string>();
         sets.set(key, set);
@@ -128,8 +145,11 @@ function sessionFor(userId: string, deviceName: string, createdAt = '2026-07-01T
 beforeEach(() => {
     store.clear();
     sets.clear();
+    ttls.clear();
     scanImpl.shouldThrow = false;
+    scanImpl.ttlThrows = false;
     scanImpl.onIndex = null;
+    scanImpl.onTtl = null;
 });
 
 describe('jfcompat session index', () => {
@@ -316,4 +336,64 @@ it('refuses a mint when its parent is revoked while the child is being indexed',
         }),
     ).toBeNull();
     expect(await listSessionsForUser('u1')).toEqual([]);
+});
+
+describe('jfcompat session renewal on use', () => {
+    const DAY = 24 * 60 * 60;
+    const INDEX = 'jfcompat:user-sessions:u1';
+    const BUILT = 'jfcompat:user-sessions-built:u1';
+
+    async function agedSession(remainingSeconds: number): Promise<string> {
+        const token = (await createSession(sessionFor('u1', 'TV')))!;
+        ttls.set(SESSION_PREFIX + token, remainingSeconds);
+        ttls.set(INDEX, remainingSeconds);
+        ttls.set(BUILT, remainingSeconds);
+        return token;
+    }
+
+    it('gives a session in use a fresh 30 days', async () => {
+        const token = await agedSession(2 * DAY);
+        expect(await validateSession(token, '/j/Users/Me')).toMatchObject({ userId: 'u1' });
+        expect(ttls.get(SESSION_PREFIX + token)).toBe(30 * DAY);
+    });
+
+    // An index that expires before the session it lists would hide a live
+    // client from settings, where it could no longer be signed out.
+    it('keeps the index alive as long as the renewed session', async () => {
+        const token = await agedSession(2 * DAY);
+        await validateSession(token, '/j/Users/Me');
+        expect(ttls.get(INDEX)).toBe(30 * DAY);
+        expect(ttls.get(BUILT)).toBe(30 * DAY);
+        expect(sets.get(INDEX)!.has(token)).toBe(true);
+    });
+
+    it('does not write again within a day of the last renewal', async () => {
+        const token = await agedSession(29.5 * DAY);
+        await validateSession(token, '/j/Users/Me');
+        expect(ttls.get(SESSION_PREFIX + token)).toBe(29.5 * DAY);
+    });
+
+    it('does not renew on an internal check without a request path', async () => {
+        const token = await agedSession(2 * DAY);
+        await validateSession(token);
+        expect(ttls.get(SESSION_PREFIX + token)).toBe(2 * DAY);
+    });
+
+    it('never brings back a session revoked during the renewal', async () => {
+        const token = await agedSession(2 * DAY);
+        scanImpl.onTtl = async () => {
+            scanImpl.onTtl = null;
+            await revokeSession(token);
+        };
+        await validateSession(token, '/j/Users/Me');
+        expect(store.has(SESSION_PREFIX + token)).toBe(false);
+        expect(await validateSession(token, '/j/Users/Me')).toBeNull();
+        expect(await listSessionsForUser('u1')).toEqual([]);
+    });
+
+    it('still accepts the session when the renewal fails', async () => {
+        const token = await agedSession(2 * DAY);
+        scanImpl.ttlThrows = true;
+        expect(await validateSession(token, '/j/Users/Me')).toMatchObject({ userId: 'u1' });
+    });
 });

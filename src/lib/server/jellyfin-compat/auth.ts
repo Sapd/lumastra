@@ -31,6 +31,7 @@ import {
     cacheDel,
     cacheExists,
     expire,
+    getKeyTtlSeconds,
     sAdd,
     sRem,
     sMembers,
@@ -61,7 +62,11 @@ const PASSWORD_LENGTH = 8;
 
 // Valkey key prefix and TTL for Jellyfin compat sessions
 const SESSION_KEY_PREFIX = 'jfcompat:session:';
-const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+// 30 days without use: validateSession() renews it, so an app that is used
+// regularly stays signed in, as with a real Jellyfin server.
+const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+// Renew at most about once a day per session, not on every request.
+const SESSION_RENEW_AFTER_SECONDS = 24 * 60 * 60;
 
 // Per-user index of live session tokens, so "list my connected clients" is an
 // O(sessions-for-this-user) SMEMBERS instead of a full `jfcompat:session:*`
@@ -710,8 +715,39 @@ async function persistSession(session: JellyfinSession): Promise<string | null> 
 }
 
 /**
+ * Give a session in use a fresh TTL. Best effort: a failure only means the next
+ * request tries again.
+ *
+ * Only ever EXPIREs the session key, never writes it, so a session revoked at
+ * the same moment stays revoked. The owner's index is extended with it: an
+ * index that expired first would hide a live client from settings, where it
+ * could then no longer be signed out.
+ */
+async function renewSession(token: string, userId: string): Promise<void> {
+    try {
+        const key = SESSION_KEY_PREFIX + token;
+        const remaining = await getKeyTtlSeconds(key);
+        // Negative = no expiry, gone, or Valkey unreachable: nothing to renew.
+        if (remaining < 0 || remaining > SESSION_TTL_SECONDS - SESSION_RENEW_AFTER_SECONDS) return;
+        if (!(await expire(key, SESSION_TTL_SECONDS))) return;
+
+        const indexKey = SESSION_INDEX_PREFIX + userId;
+        await sAdd(indexKey, token);
+        await expire(indexKey, SESSION_TTL_SECONDS);
+        // EXPIRE only: a missing marker must stay missing so the next list
+        // rebuilds the full index from a SCAN.
+        await expire(SESSION_INDEX_BUILT_PREFIX + userId, SESSION_TTL_SECONDS);
+    } catch (error) {
+        logger.warn('jfcompat session renewal failed', { userId, error: String(error) });
+    }
+}
+
+/**
  * Look up a session by token.
  * Returns the session or null if expired / not found.
+ *
+ * With a `pathname` (a real client request) this also renews the session, see
+ * renewSession(). Internal checks without one leave the TTL alone.
  *
  * Defense-in-depth: when `pathname` is supplied and does NOT start with `/j/`,
  * this function refuses to validate and logs an error. Jellyfin-compat sessions
@@ -738,11 +774,14 @@ export async function validateSession(
     });
     if (!data) return null;
 
+    let session: JellyfinSession;
     try {
-        return JSON.parse(data) as JellyfinSession;
+        session = JSON.parse(data) as JellyfinSession;
     } catch {
         return null;
     }
+    if (pathname !== undefined) await renewSession(token, session.userId);
+    return session;
 }
 
 /**
