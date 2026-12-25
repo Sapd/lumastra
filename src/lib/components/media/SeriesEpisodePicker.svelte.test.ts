@@ -8,8 +8,11 @@ import { beforeEach, afterEach, describe, expect, test, vi } from 'vitest';
 import { readable } from 'svelte/store';
 import * as m from '$lib/paraglide/messages';
 
+const { pageFeatures } = vi.hoisted(() => ({
+    pageFeatures: {} as { showMissingEpisodes?: boolean; showUnairedEpisodes?: boolean },
+}));
 vi.mock('$app/stores', () => ({
-    page: readable({ data: {}, url: new URL('http://localhost/') }),
+    page: readable({ data: { features: pageFeatures }, url: new URL('http://localhost/') }),
 }));
 vi.mock('$lib/paraglide/runtime', () => ({
     getLocale: () => 'en',
@@ -1197,7 +1200,7 @@ describe('SeriesEpisodePicker opened for a season without files', () => {
             data: {
                 items: listed.includes(n)
                     ? [episode(n, true)]
-                    : options?.href?.includes('availability=all')
+                    : options?.availability === 'all' || options?.href?.includes('availability=all')
                       ? [episode(n, false)]
                       : [],
             },
@@ -1280,31 +1283,44 @@ describe('SeriesEpisodePicker opened for a season without files', () => {
     });
 });
 
-describe('SeriesEpisodePicker opened for a missing episode of a partly available season', () => {
-    afterEach(() => cleanup());
+describe('SeriesEpisodePicker on a partly available season', () => {
+    afterEach(() => {
+        cleanup();
+        delete pageFeatures.showMissingEpisodes;
+        delete pageFeatures.showUnairedEpisodes;
+    });
 
+    /** Episode 7 is still ahead, all others have aired. */
     const row = (n: number, hasFile: boolean) => ({
         id: `ep-${n}`,
         title: `Episode ${n} ${hasFile ? 'here' : 'gone'}`,
-        context: { seasonNumber: 2, episodeNumber: n, airDate: '2099-12-15T00:00:00.000Z' },
+        context: {
+            seasonNumber: 2,
+            episodeNumber: n,
+            airDate: n === 7 ? '2099-12-15T00:00:00.000Z' : '2001-12-15T00:00:00.000Z',
+        },
         availability: { isAvailable: hasFile, hasFile, canRequest: false },
         images: {},
     });
 
-    function open(initialEpisode: number | undefined, props = {}) {
+    function open(
+        initialEpisode: number | undefined,
+        {
+            seasonNumbers = [2],
+            ...props
+        }: { seasonNumbers?: number[]; [prop: string]: unknown } = {},
+    ) {
         getSeriesSeasons.mockReset().mockResolvedValue({
             data: {
-                items: [
-                    {
-                        id: 'season-2',
-                        title: 'Season 2',
-                        seasonNumber: 2,
-                        episodeCount: 2,
-                        watchedCount: 0,
-                        images: {},
-                        episodes: { href: '/api/series/series-1/episodes?season=2' },
-                    },
-                ],
+                items: seasonNumbers.map((n) => ({
+                    id: `season-${n}`,
+                    title: `Season ${n}`,
+                    seasonNumber: n,
+                    episodeCount: 2,
+                    watchedCount: 0,
+                    images: {},
+                    episodes: { href: `/api/series/series-1/episodes?season=${n}` },
+                })),
             },
             error: null,
         });
@@ -1341,20 +1357,47 @@ describe('SeriesEpisodePicker opened for a missing episode of a partly available
     });
 
     test.each([
-        ['an available episode', 3, {}],
-        ['an episode inside a combined file', 5, {}],
-        ['no episode', undefined, {}],
-        ['playlist mode', 7, { playlistMode: true }],
-    ])('keeps the normal list for %s', async (_name, episode, props) => {
-        open(episode, props);
-        await screen.findByText('Episode 3 here');
-        expect(screen.queryByText('Episode 7 gone')).toBeNull();
+        ['with a requested season', {}],
+        ['without a requested season', { initialSeason: undefined }],
+    ])('badges the episodes without a file %s, in one request', async (_name, props) => {
+        open(undefined, props);
+        await screen.findByText('Episode 2 gone');
+        expect(screen.getByText('Episode 7 gone')).toBeTruthy();
+        expect(screen.getAllByText(m.episode_picker_missing_badge())).toHaveLength(1);
+        expect(screen.getAllByText(m.episode_picker_unreleased_badge())).toHaveLength(1);
         expect(getSeriesEpisodes).toHaveBeenCalledTimes(1);
     });
 
-    test('keeps the normal list when the requested episode does not exist', async () => {
-        open(99);
-        await screen.findByText('Episode 3 here');
+    test('hides missing episodes when the admin turned them off', async () => {
+        pageFeatures.showMissingEpisodes = false;
+        open(undefined);
+        await screen.findByText('Episode 7 gone');
+        expect(screen.queryByText('Episode 2 gone')).toBeNull();
+    });
+
+    test('hides unaired episodes when the admin turned them off', async () => {
+        pageFeatures.showUnairedEpisodes = false;
+        open(undefined);
+        await screen.findByText('Episode 2 gone');
         expect(screen.queryByText('Episode 7 gone')).toBeNull();
+    });
+
+    test('lists only playable episodes in playlist mode', async () => {
+        open(7, { playlistMode: true });
+        await screen.findByText('Episode 3 here');
+        expect(screen.queryByText('Episode 2 gone')).toBeNull();
+        expect(screen.queryByText('Episode 7 gone')).toBeNull();
+    });
+
+    test('marking a missing episode watched leaves the count of playable episodes alone', async () => {
+        const { container } = open(undefined, { showWatchedToggle: true, seasonNumbers: [2, 3] });
+        await screen.findByText('Episode 2 gone');
+        const toggle = (n: number) =>
+            container.querySelector<HTMLElement>(`[data-episode="${n}"] [aria-pressed]`)!;
+        await fireEvent.click(toggle(2));
+        await waitFor(() => expect(toggle(2).getAttribute('aria-pressed')).toBe('true'));
+        expect(screen.queryByText(/1\/2/)).toBeNull();
+        await fireEvent.click(toggle(3));
+        await screen.findByText(/1\/2/);
     });
 });

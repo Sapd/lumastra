@@ -420,6 +420,15 @@
     // Data Loading
     // =========================================================================
 
+    /**
+     * The API leaves out episodes without a file unless asked. The season view asks for all of
+     * them and badges them; `visibleEpisodes` applies the admin's two visibility settings.
+     * A playlist can only take what plays.
+     */
+    function episodeListOptions(): { availability?: 'all' } {
+        return playlistMode ? {} : { availability: 'all' };
+    }
+
     /** Resolve series ID from either field name */
     let resolvedSeriesId = $derived(series.seriesId || series.id);
     /** Resolve series name from either field name */
@@ -453,7 +462,7 @@
         const targetSeasonNum = hasInitialSeason ? Number(initialSeason) : undefined;
         const episodesPrefetch =
             targetSeasonNum !== undefined
-                ? contentApi.getSeriesEpisodes(seriesId, targetSeasonNum)
+                ? contentApi.getSeriesEpisodes(seriesId, targetSeasonNum, episodeListOptions())
                 : null;
 
         // Attach a rejection handler immediately while the seasons request is pending.
@@ -537,20 +546,14 @@
                 if (
                     episodesPrefetch &&
                     targetSeasonNum !== undefined &&
-                    selectedSeasonNum === targetSeasonNum &&
-                    !selectedSeason?.withoutFiles
+                    selectedSeasonNum === targetSeasonNum
                 ) {
                     // Prefetch targeted exactly the season we selected — apply it,
                     // saving the second serial RTT.
-                    await fetchAndApplyEpisodes(
-                        withRequestedEpisode(episodesPrefetch, seriesId, targetSeasonNum),
-                        targetSeasonNum,
-                    );
+                    await fetchAndApplyEpisodes(episodesPrefetch, targetSeasonNum);
                 } else if (seasons.length > 0) {
-                    // Target season wasn't in the list: we fell back to a different
-                    // season, or added it without files (its own link lists those
-                    // episodes, the prefetch does not) — discard the prefetch and load the season
-                    // we actually selected.
+                    // Target season wasn't in the list and we fell back to a different
+                    // season — discard the prefetch and load the season we actually selected.
                     discardPrefetch(episodesPrefetch);
                     await loadSeasonEpisodes(seasons[selectedSeasonIndex]);
                 } else if (episodesPrefetch) {
@@ -575,34 +578,6 @@
             loadError = 'Could not load season data';
             await loadSeasonEpisodes(null);
         }
-    }
-
-    /**
-     * The normal list leaves out episodes without a file. When the caller asked for exactly
-     * such an episode (a calendar entry), return the whole season so the episode is there.
-     */
-    async function withRequestedEpisode(
-        request: ReturnType<typeof contentApi.getSeriesEpisodes>,
-        seriesId: string,
-        seasonNum: number,
-    ): ReturnType<typeof contentApi.getSeriesEpisodes> {
-        const wanted = initialEpisode;
-        const listed = await request;
-        if (playlistMode || wanted === undefined || wanted === null || !listed.data) return listed;
-        const includesWanted = (result: typeof listed): boolean =>
-            !!result.data?.items.some(({ context }) => {
-                const first = context?.episodeNumber;
-                if (first === undefined || first === null) return false;
-                return (
-                    first <= Number(wanted) &&
-                    Number(wanted) <= (context?.endEpisodeNumber ?? first)
-                );
-            });
-        if (includesWanted(listed)) return listed;
-        const all = await contentApi.getSeriesEpisodes(seriesId, seasonNum, {
-            availability: 'all',
-        });
-        return includesWanted(all) ? all : listed;
     }
 
     type SeasonsResponse = NonNullable<
@@ -631,9 +606,12 @@
         // with both DB and provider APIs). The old seasonId param was threaded
         // through but never consumed by getSeriesEpisodes.
         const seasonNum = Number(season?.IndexNumber ?? season?.seasonNumber ?? 0);
+        const listed = seasons.find((s) => s.seasonNumber === seasonNum);
         await fetchAndApplyEpisodes(
             contentApi.getSeriesEpisodes(resolvedSeriesId!, seasonNum, {
-                href: seasons.find((s) => s.seasonNumber === seasonNum)?.episodesHref,
+                href: listed?.episodesHref,
+                // The link of a season without files already asks for all episodes.
+                ...(listed?.withoutFiles ? {} : episodeListOptions()),
             }),
             seasonNum,
         );
@@ -805,7 +783,9 @@
                 episodes = episodes.map((ep) => (ep.id === episode.id ? { ...ep, played } : ep));
             }
             seasons = seasons.map((s) =>
-                Number(s.IndexNumber ?? s.seasonNumber ?? 0) === seasonNumber
+                Number(s.IndexNumber ?? s.seasonNumber ?? 0) === seasonNumber &&
+                // The season counts cover playable episodes only, unless it has none.
+                (episode.hasFile !== false || s.withoutFiles)
                     ? { ...s, watchedCount: Math.max(0, (s.watchedCount || 0) + delta) }
                     : s,
             );

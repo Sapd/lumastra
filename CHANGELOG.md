@@ -27,6 +27,10 @@ Live TV proxy: no update needed
 
 ### Fixed
 
+- Seasons list their missing and upcoming episodes again, marked "Not on disk" or "Not yet
+  aired", as set under Show Missing Episodes and Show Unaired Episodes.
+- An episode that is on the server is no longer marked "Not yet aired" when its air date is
+  still ahead. It can be downloaded too.
 - Rows of cards scroll sideways reliably with a mouse or trackpad. Before, a row stopped as soon
   as a card's hover preview opened, and slow scrolling jumped back to the same card. Alt + mouse
   wheel now scrolls the row under the pointer, like Shift.
