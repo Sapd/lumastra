@@ -337,5 +337,61 @@ describe('Social Activity Queries', () => {
             expect(rows[0].episodes_watched).toBeNull();
             expect(rows[0].total_episodes).toBeNull();
         });
+
+        it("counts each viewer's regular episodes for a series", async () => {
+            const series = createTestMediaItem({ media_type: 'tv' });
+            await insertTestMediaItem(sql, series);
+            const episodes: string[] = [];
+            let special = '';
+            for (const seasonNumber of [0, 1]) {
+                const season = createTestMediaItem({ media_type: 'season', parent_id: series.id });
+                await insertTestMediaItem(sql, season);
+                await sql`UPDATE media_items SET season_number = ${seasonNumber} WHERE id = ${season.id}`;
+                for (const n of seasonNumber === 0 ? [1] : [1, 2, 3, 4]) {
+                    const ep = createTestMediaItem({ media_type: 'episode', parent_id: season.id });
+                    await insertTestMediaItem(sql, ep);
+                    await sql`
+                        UPDATE media_items SET season_number = ${seasonNumber}, episode_number = ${n}
+                        WHERE id = ${ep.id}
+                    `;
+                    if (seasonNumber === 0) special = ep.id;
+                    else episodes.push(ep.id);
+                }
+            }
+
+            const [me, partial, marked, onlySpecial, hidden] = Array.from({ length: 5 }, () =>
+                generateTestUserId(),
+            );
+            for (const u of [me, partial, marked, onlySpecial, hidden]) {
+                await ensureTestUser(sql, u);
+            }
+            await sql`UPDATE users SET hide_streams = true WHERE id = ${hidden}::uuid`;
+
+            const watch = async (user: string, media: string, day: string): Promise<void> => {
+                await sql`
+                    INSERT INTO user_media_state (user_id, media_id, is_watched, last_watched_at)
+                    VALUES (${user}, ${media}::uuid, true, ${day}::timestamptz)
+                `;
+            };
+            await watch(me, episodes[0], '2026-12-01');
+            await watch(hidden, episodes[0], '2026-12-01');
+            await watch(onlySpecial, special, '2026-12-01');
+            await watch(marked, series.id, '2026-12-01');
+            await watch(partial, episodes[0], '2026-12-02');
+            await watch(partial, episodes[1], '2026-12-03');
+            await watch(partial, special, '2026-12-03');
+            // Opened but not finished: not a watched episode.
+            await sql`
+                INSERT INTO user_media_state (user_id, media_id, is_watched, resume_position_ms)
+                VALUES (${partial}, ${episodes[2]}::uuid, false, 1000)
+            `;
+
+            const rows = await getWatchedActivities(sql, series.id, 'tv', me);
+
+            expect(rows.map((r) => [r.user_id, r.episodes_watched, r.total_episodes])).toEqual([
+                [partial, 2, 4],
+                [marked, null, null],
+            ]);
+        });
     });
 });

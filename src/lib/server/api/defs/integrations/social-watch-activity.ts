@@ -162,7 +162,8 @@ function getTvProgressDescription(
     const firstName = name ?? m.social_someone();
 
     if (episodesWatched && totalEpisodes && totalEpisodes > 0) {
-        const percentage = Math.round((episodesWatched / totalEpisodes) * 100);
+        // Floor: rounding 299 of 300 up would claim the series is finished.
+        const percentage = Math.floor((episodesWatched / totalEpisodes) * 100);
 
         if (percentage >= 100) {
             const phrases = [
@@ -540,7 +541,9 @@ export async function buildWatchActivity(
         surface,
     );
     const authorById = new Map([...authors].map(([id, author]) => [id.toLowerCase(), author]));
-    const authorFor = (userId: string): SocialWatchActivityResponse['activities'][number]['author'] =>
+    const authorFor = (
+        userId: string,
+    ): SocialWatchActivityResponse['activities'][number]['author'] =>
         authorById.get(userId.toLowerCase()) ?? buildPublicAuthor(userId, null, surface);
 
     const listeningEntries = listeningInput
@@ -553,7 +556,10 @@ export async function buildWatchActivity(
     const result: SocialWatchActivityResponse['activities'] = ratedActivities.map(
         (activity: RatedActivityRow) => ({
             author: authorFor(activity.user_id),
-            description: getRatingDescription(activity.rating, authorFor(activity.user_id).displayName),
+            description: getRatingDescription(
+                activity.rating,
+                authorFor(activity.user_id).displayName,
+            ),
             rating: activity.rating,
             // Validated narrow — legacy rows are null, anything unexpected → undefined.
             ratingStyle:
@@ -591,7 +597,7 @@ export async function buildWatchActivity(
                               progress: {
                                   episodesWatched: watched.episodes_watched,
                                   totalEpisodes: watched.total_episodes,
-                                  percentage: Math.round(
+                                  percentage: Math.floor(
                                       (watched.episodes_watched / watched.total_episodes) * 100,
                                   ),
                               },

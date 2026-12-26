@@ -40,7 +40,7 @@
 import type postgres from 'postgres';
 import type { UserId } from '$lib/shared/user-id';
 import { getPrimaryExternalIdProvider } from '../../utils/provider-config.js';
-import { buildOverrideAwareMetadataLateralJoinFragment } from './builders/provider-metadata.builder.js';
+import { buildAutoEpisodeOrderingJoinFragment } from './episode-search.queries.js';
 import {
     buildSocialVisibilityFilter,
     type SocialSharingTier,
@@ -221,14 +221,12 @@ export async function getRatedActivities(
 
 /**
  * Get all users who watched a media item, excluding the current user
- * and users with stream privacy enabled. Includes TV episode progress
- * from provider metadata for series.
+ * and users with stream privacy enabled.
  *
- * `mediaType` selects the progress columns, not the row filter — only `'tv'`
- * reads `episodes_watched`/`total_episodes`. Pass `'episode'` when `mediaId`
- * is a single episode: those counters live on the SERIES row, so reading them
- * against an episode would either return null or, worse, attribute the
- * series' progress to one episode.
+ * `'tv'` means `mediaId` is a series: anyone who watched at least one regular
+ * episode counts, with their progress (see {@link getSeriesWatchedActivities}).
+ * Pass `'episode'` when `mediaId` is a single episode; the progress columns are
+ * null for everything but a series.
  */
 export async function getWatchedActivities(
     sql: postgres.Sql,
@@ -237,31 +235,81 @@ export async function getWatchedActivities(
     currentUser: UserId,
     limit: number = 10,
 ): Promise<WatchedActivityRow[]> {
+    if (mediaType === 'tv') return getSeriesWatchedActivities(sql, mediaId, currentUser, limit);
+
     return sql<WatchedActivityRow[]>`
-        SELECT DISTINCT ON (uwh.user_id)
+        SELECT
             uwh.user_id,
             u_priv.username,
             uwh.last_watched_at as last_played_at,
             1 as play_count,
-            CASE
-                WHEN ${mediaType} = 'tv' THEN
-                    (pm.metadata->>'episodes_watched')::integer
-                ELSE NULL
-            END as episodes_watched,
-            CASE
-                WHEN ${mediaType} = 'tv' THEN
-                    (pm.metadata->>'total_episodes')::integer
-                ELSE NULL
-            END as total_episodes
+            NULL::integer as episodes_watched,
+            NULL::integer as total_episodes
         FROM user_media_state uwh
-        JOIN media_items mi ON mi.id = uwh.media_id
-        ${buildOverrideAwareMetadataLateralJoinFragment(sql)}
         JOIN users u_priv ON u_priv.id = uwh.user_id
         WHERE uwh.media_id = ${mediaId}
         AND uwh.is_watched = true
         AND uwh.user_id != ${currentUser}::uuid
         AND (u_priv.hide_streams IS NULL OR u_priv.hide_streams = false)
-        ORDER BY uwh.user_id, uwh.last_watched_at DESC NULLS LAST
+        ORDER BY uwh.user_id
+        LIMIT ${limit}
+    `;
+}
+
+/**
+ * Who watched a series, most recent first.
+ *
+ * Watch state lives on the EPISODE rows; a watched series row only exists when
+ * the series was marked as a whole. So a viewer qualifies through either, and
+ * progress is counted from the episodes. A viewer known only from the series row
+ * has null counters. Specials count neither way, as in Next Up.
+ */
+async function getSeriesWatchedActivities(
+    sql: postgres.Sql,
+    seriesId: string,
+    currentUser: UserId,
+    limit: number,
+): Promise<WatchedActivityRow[]> {
+    return sql<WatchedActivityRow[]>`
+        WITH episodes AS MATERIALIZED (
+            SELECT ep.id
+            FROM media_items season
+            JOIN media_items ep ON ep.parent_id = season.id
+            ${buildAutoEpisodeOrderingJoinFragment(sql, 'ep')}
+            WHERE season.parent_id = ${seriesId}::uuid
+              AND season.media_type = 'season'
+              AND season.status = 'active'
+              AND ep.media_type = 'episode'
+              AND ep.status = 'active'
+              AND COALESCE(eo.order_season_number, ep.season_number, season.season_number) > 0
+              -- Exclude ordering segments (unmapped episodes when ordering is active)
+              AND (seo.media_id IS NULL OR eo.episode_media_id IS NOT NULL)
+        ),
+        watched AS (
+            SELECT ums.user_id, ums.last_watched_at, 1 AS episode
+            FROM episodes
+            JOIN user_media_state ums ON ums.media_id = episodes.id
+            WHERE ums.is_watched = true
+            UNION ALL
+            SELECT ums.user_id, ums.last_watched_at, 0 AS episode
+            FROM user_media_state ums
+            WHERE ums.media_id = ${seriesId}::uuid AND ums.is_watched = true
+        )
+        SELECT
+            w.user_id,
+            u_priv.username,
+            MAX(w.last_watched_at) AS last_played_at,
+            1 AS play_count,
+            NULLIF(SUM(w.episode), 0)::integer AS episodes_watched,
+            CASE WHEN SUM(w.episode) > 0
+                THEN (SELECT COUNT(*) FROM episodes)::integer
+            END AS total_episodes
+        FROM watched w
+        JOIN users u_priv ON u_priv.id = w.user_id
+        WHERE w.user_id != ${currentUser}::uuid
+          AND (u_priv.hide_streams IS NULL OR u_priv.hide_streams = false)
+        GROUP BY w.user_id, u_priv.username
+        ORDER BY MAX(w.last_watched_at) DESC NULLS LAST, w.user_id
         LIMIT ${limit}
     `;
 }

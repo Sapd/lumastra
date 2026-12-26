@@ -270,6 +270,26 @@ describe('social watch-activity scope resolution', () => {
         expect(body.activities[0].description).toMatch(/^social_watched_series_/);
     });
 
+    it('reports progress on a partly watched series, and never rounds up to finished', async () => {
+        getMediaTypeAndParent.mockResolvedValue({
+            id: SERIES_ID,
+            media_type: 'tv',
+            parent_id: null,
+        });
+        getWatchedActivities.mockResolvedValue([
+            { ...oneWatcher()[0], episodes_watched: 299, total_episodes: 300 },
+        ]);
+
+        const body = await (await callWith(SERIES_ID)).json();
+
+        expect(body.activities[0].description).toMatch(/^social_tv_progress_/);
+        expect(body.activities[0].progress).toEqual({
+            episodesWatched: 299,
+            totalEpisodes: 300,
+            percentage: 99,
+        });
+    });
+
     it('still rolls a season up to its series', async () => {
         getMediaTypeAndParent
             .mockResolvedValueOnce({ id: SEASON_ID, media_type: 'season', parent_id: SERIES_ID })
