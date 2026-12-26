@@ -39,7 +39,7 @@
         type ContextMenuSubmenu,
     } from './context-menu-types';
     import { Icon, ChevronRight, ChevronLeft } from 'svelte-hero-icons';
-    import { computePosition, flip, shift, offset } from '@floating-ui/dom';
+    import { computePosition, flip, shift, offset, type Placement } from '@floating-ui/dom';
     import { tick } from 'svelte';
     import { Z } from '$lib/utils/z-index';
     import * as m from '$lib/paraglide/messages';
@@ -59,11 +59,28 @@
         subtitle?: string;
         /** Render as a bottom action sheet for touch/mobile surfaces */
         mobileSheet?: boolean;
+        /** Side of the anchor point the menu opens on (flips when it does not fit) */
+        placement?: Placement;
+        /** Pointer enters / leaves the panel, for owners that open the menu on hover */
+        onpointerenter?: () => void;
+        onpointerleave?: () => void;
         /** Called when the menu should close (outside click, Escape, item picked) */
         onClose: () => void;
     }
 
-    let { id, x, y, items, title, subtitle, mobileSheet = false, onClose }: Props = $props();
+    let {
+        id,
+        x,
+        y,
+        items,
+        title,
+        subtitle,
+        mobileSheet = false,
+        placement = 'bottom-start',
+        onpointerenter,
+        onpointerleave,
+        onClose,
+    }: Props = $props();
 
     let menuEl = $state<HTMLDivElement | null>(null);
     // Start at the requested point immediately; Floating UI refines it on the
@@ -103,6 +120,7 @@
         // change (the async closure below would otherwise miss the dep track).
         const cx = x;
         const cy = y;
+        const side = placement;
         pos = { x: cx, y: cy };
         let cancelled = false;
         (async () => {
@@ -123,11 +141,14 @@
                 },
             };
             const result = await computePosition(virtualEl, menuEl, {
-                placement: 'bottom-start',
+                placement: side,
                 middleware: [
                     offset(4),
                     flip({
-                        fallbackPlacements: ['top-start', 'bottom-end', 'top-end'],
+                        // Keep the requested side; change the alignment first.
+                        fallbackPlacements: side.startsWith('top')
+                            ? ['top-start', 'top-end', 'bottom-start', 'bottom-end']
+                            : ['top-start', 'bottom-end', 'top-end'],
                     }),
                     shift({ padding: 8 }),
                 ],
@@ -500,6 +521,8 @@
             style={panelStyle}
             role="menu"
             tabindex="-1"
+            {onpointerenter}
+            {onpointerleave}
             onkeydown={handleMenuKeydown}>
             {@render menuItems()}
         </div>

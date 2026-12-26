@@ -784,3 +784,61 @@ describe('MediaHoverCard — sideways scrolling over the popup', () => {
         row.remove();
     });
 });
+
+describe('MediaHoverCard — mark watched from Continue Watching', () => {
+    afterEach(() => cleanup());
+
+    const markButton = () => document.querySelector<HTMLButtonElement>('[data-mark-watched]');
+
+    test('only appears where the caller handles it', async () => {
+        render(MediaHoverCard, { item: episodeItem, children: cardSnippet });
+        await hover();
+        expect(document.querySelector('.popup-actions')).not.toBeNull();
+        expect(markButton()).toBeNull();
+    });
+
+    test('keeps the popup open and shows the next episode in it', async () => {
+        const next = {
+            ...episodeItem,
+            id: 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+            externalIds: { internal: 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee' },
+            title: 'High Tide',
+            episodeNumber: 39,
+        };
+        let finish!: () => void;
+        const onmarkwatched = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+        const view = render(MediaHoverCard, {
+            item: episodeItem,
+            children: cardSnippet,
+            onmarkwatched,
+        });
+        await hover();
+        const popup = document.querySelector('.media-hover-popup');
+        expect(markButton()?.getAttribute('aria-label')).toBe('Mark S4E38 as watched');
+
+        await fireEvent.click(markButton()!);
+        expect(onmarkwatched).toHaveBeenCalledExactlyOnceWith(episodeItem);
+        expect(markButton()?.disabled).toBe(true);
+
+        await view.rerender({ item: next });
+        finish();
+        await waitFor(() =>
+            expect(document.querySelector('.popup-episode')?.textContent).toBe('S4E39 · High Tide'),
+        );
+        expect(document.querySelector('.media-hover-popup')).toBe(popup);
+        expect(markButton()?.getAttribute('aria-label')).toBe('Mark S4E39 as watched');
+        expect(markButton()?.disabled).toBe(false);
+    });
+
+    test('a failed mark leaves the popup on the episode and the button usable', async () => {
+        render(MediaHoverCard, {
+            item: episodeItem,
+            children: cardSnippet,
+            onmarkwatched: async () => {},
+        });
+        await hover();
+        await fireEvent.click(markButton()!);
+        await waitFor(() => expect(markButton()?.disabled).toBe(false));
+        expect(document.querySelector('.popup-episode')?.textContent).toContain('S4E38');
+    });
+});

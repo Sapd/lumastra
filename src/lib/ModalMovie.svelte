@@ -385,14 +385,21 @@
         episodeNumber: number;
     } | null>(null);
 
+    // Clear undo state when the user switches modals OR when the URL's selected
+    // season/episode changes (browser back/forward without unmounting the modal
+    // can change props while the same series UUID is still loaded).
+    //
+    // Compared as a string: `modalValue` is a new object after every refresh, and
+    // marking an episode refreshes the episode counts. Reading its fields in the
+    // effect cleared the undo state right after each mark, so the button offered
+    // to mark the same episode again.
+    let undoContextKey = $derived(
+        [currentExternalIds?.internal, modalValue?.seasonNumber, modalValue?.episodeNumber].join(
+            '|',
+        ),
+    );
     $effect(() => {
-        // Reactive dependencies: clear undo state when the user switches modals
-        // OR when the URL's selected season/episode changes (browser back/forward
-        // without unmounting the modal can change props while the same series
-        // UUID is still loaded).
-        void currentExternalIds?.internal;
-        void modalValue?.seasonNumber;
-        void modalValue?.episodeNumber;
+        void undoContextKey;
         justMarkedEpisode = null;
     });
 

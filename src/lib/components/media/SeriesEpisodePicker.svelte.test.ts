@@ -70,6 +70,7 @@ vi.mock('$lib/stores/modal.store', () => ({
 }));
 
 import SeriesEpisodePicker from './SeriesEpisodePicker.svelte';
+import { bumpWatchStateVersion } from '$lib/stores/watch-state-version';
 
 // Keep the real user API functions: verify which HTTP operation and row ID
 // the component actually sends, not a duplicate implementation in a callback.
@@ -161,6 +162,21 @@ describe('SeriesEpisodePicker watched persistence', () => {
         await setup();
         expect(screen.getAllByText('JA').length).toBeGreaterThan(0);
         expect(screen.getAllByText('DE').length).toBeGreaterThan(0);
+    });
+
+    test('a mark made outside the list updates its row in place', async () => {
+        await setup();
+        expect(button('S1 E9').getAttribute('aria-pressed')).toBe('false');
+        const row = screen.getByText('S1 E9');
+        const { data } = await getSeriesEpisodes('series-1', 1);
+        data.items[0].progress.finished = true;
+        getSeriesEpisodes.mockResolvedValue({ data, error: null });
+
+        bumpWatchStateVersion();
+
+        await waitFor(() => expect(button('S1 E9').getAttribute('aria-pressed')).toBe('true'));
+        expect(button('S1 E10').getAttribute('aria-pressed')).toBe('false');
+        expect(screen.getByText('S1 E9')).toBe(row);
     });
 
     test('Escape closes the season menu without reaching the enclosing modal', async () => {

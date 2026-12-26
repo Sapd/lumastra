@@ -19,7 +19,7 @@
 	</MediaHoverCard>
 -->
 <script lang="ts">
-    import { onMount, onDestroy, mount, unmount } from 'svelte';
+    import { onMount, onDestroy, mount, unmount, untrack } from 'svelte';
     import { SvelteMap, SvelteSet } from 'svelte/reactivity';
     import { browser } from '$app/environment';
     import { goto } from '$app/navigation';
@@ -149,6 +149,9 @@
          *  when set, the popup shows a hide button and a menu entry. The
          *  card's own X is covered by this popup, so this is its stand-in. */
         onhide?: (item: UniversalMediaItem) => void;
+        /** Mark the episode or movie as watched. Only passed on the CW row. The
+         *  popup stays open and shows the series' next episode once `item` changes. */
+        onmarkwatched?: (item: UniversalMediaItem) => void | Promise<void>;
     }
 
     let {
@@ -166,6 +169,7 @@
         onmore,
         onclick,
         onhide,
+        onmarkwatched,
     }: Props = $props();
 
     // Neither the request modal nor an external Jellyseerr URL is configured —
@@ -333,6 +337,19 @@
         } else if (active !== popupId && isVisible) {
             hidePopup();
         }
+    });
+
+    // The card moved on to another item (next episode of the series) while its
+    // popup is open: show that item in place.
+    let shownItemId = $derived(item.id);
+    let renderedItemId: string | null = null;
+    $effect(() => {
+        const id = shownItemId;
+        untrack(() => {
+            if (popupElement && renderedItemId !== null && renderedItemId !== id) {
+                swapPopupContent();
+            }
+        });
     });
 
     // Attach play button listeners using event delegation (mouseover/mouseout bubble)
@@ -592,21 +609,49 @@
         cancelPopupBuild();
         hideActionTooltip();
         isPopupHovering = false;
-        // New generation: any in-flight async trailer-probe callback captured
-        // from before this teardown must recognize itself as stale.
-        popupGeneration++;
         cleanupAutoUpdate?.();
         cleanupAutoUpdate = undefined;
         clearTimeout(progressiveTimeout);
-        clearTimeout(videoLoadTimeout);
-        videoLoadTimeout = undefined;
-        pendingVideoSetup = null;
-        videoLoaded = false;
         lastMouseMoveX = -1;
         lastMouseMoveY = -1;
         clearInterval(muteStateInterval);
         isVisible = false;
         showProgressiveInfo = false;
+        stopPreview();
+        renderedItemId = null;
+        // Remove only this card's own popup element from the shared portal;
+        // we must NOT clear the portal's innerHTML because other cards may
+        // be mid-transition and have already appended their own popup.
+        if (popupElement) {
+            popupElement.remove();
+            popupElement = null;
+        }
+        // Tell the coordinator we're no longer the active popup. release()
+        // is idempotent — if another card has already claimed activity,
+        // this is a no-op.
+        mediaHoverCoordinator.release(popupId);
+    }
+
+    /** Show the current `item` in the popup that is already open. */
+    function swapPopupContent(): void {
+        hideActionTooltip();
+        stopPreview();
+        backdropLoaded = false;
+        backdropError = false;
+        renderPopupContent();
+        const content = popupElement?.querySelector('.popup-content');
+        if (content instanceof HTMLElement) attachPopupContentHandlers(content);
+    }
+
+    /** Tear down the video of the item the popup shows. */
+    function stopPreview(): void {
+        // New generation: any in-flight async trailer-probe callback captured
+        // from before this teardown must recognize itself as stale.
+        popupGeneration++;
+        clearTimeout(videoLoadTimeout);
+        videoLoadTimeout = undefined;
+        pendingVideoSetup = null;
+        videoLoaded = false;
         youtubeError = false; // Reset YouTube error state
         activeItem = null; // Clear active item reference
         // Save playback position and cleanup YouTube player
@@ -630,17 +675,6 @@
         // Release exclusive audio if this popup held it, so hovering away frees
         // audio for the next player instead of leaving a phantom owner.
         previewAudio.release(audioId);
-        // Remove only this card's own popup element from the shared portal;
-        // we must NOT clear the portal's innerHTML because other cards may
-        // be mid-transition and have already appended their own popup.
-        if (popupElement) {
-            popupElement.remove();
-            popupElement = null;
-        }
-        // Tell the coordinator we're no longer the active popup. release()
-        // is idempotent — if another card has already claimed activity,
-        // this is a no-op.
-        mediaHoverCoordinator.release(popupId);
     }
 
     function createPopupContent() {
@@ -845,6 +879,7 @@
         'M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456z',
     ];
     // Match the small Continue Watching card's removal icon.
+    const ICON_CHECK = ['M4.5 12.75l6 6 9-13.5'];
     const ICON_REMOVE = ['M6 18 18 6M6 6l12 12'];
     const ICON_INFO = [
         'M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12V8.25z',
@@ -1005,6 +1040,34 @@
         }
     }
 
+    /**
+     * Mark the shown item watched and keep the popup open. The owner replaces
+     * `item` with the next episode, which redraws the popup; when nothing is
+     * left to watch it drops the card, and the popup goes with it.
+     */
+    async function handleMarkWatched(event: Event, btn: HTMLButtonElement): Promise<void> {
+        event.stopPropagation();
+        if (btn.disabled || !onmarkwatched) return;
+        btn.disabled = true;
+        btn.setAttribute('aria-busy', 'true');
+        try {
+            await onmarkwatched(item);
+        } finally {
+            btn.disabled = false;
+            btn.removeAttribute('aria-busy');
+        }
+    }
+
+    function markWatchedLabel(target: UniversalMediaItem): string {
+        if (!isEpisode(target.mediaType)) return m.modal_mark_movie_watched();
+        return target.seasonNumber != null && target.episodeNumber != null
+            ? m.modal_mark_se_as_watched({
+                  season: String(target.seasonNumber),
+                  episode: String(target.episodeNumber),
+              })
+            : m.modal_mark_episode_watched();
+    }
+
     let actionTooltipHideTimeout: ReturnType<typeof setTimeout> | undefined;
     let actionTooltip: HTMLElement | null = null;
     let actionTooltipTrigger: Element | null = null;
@@ -1107,6 +1170,7 @@
         // to ensure correct values in imperative context
         const currentItem = item;
         activeItem = currentItem; // Store for error fallback handlers
+        renderedItemId = currentItem.id;
 
         // Where "play" goes for this item: the video route `/watch/{id}`, the
         // globally-mounted audiobook player, or the parent's onplay callback.
@@ -1564,6 +1628,30 @@
                 void handleWatchlistToggle(e, watchlistBtn, watchlistTooltip);
             });
             actions.appendChild(watchlistBtn);
+        }
+
+        if (onmarkwatched && (isEpisode(currentItem.mediaType) || isMovie(currentItem.mediaType))) {
+            const watchedLabel = markWatchedLabel(currentItem);
+            const watchedBtn = makeEl('button', {
+                className: 'action-btn ghost has-tooltip',
+                // NOT `data-action`: the popup stays open and moves to the next episode.
+                attrs: { 'data-mark-watched': '', tabindex: '0', 'aria-label': watchedLabel },
+            }) as HTMLButtonElement;
+            watchedBtn.appendChild(
+                makeSvgIcon('action-icon', ICON_CHECK, {
+                    fill: 'none',
+                    stroke: 'currentColor',
+                    strokeWidth: '2',
+                    rounded: true,
+                }),
+            );
+            watchedBtn.appendChild(
+                makeEl('span', { className: 'tooltip-text', text: watchedLabel }),
+            );
+            watchedBtn.addEventListener('click', (e) => {
+                void handleMarkWatched(e, watchedBtn);
+            });
+            actions.appendChild(watchedBtn);
         }
 
         const moreBtn = makeEl('button', {

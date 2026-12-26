@@ -69,7 +69,10 @@
         /** Callback when item remove is clicked */
         onitemRemove?: (data: { section: PageSection; item: UniversalMediaItem }) => void;
         /** Callback when "Mark as watched" menu action is selected */
-        onitemMarkWatched?: (data: { section: PageSection; item: UniversalMediaItem }) => void;
+        onitemMarkWatched?: (data: {
+            section: PageSection;
+            item: UniversalMediaItem;
+        }) => void | Promise<void>;
         /** Callback when item is added to playlist */
         onitemAddToPlaylist?: (data: { section: PageSection; item: UniversalMediaItem }) => void;
         /** Callback when item watchlist button is clicked */
@@ -152,7 +155,7 @@
     }
 
     function handleItemMarkWatched(item: UniversalMediaItem) {
-        onitemMarkWatched?.({ section, item });
+        return onitemMarkWatched?.({ section, item });
     }
 
     function handleItemAddToPlaylist(item: UniversalMediaItem) {

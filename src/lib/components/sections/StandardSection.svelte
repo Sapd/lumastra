@@ -135,7 +135,7 @@
         /** Callback when remove button is clicked */
         onitemRemove?: (item: UniversalMediaItem) => void;
         /** Callback when "Mark as watched" menu action is selected */
-        onitemMarkWatched?: (item: UniversalMediaItem) => void;
+        onitemMarkWatched?: (item: UniversalMediaItem) => void | Promise<void>;
         /** Callback when item is added to playlist */
         onitemAddToPlaylist?: (item: UniversalMediaItem) => void;
         /** Callback when item watchlist button is clicked */
@@ -219,7 +219,19 @@
     let isCollapsed = $state(false);
     let isRefreshing = $state(false);
     let lastReachEndAt = 0;
-    let renderItemKeys = $derived(createRenderableMediaKeys(section.items));
+    // A Continue Watching episode is keyed by its series: when the row moves on to
+    // the next episode, the card and its open preview update instead of being rebuilt.
+    let renderItemKeys = $derived(
+        createRenderableMediaKeys(
+            section.type === 'continue-watching'
+                ? section.items.map((item) =>
+                      isEpisode(item.mediaType) && item.seriesId
+                          ? { ...item, itemKey: `continue-series:${item.seriesId}` }
+                          : item,
+                  )
+                : section.items,
+        ),
+    );
     // Only show the "show less like this" action when THIS section's ranking
     // consumes the damper (anime / short-movies / you-like / mood rows).
     let damperAware = $derived(sectionConsumesDamper(section.id));
@@ -443,7 +455,7 @@
     }
 
     function handleItemMarkWatched(value: UniversalMediaItem | CustomEvent<UniversalMediaItem>) {
-        onitemMarkWatched?.(getItem(value));
+        return onitemMarkWatched?.(getItem(value));
     }
 
     function handleItemAddToPlaylist(value: UniversalMediaItem | CustomEvent<UniversalMediaItem>) {
@@ -1135,7 +1147,10 @@
                             onrequest={handleItemRequest}
                             onmore={handleItemMore}
                             onclick={handleItemClick}
-                            onhide={isContinueWatching ? handleItemRemove : undefined}>
+                            onhide={isContinueWatching ? handleItemRemove : undefined}
+                            onmarkwatched={isContinueWatching && onitemMarkWatched
+                                ? handleItemMarkWatched
+                                : undefined}>
                             <UniversalMediaCard
                                 {item}
                                 variant={resolvedCardVariant}
@@ -1210,7 +1225,10 @@
                             onrequest={handleItemRequest}
                             onmore={handleItemMore}
                             onclick={handleItemClick}
-                            onhide={isContinueWatching ? handleItemRemove : undefined}>
+                            onhide={isContinueWatching ? handleItemRemove : undefined}
+                            onmarkwatched={isContinueWatching && onitemMarkWatched
+                                ? handleItemMarkWatched
+                                : undefined}>
                             <UniversalMediaCard
                                 {item}
                                 variant={resolvedCardVariant}

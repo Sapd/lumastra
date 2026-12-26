@@ -314,6 +314,12 @@
     /** Pointer dwell on a card before its Similar row is prefetched. */
     const SIMILAR_PREFETCH_DWELL_MS = 250;
     let imageError = $state(false);
+    // A Continue Watching card stays mounted when its series moves to the next episode.
+    let itemId = $derived(item.id);
+    $effect(() => {
+        void itemId;
+        imageError = false;
+    });
     // Fade the poster in once it decodes. Until then a shimmer placeholder
     // occupies the (aspect-ratio-reserved) image box, so cards without a
     // blurhash — e.g. every music track / album / artist cover — don't flash

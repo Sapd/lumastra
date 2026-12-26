@@ -44,6 +44,7 @@
     import EpisodeLanguageBadges from './EpisodeLanguageBadges.svelte';
     import EpisodeHoverPanel from './EpisodeHoverPanel.svelte';
     import { modalCount } from '$lib/stores/modal.store';
+    import { watchStateVersion } from '$lib/stores/watch-state-version';
     import { mediaHoverCoordinator } from '$lib/components/ui/media-hover-coordinator.svelte';
     import { computePanelPlacement } from '$lib/utils/hover-panel-placement';
     import { centerSelectedOption } from '$lib/utils/center-selected-option';
@@ -726,6 +727,79 @@
         }
         loadSeasonEpisodes(season);
     }
+
+    /**
+     * Watched marks also come from outside this list: the modal's "Mark watched"
+     * button, another tab, a sync. Patch the shown rows and the season counts in
+     * place, so neither the list nor its scroll position is rebuilt.
+     */
+    let watchedRefreshSeq = 0;
+    async function refreshWatchedState(): Promise<void> {
+        const seq = ++watchedRefreshSeq;
+        // Our own toggle: the row is already right, and a refresh in flight is now
+        // outdated. The server's change event follows and brings its state.
+        if (pendingWatchedToggles.size > 0) return;
+        const seriesId = resolvedSeriesId;
+        const seasonNumber = loadedSeasonNum;
+        // Nothing shown yet: the load in flight brings the current state.
+        if (!seriesId || seasonNumber === undefined) return;
+        // Other seasons are loaded again when they are opened.
+        for (const cached of [...seasonEpisodeCache.keys()]) {
+            if (cached !== seasonNumber) seasonEpisodeCache.delete(cached);
+        }
+        const listed = seasons.find((s) => s.seasonNumber === seasonNumber);
+        try {
+            const [episodesResult, seasonsResult] = await Promise.all([
+                contentApi.getSeriesEpisodes(seriesId, seasonNumber, {
+                    href: listed?.episodesHref,
+                    ...(listed?.withoutFiles ? {} : episodeListOptions()),
+                }),
+                contentApi.getSeriesSeasons(seriesId),
+            ]);
+            if (seq !== watchedRefreshSeq || seriesId !== resolvedSeriesId) return;
+            // A row whose own toggle is still being saved keeps its optimistic state.
+            const fresh = new Map(
+                (episodesResult.data?.items ?? [])
+                    .filter((ep) => !pendingWatchedToggles.has(ep.id))
+                    .map((ep) => [ep.id, ep.progress]),
+            );
+            const patch = (list: Episode[]): Episode[] =>
+                list.map((ep) => {
+                    if (!fresh.has(ep.id)) return ep;
+                    const progress = fresh.get(ep.id);
+                    return {
+                        ...ep,
+                        played: progress?.finished ?? false,
+                        playedPercentage: (progress?.fraction ?? 0) * 100,
+                        playbackPositionTicks: (progress?.positionMs ?? 0) * 10_000,
+                    };
+                });
+            const cached = seasonEpisodeCache.get(seasonNumber);
+            if (cached) seasonEpisodeCache.set(seasonNumber, patch(cached));
+            if (loadedSeasonNum === seasonNumber) episodes = patch(episodes);
+            if (pendingWatchedToggles.size === 0) {
+                const counts = new Map(
+                    (seasonsResult.data?.items ?? []).map((s) => [s.id, s.watchedCount || 0]),
+                );
+                seasons = seasons.map((s) => {
+                    const watchedCount = s.id ? counts.get(s.id) : undefined;
+                    return watchedCount === undefined ? s : { ...s, watchedCount };
+                });
+            }
+        } catch (error) {
+            console.warn('Refreshing the watched state of the episode list failed', error);
+        }
+    }
+
+    let seenWatchStateVersion: number | undefined;
+    $effect(() =>
+        watchStateVersion.subscribe((version) => {
+            const changed =
+                seenWatchStateVersion !== undefined && version !== seenWatchStateVersion;
+            seenWatchStateVersion = version;
+            if (changed) untrack(() => void refreshWatchedState());
+        }),
+    );
 
     function handleSelectEpisode(episode: Episode) {
         // Nothing to play: show the details instead of opening a player that fails.

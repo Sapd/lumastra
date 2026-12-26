@@ -44,6 +44,8 @@ export interface LongPressOptions {
     onPress?: (detail: { x: number; y: number }) => void;
     /** Ignore nested buttons/links/inputs (default: true). */
     ignoreInteractive?: boolean;
+    /** Only react to touch: a slow mouse click stays a click (default: false). */
+    touchOnly?: boolean;
 }
 
 interface LongPressAttributes {
@@ -60,6 +62,7 @@ export const longPress: Action<HTMLElement, LongPressOptions | undefined, LongPr
     let haptic = opts?.haptic ?? true;
     let onPress = opts?.onPress;
     let ignoreInteractive = opts?.ignoreInteractive ?? true;
+    let touchOnly = opts?.touchOnly ?? false;
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     let activePointerId: number | null = null;
@@ -197,7 +200,7 @@ export const longPress: Action<HTMLElement, LongPressOptions | undefined, LongPr
         // Touch is handled by the Touch events above. iOS Pointer events
         // are unreliable when the touch starts inside a scrollable
         // ancestor (cancelled before the timer can fire).
-        if (e.pointerType === 'touch') return;
+        if (e.pointerType === 'touch' || touchOnly) return;
         if (e.pointerType === 'mouse' && e.button !== 0) return;
         if (activePointerId !== null || activeTouchId !== null) return;
         if (ignoreInteractive && isInteractiveDescendant(e.target)) return;
@@ -269,6 +272,7 @@ export const longPress: Action<HTMLElement, LongPressOptions | undefined, LongPr
             haptic = newOpts?.haptic ?? true;
             onPress = newOpts?.onPress;
             ignoreInteractive = newOpts?.ignoreInteractive ?? true;
+            touchOnly = newOpts?.touchOnly ?? false;
         },
         destroy() {
             clear();

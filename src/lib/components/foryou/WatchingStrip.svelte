@@ -168,6 +168,28 @@
     /** The "Not interested" Undo toast stays up at least this long (accessibility: >= 10 s). */
     const UNDO_TOAST_MS = 10_000;
 
+    /**
+     * The server sorts the row by last activity, so marking an episode watched
+     * moves its series to the front. Hold the card at its position for a while:
+     * the user is still looking at it, with the preview open on it.
+     */
+    const MARKED_SERIES_HOLD_MS = 60_000;
+    let markedSeries: { seriesId: string; index: number; until: number } | null = null;
+
+    function keepMarkedSeriesInPlace(sections: PageSection[]): PageSection[] {
+        const held = markedSeries;
+        if (!held || Date.now() > held.until) return sections;
+        return sections.map((s) => {
+            if (s.id !== 'continue-watching') return s;
+            const from = s.items.findIndex((i) => i.seriesId === held.seriesId);
+            if (from < 0) return s;
+            const items = [...s.items];
+            const [moved] = items.splice(from, 1);
+            items.splice(held.index, 0, moved);
+            return { ...s, items };
+        });
+    }
+
     function notifyHasContinueWatchingChange(): void {
         const next = watchingSections.some(
             (s) => s.id === 'continue-watching' && s.items.length > 0,
@@ -199,7 +221,7 @@
         // loader and yields a new stamp, so real updates still land.
         if (!isSeedFresh($page.data?.ssrRenderedAt as number | null | undefined)) return;
         untrack(() => {
-            watchingSections = fromPage;
+            watchingSections = keepMarkedSeriesInPlace(fromPage);
             // SSR recompute succeeded — clear any prior first-mount error.
             watchingLoadError = false;
             notifyHasContinueWatchingChange();
@@ -259,7 +281,7 @@
                         sections?: PageSection[];
                     } | null;
                     const sections = Array.isArray(watching?.sections) ? watching.sections : [];
-                    watchingSections = sections;
+                    watchingSections = keepMarkedSeriesInPlace(sections);
                     notifyHasContinueWatchingChange();
                 } else {
                     watchingFailed = true;
@@ -286,7 +308,7 @@
                         sections?: PageSection[];
                     } | null;
                     const sections = Array.isArray(watching?.sections) ? watching.sections : [];
-                    watchingSections = sections;
+                    watchingSections = keepMarkedSeriesInPlace(sections);
                     notifyHasContinueWatchingChange();
                 } else {
                     watchingFailed = true;
@@ -482,6 +504,18 @@
             return;
         }
 
+        const row = watchingSections.find((s) => s.id === 'continue-watching')?.items ?? [];
+        const index = row.findIndex((i) => i.id === item.id);
+        const nextInSeries = isEpisode(item.mediaType) && !!item.seriesId && index >= 0;
+        // Before the write: the write itself already triggers a refresh of the row.
+        if (nextInSeries && item.seriesId) {
+            markedSeries = {
+                seriesId: item.seriesId,
+                index,
+                until: Date.now() + MARKED_SERIES_HOLD_MS,
+            };
+        }
+
         try {
             const { error: watchErr } = await userApi.markWatched(playableId, {
                 externalIds: item.externalIds,
@@ -490,9 +524,12 @@
             });
             if (watchErr) throw new Error(watchErr);
 
-            // Optimistically drop the card from the CW row so the
-            // action feels immediate. The next /watching refresh will
-            // reconcile against the server.
+            // An episode's card moves on to the next episode of the series.
+            if (nextInSeries) await performWatchingLoad(true, false);
+
+            // Drop whatever is still the watched item: a movie, the last
+            // episode, or an episode whose refresh failed. The next /watching
+            // refresh will reconcile against the server.
             watchingSections = watchingSections.map((s) =>
                 s.id === 'continue-watching'
                     ? { ...s, items: s.items.filter((i) => i.id !== item.id) }
@@ -501,6 +538,7 @@
             notifyHasContinueWatchingChange();
         } catch (err) {
             console.error('[ForYou] markWatched failed', err);
+            markedSeries = null;
             toasts.error(m.toast_mark_watched_failed());
         }
     }

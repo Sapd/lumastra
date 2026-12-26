@@ -431,9 +431,30 @@
     let watchedMenuPos = $state<{ x: number; y: number } | null>(null);
     // true when opened by long-press (touch) → renders as bottom sheet per existing UX
     let watchedMenuMobile = $state(false);
+    // true when opened by hovering the button → sits above it and closes on leave
+    let watchedMenuHover = $state(false);
+    let watchedHoverTimer: ReturnType<typeof setTimeout> | null = null;
+    const WATCHED_HOVER_OPEN_MS = 150;
+    // Long enough to cross the gap between the button and the menu.
+    const WATCHED_HOVER_CLOSE_MS = 200;
 
     let watchedMenuItems = $derived.by<ContextMenuEntry[]>(() => {
         const items: ContextMenuEntry[] = [];
+        const hasMarkAll = isSeries && !!onmarkallwatched;
+        const hasSetProgress = (isSeries || hasSeriesContext) && !!onsetprogress;
+        if (!hasMarkAll && !hasSetProgress) return items;
+        // The button's own action comes first: the button may show only its icon.
+        // Without an episode in reach the click toggles the whole series, which
+        // the "all episodes" entry below already covers (and confirms).
+        if (watchedActionLabel || isEpisode) {
+            items.push({
+                label: watchedActionLabel ?? watchedScopeTitle,
+                onSelect: () => {
+                    watchedMenuPos = null;
+                    onclick?.();
+                },
+            });
+        }
         // "Mark all episodes" is only correct for series modals — its label and
         // toggle direction read isWatched as the SERIES state. On episode sub-
         // modals isWatched is the episode's state, which would mislabel and
@@ -553,10 +574,37 @@
         return isWatched ? m.modal_mark_movie_unwatched() : m.modal_mark_movie_watched();
     });
 
+    function clearWatchedHoverTimer(): void {
+        if (watchedHoverTimer !== null) clearTimeout(watchedHoverTimer);
+        watchedHoverTimer = null;
+    }
+
     function openWatchedMenu(x: number, y: number, mobile: boolean): void {
+        clearWatchedHoverTimer();
+        watchedMenuHover = false;
         watchedMenuMobile = mobile;
         watchedMenuPos = { x, y };
     }
+
+    function handleWatchedPointerEnter(e: PointerEvent): void {
+        if (e.pointerType !== 'mouse' || watchedMenuItems.length === 0) return;
+        clearWatchedHoverTimer();
+        if (watchedMenuPos) return;
+        const button = e.currentTarget as HTMLElement;
+        watchedHoverTimer = setTimeout(() => {
+            const rect = button.getBoundingClientRect();
+            openWatchedMenu(rect.right, rect.top, false);
+            watchedMenuHover = true;
+        }, WATCHED_HOVER_OPEN_MS);
+    }
+
+    function handleWatchedPointerLeave(): void {
+        clearWatchedHoverTimer();
+        if (!watchedMenuPos || !watchedMenuHover) return;
+        watchedHoverTimer = setTimeout(() => (watchedMenuPos = null), WATCHED_HOVER_CLOSE_MS);
+    }
+
+    $effect(() => clearWatchedHoverTimer);
 
     function handleWatchedContextMenu(e: MouseEvent): void {
         if (watchedMenuItems.length === 0) return;
@@ -1542,12 +1590,15 @@
                     : 'variant-ghost-surface'}"
             {onclick}
             disabled={watchedLoading || (isSeries && nextEpisodeLoading)}
-            title={watchedActionLabel ?? watchedScopeTitle}
+            title={watchedMenuPos ? undefined : (watchedActionLabel ?? watchedScopeTitle)}
             aria-label={watchedActionLabel ?? watchedScopeTitle}
             aria-pressed={watchedActionLabel ? undefined : isWatched}
             aria-busy={watchedLoading || (isSeries && nextEpisodeLoading)}
             oncontextmenu={watchedMenuItems.length > 0 ? handleWatchedContextMenu : undefined}
-            use:longPress={{ duration: 500, haptic: true }}
+            onpointerenter={handleWatchedPointerEnter}
+            onpointerleave={handleWatchedPointerLeave}
+            onpointerdown={clearWatchedHoverTimer}
+            use:longPress={{ duration: 500, haptic: true, touchOnly: true }}
             onlongpress={(e) => {
                 if (watchedMenuItems.length > 0) openWatchedMenu(e.detail.x, e.detail.y, true);
             }}>
@@ -1565,6 +1616,9 @@
                 y={watchedMenuPos.y}
                 items={watchedMenuItems}
                 mobileSheet={watchedMenuMobile}
+                placement={watchedMenuHover ? 'top-end' : 'bottom-start'}
+                onpointerenter={clearWatchedHoverTimer}
+                onpointerleave={handleWatchedPointerLeave}
                 onClose={() => (watchedMenuPos = null)} />
         {/if}
     {/if}
