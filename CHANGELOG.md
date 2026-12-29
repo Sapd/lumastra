@@ -27,6 +27,8 @@ Live TV proxy: no update needed
 
 ### Fixed
 
+- Firefox no longer shows subtitle lines twice. It happened when the subtitle file was still
+  downloading as playback started.
 - Seasons list their missing and upcoming episodes again, marked "Not on disk" or "Not yet
   aired", as set under Show Missing Episodes and Show Unaired Episodes.
 - An episode that is on the server is no longer marked "Not yet aired" when its air date is
