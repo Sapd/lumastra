@@ -77,12 +77,6 @@ export const SUBTITLE = {
     INIT_TIMEOUT_MS: 120_000,
     /** Debounce subtitle reload after seek (ms) */
     RELOAD_DEBOUNCE_MS: 150,
-    /** Max attempts waiting for cues to load */
-    MAX_CUE_WAIT_ATTEMPTS: 10,
-    /** Interval between cue wait attempts (ms) */
-    CUE_WAIT_INTERVAL_MS: 50,
-    /** Delay before verifying track mode (ms) */
-    VERIFY_DELAY_MS: 100,
     /** Delay for Safari audio track re-application (ms) */
     SAFARI_AUDIO_FIX_DELAY_MS: 100,
 } as const;

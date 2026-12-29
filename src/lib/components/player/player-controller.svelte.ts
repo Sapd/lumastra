@@ -14,7 +14,7 @@
 
 import { livePosition } from './live-edge.js';
 import { LiveTvStartupDeadline } from './livetv-startup-deadline.js';
-import { SvelteMap, SvelteSet, SvelteURL } from 'svelte/reactivity';
+import { SvelteMap, SvelteURL } from 'svelte/reactivity';
 import { browser } from '$app/environment';
 import { goto, pushState } from '$app/navigation';
 import { base as basePath, resolve } from '$lib/paths';
@@ -70,6 +70,7 @@ import {
     isBurnInCodec,
     positionSubtitleCues,
     calculateSubtitleOverlayFontSize,
+    removeRepeatedCues,
 } from './subtitle-utils';
 import {
     buildStreamUrl as buildStreamUrlFromModule,
@@ -513,7 +514,6 @@ export class PlayerController {
     private incidentBuffer: IncidentRingBuffer | null = null;
     private incidentReporter: IncidentReporter | null = null;
     nativeTrackToSubtitleIndex: SvelteMap<TextTrack, number> = new SvelteMap();
-    pendingShowTimeouts: SvelteSet<ReturnType<typeof setTimeout>> = new SvelteSet();
     // Derived from playbackPreferences — no $effect sync needed
     readonly subtitleStyle: SubtitleStyleSettings = $derived(
         playbackPreferences.subtitleStyle || DEFAULT_SUBTITLE_STYLE,
@@ -5695,17 +5695,6 @@ export class PlayerController {
 
         const currentGeneration = ++this.subtitleLoadGeneration;
 
-        if (this.pendingShowTimeouts.size > 0) {
-            this.logSub(
-                'loadSubtitles: Cancelling pending timeouts from previous load:',
-                this.pendingShowTimeouts.size,
-            );
-            for (const timeoutId of this.pendingShowTimeouts) {
-                clearTimeout(timeoutId);
-            }
-            this.pendingShowTimeouts.clear();
-        }
-
         const existingTracks = video.querySelectorAll('track');
         existingTracks.forEach((track) => track.remove());
         this.nativeTrackToSubtitleIndex.clear();
@@ -5762,6 +5751,7 @@ export class PlayerController {
                     );
                 });
                 track.addEventListener('load', () => {
+                    removeRepeatedCues(track.track);
                     if (!isCurrentTrack()) return;
                     const failure = this.nativeSubtitleFailure;
                     if (failure && failure.sourceId === sourceId && failure.index === sub.index)
@@ -5866,14 +5856,6 @@ export class PlayerController {
         const video = this.videoElement;
         if (!video?.textTracks) return;
 
-        if (this.pendingShowTimeouts.size > 0) {
-            this.logSub('Cancelling pending show timeouts:', this.pendingShowTimeouts.size);
-            for (const timeoutId of this.pendingShowTimeouts) {
-                clearTimeout(timeoutId);
-            }
-            this.pendingShowTimeouts.clear();
-        }
-
         const currentSubtitleIndex = playerStore.currentSubtitleTrackIndex;
         const isPgsActive = this.isPgsSubtitle(currentSubtitleIndex);
         const isAssActive = this.isAssSubtitle(currentSubtitleIndex);
@@ -5934,146 +5916,13 @@ export class PlayerController {
             }
 
             if (newMode === 'showing' && oldMode !== 'showing') {
-                // Any '* → showing' transition must go through waitForCues so
-                // the user's subtitle position (cue.line) is applied after
-                // cues are parsed. Disabled tracks additionally need to be
-                // bumped to 'hidden' first to trigger VTT fetch + parse.
-                if (oldMode === 'disabled') {
-                    this.logSub(`  Track ${i} was disabled - setting to hidden first to load cues`);
-                    track.mode = 'hidden';
-                }
-
-                const trackRef = track;
-                const trackIndex = i;
-                const trackElement = Array.from(video.querySelectorAll('track')).find(
-                    (element) => element.track === track,
-                ) as HTMLTrackElement | undefined;
-
-                const showTrackWithVerification = () => {
-                    if (
-                        loadGeneration !== undefined &&
-                        loadGeneration !== this.subtitleLoadGeneration
-                    ) {
-                        this.logSub(
-                            `  Track ${trackIndex} showTrack skipped - newer load started`,
-                            {
-                                thisGeneration: loadGeneration,
-                                currentGeneration: this.subtitleLoadGeneration,
-                            },
-                        );
-                        return;
-                    }
-
-                    const currentSelectedIndex = playerStore.currentSubtitleTrackIndex;
-                    const mappedIndex = this.nativeTrackToSubtitleIndex.get(trackRef);
-
-                    if (mappedIndex !== currentSelectedIndex) {
-                        this.logSub(`  Track ${trackIndex} showTrack skipped - selection changed`, {
-                            mappedIndex,
-                            currentSelectedIndex,
-                        });
-                        return;
-                    }
-
-                    trackRef.mode = 'showing';
-                    this.logSub(`  Track ${trackIndex} set to showing`, {
-                        cueCount: trackRef.cues?.length ?? 0,
-                        actualMode: trackRef.mode,
-                    });
-                    this.positionSubtitlesAboveControls(trackRef);
-                    // Keep positioning cues as they appear — covers cues that
-                    // finish loading after this point (slow VTT extraction).
-                    this.attachRepositionHandler(trackRef);
-
-                    const verifyTimeoutId = setTimeout(() => {
-                        this.pendingShowTimeouts.delete(verifyTimeoutId);
-
-                        if (
-                            loadGeneration !== undefined &&
-                            loadGeneration !== this.subtitleLoadGeneration
-                        ) {
-                            return;
-                        }
-
-                        const stillSelected = playerStore.currentSubtitleTrackIndex;
-                        const stillMapped = this.nativeTrackToSubtitleIndex.get(trackRef);
-
-                        if (stillMapped === stillSelected && trackRef.mode !== 'showing') {
-                            this.logSub(
-                                `  Track ${trackIndex} mode was reset! Re-applying 'showing'`,
-                                {
-                                    currentMode: trackRef.mode,
-                                    expectedMode: 'showing',
-                                },
-                            );
-                            trackRef.mode = 'showing';
-                            this.positionSubtitlesAboveControls(trackRef);
-                        }
-                    }, SUBTITLE.VERIFY_DELAY_MS);
-                    this.pendingShowTimeouts.add(verifyTimeoutId);
-                };
-
-                const waitForCues = (attempt: number = 0) => {
-                    if (
-                        loadGeneration !== undefined &&
-                        loadGeneration !== this.subtitleLoadGeneration
-                    ) {
-                        this.logSub(
-                            `  Track ${trackIndex} waitForCues aborted - newer load started`,
-                            {
-                                thisGeneration: loadGeneration,
-                                currentGeneration: this.subtitleLoadGeneration,
-                            },
-                        );
-                        return;
-                    }
-
-                    const currentSelectedIndex = playerStore.currentSubtitleTrackIndex;
-                    const mappedIndex = this.nativeTrackToSubtitleIndex.get(trackRef);
-                    if (mappedIndex !== currentSelectedIndex) {
-                        this.logSub(
-                            `  Track ${trackIndex} waitForCues aborted - selection changed`,
-                        );
-                        return;
-                    }
-
-                    const hasCues = trackRef.cues && trackRef.cues.length > 0;
-                    // readyState 2 = LOADED, 3 = ERROR. Only treat LOADED as
-                    // ready; an errored VTT should not trigger the attempt-limit
-                    // fallback "show anyway" (would flip track to showing with
-                    // zero cues).
-                    const isReady = trackElement?.readyState === 2;
-
-                    this.logSub(`  Track ${trackIndex} waitForCues attempt ${attempt}`, {
-                        hasCues,
-                        cueCount: trackRef.cues?.length ?? 0,
-                        readyState: trackElement?.readyState,
-                        trackMode: trackRef.mode,
-                    });
-
-                    const hasErrored = trackElement?.readyState === 3;
-
-                    if (hasCues || (isReady && attempt >= 2)) {
-                        showTrackWithVerification();
-                    } else if (hasErrored) {
-                        this.logSub(
-                            `  Track ${trackIndex} VTT load errored (readyState=3); not forcing 'showing'`,
-                        );
-                    } else if (attempt < SUBTITLE.MAX_CUE_WAIT_ATTEMPTS) {
-                        const timeoutId = setTimeout(() => {
-                            this.pendingShowTimeouts.delete(timeoutId);
-                            waitForCues(attempt + 1);
-                        }, SUBTITLE.CUE_WAIT_INTERVAL_MS);
-                        this.pendingShowTimeouts.add(timeoutId);
-                    } else {
-                        this.logSub(
-                            `  Track ${trackIndex} giving up waiting for cues, showing anyway`,
-                        );
-                        showTrackWithVerification();
-                    }
-                };
-
-                waitForCues(0);
+                // One step, never by way of 'hidden': Firefox restarts a VTT
+                // download whose mode changes while it is still arriving, and
+                // appends the whole file to the cues it already has (every
+                // early line drawn twice).
+                track.mode = 'showing';
+                // Positions cues that arrive later, as they become active.
+                this.attachRepositionHandler(track);
             } else {
                 if (oldMode !== newMode) track.mode = newMode;
 
@@ -10234,12 +10083,6 @@ export class PlayerController {
         }
 
         this.clearSeekBufferingTimer();
-
-        // Clear pending subtitle verification timeouts
-        for (const timeoutId of this.pendingShowTimeouts) {
-            clearTimeout(timeoutId);
-        }
-        this.pendingShowTimeouts.clear();
 
         this.clearSkipAnimationTimer();
         this.osdIndicators.destroy();

@@ -351,6 +351,21 @@ export function positionSubtitleCues(
     // Instead, the VideoPlayer handles dynamic repositioning via reactive statements
 }
 
+/**
+ * Drop cues a track holds twice. Firefox appends a second copy of a VTT file
+ * when the track's mode changes during the download (subtitles switched off and
+ * on again, overlay toggle), and then draws every doubled line twice.
+ */
+export function removeRepeatedCues(track: TextTrack): void {
+    const seen = new Set<string>();
+    for (const cue of Array.from(track.cues ?? []) as VTTCue[]) {
+        // Not `line`: the player rewrites it on whichever cues have been shown.
+        const key = JSON.stringify([cue.startTime, cue.endTime, cue.text, cue.position, cue.align]);
+        if (seen.has(key)) track.removeCue(cue);
+        else seen.add(key);
+    }
+}
+
 // ============================================================================
 // Subtitle Display Name Formatting
 // ============================================================================

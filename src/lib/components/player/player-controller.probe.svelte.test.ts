@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 import { SUBTITLE, TIMING } from './timing-constants';
 import type { SubtitleRendererManager } from './subtitle-renderer';
 import { PlayerController, PlaybackSupersededError } from './player-controller.svelte';
@@ -1945,7 +1945,6 @@ function nativeSubtitleController(): {
     for (const [key, value] of Object.entries({
         videoElement: video,
         nativeTrackToSubtitleIndex: new SvelteMap<TextTrack, number>(),
-        pendingShowTimeouts: new SvelteSet<ReturnType<typeof setTimeout>>(),
         subtitleLoadGeneration: 0,
         subtitleLoadDeferredUntilMetadata: false,
         nativeSubtitleFailure: null,
@@ -2023,7 +2022,46 @@ describe('real native subtitle lifecycle G1/G2', () => {
             'disabled',
         ]);
         expect(fetched).toHaveLength(2);
-        for (const timeout of target.pendingShowTimeouts) clearTimeout(timeout);
+    });
+    it('switches the selected track straight to showing, never by way of hidden', () => {
+        // Firefox restarts a VTT download when the mode changes while it is still
+        // arriving, and appends the whole file to the cues it already has.
+        const { target, video } = nativeSubtitleController();
+        const modes: TextTrackMode[] = [];
+        const append = vi.mocked(video.appendChild).getMockImplementation()!;
+        vi.mocked(video.appendChild).mockImplementation(<T extends Node>(node: T): T => {
+            const added = append(node) as T;
+            const track = (node as unknown as HTMLTrackElement).track;
+            const own = Object.getOwnPropertyDescriptor(track, 'mode')!;
+            Object.defineProperty(track, 'mode', {
+                get: own.get,
+                set: (value: TextTrackMode) => {
+                    if (value !== 'disabled') modes.push(value);
+                    own.set!.call(track, value);
+                },
+                configurable: true,
+            });
+            return added;
+        });
+        target.loadSubtitles();
+        expect(modes).toEqual(['showing']);
+    });
+    it('drops repeated cues once a track has loaded', () => {
+        const { target, video } = nativeSubtitleController();
+        target.loadSubtitles();
+        const element = video.querySelectorAll('track')[1];
+        const cue = (startTime: number, text: string) => ({
+            startTime,
+            endTime: startTime + 1,
+            text,
+        });
+        const cues = [cue(1, 'a'), cue(2, 'b'), cue(1, 'a'), cue(2, 'b'), cue(3, 'c')];
+        Object.assign(element.track, {
+            cues,
+            removeCue: (gone: (typeof cues)[number]) => cues.splice(cues.indexOf(gone), 1),
+        });
+        element.dispatchEvent(new Event('load'));
+        expect(cues.map((c) => c.text)).toEqual(['a', 'b', 'c']);
     });
     it('real controller wiring detaches before iOS src replacement and defers reattachment until metadata using the latest pick', async () => {
         const { target, video } = nativeSubtitleController();
@@ -2066,7 +2104,6 @@ describe('real native subtitle lifecycle G1/G2', () => {
             ]);
         } finally {
             manager.destroy(true);
-            for (const timeout of target.pendingShowTimeouts) clearTimeout(timeout);
         }
     });
 });
@@ -2221,7 +2258,6 @@ it('maps appended native subtitle TextTrack identity when in-band tracks precede
         'disabled',
         'showing',
     ]);
-    for (const timeout of target.pendingShowTimeouts) clearTimeout(timeout);
 });
 
 describe('browser subtitle selection after startup', () => {
@@ -2312,7 +2348,6 @@ it('implicit session recovery rotates native subtitle resources without an extra
     });
     for (const key of [
         'nativeTrackToSubtitleIndex',
-        'pendingShowTimeouts',
         'subtitleLoadGeneration',
         'subtitleLoadDeferredUntilMetadata',
         'activeSrtCue',
@@ -2356,7 +2391,6 @@ it('implicit session recovery rotates native subtitle resources without an extra
     refresh.handlePlaybackDelivery(replacement);
     expect(native.video.querySelectorAll('track')[1]).toBe(refreshed);
     expect(target.initializeHls).toHaveBeenCalledOnce();
-    for (const timeout of target.pendingShowTimeouts) clearTimeout(timeout);
 });
 
 it('preserves intentional same-language native editions and waits for a missing partial-list edition', async () => {
@@ -2531,7 +2565,6 @@ it('native text errors support explicit same-track retry and ignore detached ele
         expect(target.restartStreamWithNewQuality).not.toHaveBeenCalled();
     } finally {
         cleanup();
-        for (const timer of target.pendingShowTimeouts) clearTimeout(timer);
     }
 });
 
