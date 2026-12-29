@@ -20,29 +20,77 @@ The iPhone, iPad and Apple TV apps have their own version numbers. Their notes a
 
 Live TV proxy: no update needed
 
+### New
+
+- Homepage: a search box under the hero. It finds films, series, episodes, music and titles you
+  can request, has filters for each, and opens a series down to seasons and episodes. The hero
+  Search button, Cmd/Ctrl+F and `?q=` open the same window.
+- Homepage assistant (**Assistant Box on the Homepage**, off by default): the same box also
+  answers questions, with title and episode cards and a Play or Continue button. It knows where
+  you are in a series, reads the TV guide, explains how to do things in the app and suggests what
+  to watch. It replaces the separate chat page.
+- Assistant: **Assistant Knows the User** (off by default) gives it a summary of what you watch,
+  rate and listen to. The summary goes to your chat provider with each question. Under
+  Settings > Assistant each user can see it, delete parts or turn it off.
+- Series: **Following** and **Not interested**. Following tells you about new episodes; a series
+  you are not interested in leaves Continue Watching, Next Up and new-episode notices.
+- Series: see who else is watching it, and how far they are.
+- Year in Review (off by default): a yearly recap of each user's viewing, shown in December and
+  January.
+- Live TV: the home page suggests a programme you probably want, on now or within two hours,
+  such as a match of a team you follow. **Not interested** hides it.
+- Admin Sonarr, Radarr and Seerr tools (*_Admin *arr tools*_, off by default): approve, decline
+  or retry requests inside Lumastra and pick seasons, server and quality profile; see the state
+  in Sonarr/Radarr on a title and open it there; a drift report for files the two sides disagree
+  about; a language report for titles without a wanted audio or subtitle language; and a
+  language wish per request.
+
 ### Changed
 
+- Requests are sent to Seerr as the user who asks. Seerr's own permissions, approval and quota
+  now apply. Before, every request from Lumastra was approved at once.
 - Live TV cards under Active Streams on the home page show a recent frame of the channel (updated
   every 30 seconds) and the channel logo in place of its name. Hover the card to see the name.
+- Player: Escape no longer leaves the player. Use the Back button.
+- Player: after repeated stalls in Original quality it offers a lower quality.
+- The assistant uses Claude Sonnet 5.5 by default with Anthropic, instead of Opus.
+- Search: titles you already have are left out of the request results, and an open request shows
+  its state. A title is also found by its original title, and small typos are forgiven.
+- Home: Active Streams and Watchlist are hidden when empty.
+- Statistics and viewing times use UTC when `TZ` is not set, instead of Europe/Berlin.
 
 ### Fixed
 
+- Episodes that were matched one number off (for example after a double-length pilot) get their
+  correct titles again.
+- Some HEVC files stopped playing partway or flickered about every few seconds.
+- Jellyfin apps: you are no longer signed out after 30 days if you keep using the app.
+- Jellyfin for Android TV no longer crashes when opening a library or a music list.
+- Many films without a poster get one again.
 - Firefox no longer shows subtitle lines twice. It happened when the subtitle file was still
   downloading as playback started.
 - Seasons list their missing and upcoming episodes again, marked "Not on disk" or "Not yet
   aired", as set under Show Missing Episodes and Show Unaired Episodes.
 - An episode that is on the server is no longer marked "Not yet aired" when its air date is
   still ahead. It can be downloaded too.
-- Rows of cards scroll sideways reliably with a mouse or trackpad. Before, a row stopped as soon
-  as a card's hover preview opened, and slow scrolling jumped back to the same card. Alt + mouse
-  wheel now scrolls the row under the pointer, like Shift.
-- Clicking an upcoming episode in the calendar opens its season even when none of that season's
-  episodes is on the server yet. Before, the series opened on another season. For a series with
-  nothing on the server you can switch between all its seasons. A missing episode of a partly
-  available season is listed too when you click it in the calendar.
+- Rows of cards scroll sideways reliably with a mouse or trackpad. Alt + mouse wheel scrolls the
+  row under the pointer, like Shift.
+- Clicking an episode in the calendar opens its season, also when nothing of that season is on
+  the server.
+- Series that were wrongly marked as watched after an earlier update are repaired.
+- Marking an episode watched shows at once.
+- Going back from the player keeps your place on the home page.
+- The request dialog works for users without a Seerr quota.
+- My Statistics loads for everyone, and shows genres in your language.
+- Folders with a TMDB id in their name are no longer matched to a different title.
 - Subsonic apps such as Symfonium and SubD2000 no longer show music stations as playlists that
-  can't be deleted ("Playlist not found"). Stations stay in the web app; leftover entries go
-  away on the app's next playlist refresh or can now be deleted.
+  can't be deleted.
+
+### Upgrade note
+
+- Ten migrations (16.474.0 to 16.483.0) run at startup. They remove wrong watched marks on
+  series and queue affected series and films to be fetched again from TMDB.
+- Users who relied on requests being approved automatically need that permission in Seerr.
 
 ## 0.3.0 - 2026-11-26
 
