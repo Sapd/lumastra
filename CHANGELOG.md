@@ -20,6 +20,12 @@ The iPhone, iPad and Apple TV apps have their own version numbers. Their notes a
 
 Live TV proxy: no update needed
 
+Nothing yet.
+
+## 0.4.0 - 2026-12-29
+
+Live TV proxy: no update needed
+
 ### New
 
 - Homepage: a search box under the hero. It finds films, series, episodes, music and titles you
